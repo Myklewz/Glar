@@ -31,7 +31,7 @@ namespace GlassDock;
 internal sealed class GlassEngine : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
-    private struct GlassConstants // must match the cbuffer in Glass.hlsl
+    private unsafe struct GlassConstants // must match the cbuffer in Glass.hlsl
     {
         public Vector2 WindowSize, CaptureOrigin, CaptureSize, GlassCenter, GlassHalfSize;
         public float CornerRadius, Bevel, Thickness, Ior;
@@ -39,7 +39,15 @@ internal sealed class GlassEngine : IDisposable
         public float Tint, Saturation, Reflection, Specular;
         public float ShadowAlpha, ShadowRadius;
         public Vector2 LightDir;
-        public float Opacity, Pad;
+        public float Opacity, Sheen;
+        public Vector3 TintColor;
+        public float RimLight;
+        public Vector2 Cursor;
+        public float CursorRadius, CursorAmount;
+        public Vector2 RippleAt;
+        public float RippleAge, GlowCount;
+        public fixed float Glow[GlassFx.MaxGlows * 4];
+        public fixed float GlowColor[GlassFx.MaxGlows * 4];
     }
 
     private IDXGIFactory2? _factory;
@@ -448,6 +456,7 @@ internal sealed class GlassEngine : IDisposable
         constants = MakeConstants(s, frost, (float)(frosted ? look.PanelTint : look.DockTint),
             new Vector2(b.Width, b.Height), new Vector2(b.Left - rl, b.Top - rt), new Vector2(rw, rh),
             new Vector2(g.CenterX * s, g.CenterY * s), new Vector2(gw, gh), p.Radius * s, bevel, 1);
+        ApplyFx(ref constants, p.View.Fx, s);
         return true;
     }
 
@@ -479,7 +488,35 @@ internal sealed class GlassEngine : IDisposable
             ShadowRadius = (float)(look.ShadowRadiusDip * s),
             LightDir = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)),
             Opacity = opacity,
+            Sheen = (float)look.Sheen,
+            TintColor = look.TintRgb,
+            RimLight = (float)look.RimLight,
         };
+    }
+
+    /// <summary>Copies the view's living-glass state (lens, ripple, colour bleed) into the constants, in px.</summary>
+    private static unsafe void ApplyFx(ref GlassConstants c, GlassFx fx, float s)
+    {
+        c.RippleAge = -1;
+        if (!App.Settings.LivingGlass) return;
+        c.Cursor = fx.Cursor * s;
+        c.CursorRadius = fx.CursorRadius * s;
+        c.CursorAmount = fx.CursorAmount;
+        c.RippleAt = fx.RippleAt * s;
+        c.RippleAge = fx.RippleAge;
+        int n = Math.Min(fx.Glows.Count, GlassFx.MaxGlows);
+        c.GlowCount = n;
+        for (int i = 0; i < n; i++)
+        {
+            var gl = fx.Glows[i];
+            c.Glow[i * 4] = gl.Center.X * s;
+            c.Glow[i * 4 + 1] = gl.Center.Y * s;
+            c.Glow[i * 4 + 2] = gl.Radius * s;
+            c.Glow[i * 4 + 3] = gl.Strength;
+            c.GlowColor[i * 4] = gl.Color.X;
+            c.GlowColor[i * 4 + 1] = gl.Color.Y;
+            c.GlowColor[i * 4 + 2] = gl.Color.Z;
+        }
     }
 
     /// <summary>Reads the average colour behind the panel (the 1×1 mip) to choose light or dark content.</summary>
@@ -524,8 +561,13 @@ internal sealed class GlassEngine : IDisposable
             _context.Unmap(_lumaStaging!, 0);
             bl /= Math.Max(1, n); gr /= Math.Max(1, n); rd /= Math.Max(1, n);
             float luma = 0.2126f * rd + 0.7152f * gr + 0.0722f * bl;
-            // Frosted panels add a white lift, which brightens them a little more.
-            if (p.View.Frosted) luma = luma * 0.92f + 0.06f;
+            // The glass leans toward its tint colour (white for milky glass, near black for
+            // smoked glass): judge the ink on what you actually see through it.
+            var look = App.Look;
+            float tint = (float)(p.View.Frosted ? look.PanelTint : look.DockTint);
+            var tc = look.TintRgb;
+            float tintLuma = 0.2126f * tc.X + 0.7152f * tc.Y + 0.0722f * tc.Z;
+            luma = luma + (tintLuma - luma) * tint;
             // Hysteresis, so the ink doesn't flicker on mid-grey backdrops.
             if (p.Ink.Target < 0.5f && luma > 0.66f) p.Ink.Target = 1;
             else if (p.Ink.Target > 0.5f && luma < 0.56f) p.Ink.Target = 0;

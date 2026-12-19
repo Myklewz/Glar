@@ -657,6 +657,7 @@ internal sealed class SettingsView : PopupView
         new("magnify", RowKind.Slider, L.T("magnify")),
         new("autohide", RowKind.Choice, L.T("autohide")),
         new("glass", RowKind.Choice, L.T("glass.style")),
+        new("living", RowKind.Toggle, L.T("living"), L.T("living.hint")),
         new("refraction", RowKind.Slider, L.T("refraction")),
         new("advanced", RowKind.Button, L.T("advanced.look")),
         new("updates", RowKind.Button, L.T("updates"), UpdateHint()),
@@ -698,6 +699,7 @@ internal sealed class SettingsView : PopupView
         "winkey" => App.Settings.WinKeyOpensLauncher,
         "tray" => App.Settings.HostTrayIcons,
         "capture" => App.Settings.VisibleInCapture,
+        "living" => App.Settings.LivingGlass,
         _ => false,
     };
 
@@ -857,6 +859,7 @@ internal sealed class SettingsView : PopupView
             case "winkey": s.WinKeyOpensLauncher = !s.WinKeyOpensLauncher; break;
             case "tray": s.HostTrayIcons = !s.HostTrayIcons; break;
             case "capture": s.VisibleInCapture = !s.VisibleInCapture; break;
+            case "living": s.LivingGlass = !s.LivingGlass; App.MarkAllDirty(); break;
             case "updates":
                 if (Updater.State == Updater.UpdateState.Ready) App.RestartToUpdate();
                 else Updater.CheckAsync();

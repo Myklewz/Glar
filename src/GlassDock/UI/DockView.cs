@@ -235,7 +235,46 @@ internal sealed class DockView : PanelView, IDropHandler
 
         Layout(winW);
         UpdateTooltip(dt);
+        moving |= UpdateLivingGlass(dt);
         return moving || _drag is not null || _drop is not null;
+    }
+
+    /// <summary>Feeds the shader: the lens under the mouse, the click ripple and each icon's colour.</summary>
+    private bool UpdateLivingGlass(float dt)
+    {
+        var fx = Fx;
+        if (!App.Settings.LivingGlass)
+        {
+            fx.CursorAmount = 0;
+            fx.Glows.Clear();
+            return false;
+        }
+        bool moving = fx.Step(dt);
+
+        var gl = Panel.Glass;
+        bool inside = gl.Contains(_mouse) && _drag is null && _drop is null;
+        if (inside) fx.Cursor = _mouse;
+        float want = inside ? 1 : 0;
+        fx.CursorAmount += (want - fx.CursorAmount) * Math.Min(1, dt * 9);
+        if (MathF.Abs(want - fx.CursorAmount) > 0.004f) moving = true;
+        else fx.CursorAmount = want;
+        fx.CursorRadius = S * 0.85f;
+
+        fx.Glows.Clear();
+        int px = (int)(MathF.Ceiling(S * HoverScale * Panel.Scale / 16f) * 16);
+        foreach (var it in _items)
+        {
+            if (fx.Glows.Count >= GlassFx.MaxGlows) break;
+            if (it.Kind != Kind.App || it.App is null || it.Appear.Value < 0.05f) continue;
+            var icon = App.Icons.Get(it.App.IconSource, px);
+            if (icon is null) continue;
+            bool running = App.Windows.WindowsOf(it.App).Any();
+            float strength = (0.38f + (running ? 0.22f : 0) + 0.4f * (it == _hover ? 1 : 0)) * it.Appear.Value;
+            // A little below the icon, so the colour pools in the glass beneath it.
+            var c = new Vector2(it.CenterX, gl.CenterY + it.Bounce.Value + S * 0.30f);
+            fx.Glows.Add((c, S * 0.95f * it.Mag.Value, strength, icon.Glow));
+        }
+        return moving;
     }
 
     private void Layout(float winW)
@@ -685,6 +724,8 @@ internal sealed class DockView : PanelView, IDropHandler
 
     private void ClickApp(Item it, int anchorX)
     {
+        Fx.Ripple(new Vector2(it.CenterX, Panel.Glass.CenterY));
+        Invalidate();
         var wins = App.Windows.WindowsOf(it.App!).ToList();
         _tipTimer = -0.9f; // don't pop the previews straight back up after a click
         if (wins.Count > 1)

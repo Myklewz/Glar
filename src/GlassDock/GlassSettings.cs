@@ -36,6 +36,24 @@ internal sealed record GlassLook
     /// <summary>Blur of big panels (launcher, menus, flyouts), so text on them stays readable.</summary>
     public double PanelFrost { get; init; } = 2.6;
     public double PanelTint { get; init; } = 0.06;
+    /// <summary>The colour the tint leans toward, as #RRGGBB. White is milky glass, near black is smoked.</summary>
+    public string TintColor { get; init; } = "#FFFFFF";
+    /// <summary>Soft gloss across the top of the glass (0 = none).</summary>
+    public double Sheen { get; init; }
+    /// <summary>Bright line traced just inside the edge (0 = none).</summary>
+    public double RimLight { get; init; }
+
+    [JsonIgnore]
+    public System.Numerics.Vector3 TintRgb
+    {
+        get
+        {
+            string h = (TintColor ?? "").Trim().TrimStart('#');
+            if (h.Length == 6 && int.TryParse(h, System.Globalization.NumberStyles.HexNumber, null, out int v))
+                return new((v >> 16 & 255) / 255f, (v >> 8 & 255) / 255f, (v & 255) / 255f);
+            return System.Numerics.Vector3.One;
+        }
+    }
 
     public static string FilePath => Path.Combine(AppPaths.Folder, "glass.json");
 
@@ -64,6 +82,9 @@ internal sealed record GlassLook
             PanelFrost = Math.Clamp(l.PanelFrost, 0, 6),
             DockTint = Math.Clamp(l.DockTint, 0, 1),
             PanelTint = Math.Clamp(l.PanelTint, 0, 1),
+            Sheen = Math.Clamp(l.Sheen, 0, 3),
+            RimLight = Math.Clamp(l.RimLight, 0, 3),
+            TintColor = string.IsNullOrWhiteSpace(l.TintColor) ? "#FFFFFF" : l.TintColor,
         };
 }
 
@@ -90,6 +111,8 @@ internal sealed class AppSettings
     /// <summary>App ids (AppsFolder parsing names, or "exe:" + path) pinned to the dock, in order.</summary>
     public List<string> Pinned { get; set; } = [];
     public bool PinsInitialized { get; set; }
+    /// <summary>The glass reacts: a lens and light under the mouse, ripples on click, icon colours in the glass.</summary>
+    public bool LivingGlass { get; set; } = true;
     /// <summary>The first-run welcome has been seen.</summary>
     public bool WelcomeShown { get; set; }
 

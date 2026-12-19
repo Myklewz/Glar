@@ -18,6 +18,12 @@
 //   • Depth cues of a thick slab: the rim is a touch darker (light travels further
 //     through the glass there), and the side away from the light glows, where light
 //     that entered the lit side leaves through the thickness.
+//   • Style touches: the body can lean toward a colour (smoked or tinted glass), a
+//     soft sheen can gloss the top, and a rim light can trace the inside of the edge.
+//   • Living glass: the surface swells into a soft lens under the mouse, the rim
+//     near the mouse catches light as if the pointer were a lamp, a click sends a
+//     ripple through the slab, and each icon spills a little of its colour into
+//     the glass around it, like light through stained glass.
 
 float RoundBoxDistance(float2 p, float2 halfSize, float r)
 {
@@ -89,7 +95,37 @@ float4 GlassPixel(float2 pixel)
     float inset = max(-d, 0.0);
     float height = GlassHeight(inset);
     float slope = GlassSlope(inset);
-    float3 normal = normalize(float3(outward.x * slope, outward.y * slope, 1.0));
+    float2 tilt = outward * slope;
+
+    // Away from the very edge, so the living effects never tear the rim.
+    float inner = smoothstep(2.0 * Scale, 10.0 * Scale, inset);
+
+    // ---- Lens under the mouse: a soft dome on the surface ----
+    float2 cp = pixel - Cursor;
+    float cr = max(CursorRadius, 1.0);
+    float dome = CursorAmount * inner * exp(-dot(cp, cp) / (cr * cr));
+    float domeLift = 0.30 * Thickness;
+    height += dome * domeLift;
+    tilt += dome * domeLift * 2.0 * cp / (cr * cr);
+
+    // ---- Ripple from a click: one ring running outward and dying away ----
+    float rippleGlow = 0.0;
+    if (RippleAge >= 0.0 && RippleAge < 1.4)
+    {
+        float2 rp = pixel - RippleAt;
+        float rd = max(length(rp), 0.001);
+        float w = 22.0 * Scale;
+        float x = (rd - RippleAge * 520.0 * Scale) / w;
+        float fade = (1.0 - RippleAge / 1.4);
+        float env = exp(-x * x * 0.6) * fade * fade * inner;
+        float dwdr = (cos(x * 3.14159) * 3.14159 / w) * env;
+        tilt -= (rp / rd) * dwdr * 0.24 * Thickness;
+        height += sin(x * 3.14159) * env * 0.24 * Thickness;
+        // the crest of the ring catches a little light
+        rippleGlow = max(sin(x * 3.14159), 0.0) * env;
+    }
+
+    float3 normal = normalize(float3(tilt.x, tilt.y, 1.0));
 
     // ---- Refraction with dispersion (Cauchy-like spread of the index) ----
     float spread = 0.045 * Dispersion;
@@ -105,7 +141,7 @@ float4 GlassPixel(float2 pixel)
     // ---- Body ----
     float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = lerp(float3(luma, luma, luma), col, Saturation);
-    col = lerp(col, float3(1.0, 1.0, 1.0), Tint);
+    col = lerp(col, TintColor, Tint);
 
     float2 l2 = normalize(LightDir);
 
@@ -131,6 +167,39 @@ float4 GlassPixel(float2 pixel)
     float3 L = normalize(float3(l2.x, l2.y, 0.35));
     float spec = pow(saturate(dot(refl, L)), 120.0);
     col += float3(spec, spec, spec) * (2.2 * Specular);
+
+    // ---- Colour bleed: each icon tints the glass around it ----
+    float3 bleed = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 16; i++)
+    {
+        if (float(i) >= GlowCount) break;
+        float4 gl = Glow[i];
+        float2 gp = pixel - gl.xy;
+        float gr = max(gl.z, 1.0);
+        bleed += GlowColor[i].rgb * (gl.w * exp(-dot(gp, gp) / (gr * gr)));
+    }
+    col = col + bleed * 0.30 * (1.0 - 0.45 * col);
+    col = lerp(col, float3(1.0, 1.0, 1.0), rippleGlow * 0.18);
+
+    // ---- Light from the mouse: the rim facing the pointer lights up nearby ----
+    float near = CursorAmount * exp(-dot(cp, cp) / (9.0 * cr * cr));
+    float toward = saturate(dot(outward, cp / max(length(cp), 0.001)));
+    float rimBand = 1.0 - smoothstep(1.5 * Scale, 0.45 * Bevel, inset);
+    col += float3(1.0, 1.0, 1.0) * (near * toward * toward * rimBand * 0.32);
+    // and a faint glow on the surface right under it
+    col = lerp(col, float3(1.0, 1.0, 1.0), dome * 0.06);
+
+    // ---- Sheen: a soft gloss across the top, fading out toward the middle ----
+    float top = saturate(0.5 - 0.5 * p.y / max(GlassHalfSize.y, 1.0));
+    col = lerp(col, float3(1.0, 1.0, 1.0), Sheen * 0.16 * pow(top, 3.0));
+
+    // ---- Rim light: a thin bright line just inside the edge, strongest where the rim
+    // faces the light or faces straight away from it ----
+    float ringIn = smoothstep(0.6 * Scale, 1.6 * Scale, inset);
+    float ringOut = 1.0 - smoothstep(2.2 * Scale, 3.6 * Scale, inset);
+    float facing = abs(dot(outward, l2));
+    float ring = ringIn * ringOut * (0.25 + 0.75 * facing * facing);
+    col += float3(ring, ring, ring) * (0.5 * RimLight);
 
     // A hairline where light catches the very edge of the glass.
     float lip = (1.0 - smoothstep(0.0, 1.25 * Scale, inset)) * (0.35 + 0.65 * saturate(dot(outward, l2)));

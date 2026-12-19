@@ -10,6 +10,37 @@ namespace GlassDock;
 internal enum MouseButton { Left, Right, Middle }
 
 /// <summary>What a glass panel shows and how it reacts. Coordinates are DIPs relative to the panel window.</summary>
+/// <summary>
+/// What makes the glass feel alive, in window DIPs: a lens that follows the mouse,
+/// the ripple of the last click and the colours icons spill into the glass.
+/// </summary>
+internal sealed class GlassFx
+{
+    public const int MaxGlows = 16;
+    public Vector2 Cursor;
+    public float CursorRadius = 34;
+    public float CursorAmount;
+    public Vector2 RippleAt;
+    /// <summary>Seconds since the last click; negative when there is no ripple.</summary>
+    public float RippleAge = -1;
+    public readonly List<(Vector2 Center, float Radius, float Strength, Vector3 Color)> Glows = new();
+
+    public void Ripple(Vector2 at)
+    {
+        RippleAt = at;
+        RippleAge = 0;
+    }
+
+    /// <summary>Ages the ripple. True while it is still running.</summary>
+    public bool Step(float dt)
+    {
+        if (RippleAge < 0) return false;
+        RippleAge += dt;
+        if (RippleAge > 1.4f) RippleAge = -1;
+        return RippleAge >= 0;
+    }
+}
+
 internal abstract class PanelView
 {
     public GlassPanel Panel { get; internal set; } = null!;
@@ -17,6 +48,9 @@ internal abstract class PanelView
 
     /// <summary>Frosted panels (launcher, menus) blur more, so text stays readable. The dock is clear.</summary>
     public virtual bool Frosted => true;
+
+    /// <summary>Living-glass state the shader reads: lens under the mouse, click ripple, icon colours.</summary>
+    public GlassFx Fx { get; } = new();
 
     public abstract void Draw(DrawContext dc);
 

@@ -24,7 +24,17 @@ cbuffer GlassParams : register(b0)
     float  ShadowRadius;   // px
     float2 LightDir;       // screen-space direction toward the light (y points down)
     float  Opacity;        // fades the whole panel
-    float  _Pad;
+    float  Sheen;          // soft gloss across the top of the glass
+    float3 TintColor;      // colour the body leans toward (Tint says how far)
+    float  RimLight;       // bright line just inside the edge, on the lit and far sides
+    float2 Cursor;         // the mouse, in window px
+    float  CursorRadius;   // size of the lens under the mouse, px
+    float  CursorAmount;   // 0..1, fades the lens and its light in and out
+    float2 RippleAt;       // where the last click landed, window px
+    float  RippleAge;      // seconds since that click (negative: no ripple)
+    float  GlowCount;      // how many of the glows below are in use
+    float4 Glow[16];       // xy: centre (px), z: radius (px), w: strength
+    float4 GlowColor[16];  // rgb: the colour an icon spills into the glass
 };
 
 Texture2D    Backdrop      : register(t0);

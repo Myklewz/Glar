@@ -22,6 +22,29 @@ internal sealed class IconImage
         Width = width;
         Height = height;
         Pixels = premultipliedBgra;
+        Glow = ColourOf(premultipliedBgra);
+    }
+
+    /// <summary>The icon's colour as it would tint glass: an average that favours vivid pixels.</summary>
+    public System.Numerics.Vector3 Glow { get; }
+
+    private static System.Numerics.Vector3 ColourOf(byte[] px)
+    {
+        double r = 0, g = 0, b = 0, w = 0;
+        for (int i = 0; i + 3 < px.Length; i += 4)
+        {
+            int a = px[i + 3];
+            if (a < 40) continue;
+            double bb = px[i] / (double)a, gg = px[i + 1] / (double)a, rr = px[i + 2] / (double)a;
+            double max = Math.Max(rr, Math.Max(gg, bb)), min = Math.Min(rr, Math.Min(gg, bb));
+            double weight = (0.15 + (max - min) * 2) * (a / 255.0);
+            r += rr * weight; g += gg * weight; b += bb * weight; w += weight;
+        }
+        if (w <= 0) return new(1, 1, 1);
+        var c = new System.Numerics.Vector3((float)(r / w), (float)(g / w), (float)(b / w));
+        // Lift it to full brightness: glass glows with the hue, not with the darkness.
+        float m = Math.Max(c.X, Math.Max(c.Y, c.Z));
+        return m > 0.01f ? c / m : new(1, 1, 1);
     }
 }
 

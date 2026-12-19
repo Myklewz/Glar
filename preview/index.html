@@ -27,9 +27,10 @@
 </head>
 <body>
 <canvas id="gl"></canvas>
+<canvas id="icons" style="position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none"></canvas>
 <div id="panel">
   <h1>Glass look ▾</h1>
-  <p>Drag the glass around. The sliders match the keys in <code>glass.json</code>.</p>
+  <p>Drag the glass around, rest the mouse on it, click it. The sliders match the keys in <code>glass.json</code>.</p>
   <div id="sliders"></div>
   <select id="scene">
     <option value="dunes">Background: dusk dunes</option>
@@ -60,6 +61,9 @@ const params = [
   ["ShadowAlpha",       0,    1, 0.01,  0.22],
   ["ShadowRadiusDip",   0,   50,   1,    18],
   ["LightAngleDeg",     0,  360,   1,   250],
+  ["Sheen",             0,    3, 0.01,  0],
+  ["RimLight",          0,    3, 0.01,  0],
+  ["LivingGlass",       0,    1,   1,   1],
 ];
 var state = Object.fromEntries(params.map(p => [p[0], p[4]]));
 
@@ -143,6 +147,10 @@ const fs = `#version 300 es
 precision highp float;
 uniform vec2 WindowSize, CaptureOrigin, CaptureSize, GlassCenter, GlassHalfSize, LightDir;
 uniform float CornerRadius, Bevel, Thickness, Ior, Refraction, Dispersion, Frost, Scale, Tint, Saturation, Reflection, Specular, ShadowAlpha, ShadowRadius, Opacity;
+uniform float Sheen, RimLight, CursorRadius, CursorAmount, RippleAge, GlowCount;
+uniform vec3 TintColor;
+uniform vec2 Cursor, RippleAt;
+uniform vec4 Glow[16], GlowColor[16];
 uniform sampler2D Backdrop;
 out vec4 fragColor;
 #define float2 vec2
@@ -174,6 +182,12 @@ vec3 BackdropAt(vec2 uv, float lod) { return textureLod(Backdrop, uv, lod).rgb; 
 //   • Depth cues of a thick slab: the rim is a touch darker (light travels further
 //     through the glass there), and the side away from the light glows, where light
 //     that entered the lit side leaves through the thickness.
+//   • Style touches: the body can lean toward a colour (smoked or tinted glass), a
+//     soft sheen can gloss the top, and a rim light can trace the inside of the edge.
+//   • Living glass: the surface swells into a soft lens under the mouse, the rim
+//     near the mouse catches light as if the pointer were a lamp, a click sends a
+//     ripple through the slab, and each icon spills a little of its colour into
+//     the glass around it, like light through stained glass.
 
 float RoundBoxDistance(float2 p, float2 halfSize, float r)
 {
@@ -245,7 +259,37 @@ float4 GlassPixel(float2 pixel)
     float inset = max(-d, 0.0);
     float height = GlassHeight(inset);
     float slope = GlassSlope(inset);
-    float3 normal = normalize(float3(outward.x * slope, outward.y * slope, 1.0));
+    float2 tilt = outward * slope;
+
+    // Away from the very edge, so the living effects never tear the rim.
+    float inner = smoothstep(2.0 * Scale, 10.0 * Scale, inset);
+
+    // ---- Lens under the mouse: a soft dome on the surface ----
+    float2 cp = pixel - Cursor;
+    float cr = max(CursorRadius, 1.0);
+    float dome = CursorAmount * inner * exp(-dot(cp, cp) / (cr * cr));
+    float domeLift = 0.30 * Thickness;
+    height += dome * domeLift;
+    tilt += dome * domeLift * 2.0 * cp / (cr * cr);
+
+    // ---- Ripple from a click: one ring running outward and dying away ----
+    float rippleGlow = 0.0;
+    if (RippleAge >= 0.0 && RippleAge < 1.4)
+    {
+        float2 rp = pixel - RippleAt;
+        float rd = max(length(rp), 0.001);
+        float w = 22.0 * Scale;
+        float x = (rd - RippleAge * 520.0 * Scale) / w;
+        float fade = (1.0 - RippleAge / 1.4);
+        float env = exp(-x * x * 0.6) * fade * fade * inner;
+        float dwdr = (cos(x * 3.14159) * 3.14159 / w) * env;
+        tilt -= (rp / rd) * dwdr * 0.24 * Thickness;
+        height += sin(x * 3.14159) * env * 0.24 * Thickness;
+        // the crest of the ring catches a little light
+        rippleGlow = max(sin(x * 3.14159), 0.0) * env;
+    }
+
+    float3 normal = normalize(float3(tilt.x, tilt.y, 1.0));
 
     // ---- Refraction with dispersion (Cauchy-like spread of the index) ----
     float spread = 0.045 * Dispersion;
@@ -261,7 +305,7 @@ float4 GlassPixel(float2 pixel)
     // ---- Body ----
     float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = lerp(float3(luma, luma, luma), col, Saturation);
-    col = lerp(col, float3(1.0, 1.0, 1.0), Tint);
+    col = lerp(col, TintColor, Tint);
 
     float2 l2 = normalize(LightDir);
 
@@ -287,6 +331,39 @@ float4 GlassPixel(float2 pixel)
     float3 L = normalize(float3(l2.x, l2.y, 0.35));
     float spec = pow(saturate(dot(refl, L)), 120.0);
     col += float3(spec, spec, spec) * (2.2 * Specular);
+
+    // ---- Colour bleed: each icon tints the glass around it ----
+    float3 bleed = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 16; i++)
+    {
+        if (float(i) >= GlowCount) break;
+        float4 gl = Glow[i];
+        float2 gp = pixel - gl.xy;
+        float gr = max(gl.z, 1.0);
+        bleed += GlowColor[i].rgb * (gl.w * exp(-dot(gp, gp) / (gr * gr)));
+    }
+    col = col + bleed * 0.30 * (1.0 - 0.45 * col);
+    col = lerp(col, float3(1.0, 1.0, 1.0), rippleGlow * 0.18);
+
+    // ---- Light from the mouse: the rim facing the pointer lights up nearby ----
+    float near = CursorAmount * exp(-dot(cp, cp) / (9.0 * cr * cr));
+    float toward = saturate(dot(outward, cp / max(length(cp), 0.001)));
+    float rimBand = 1.0 - smoothstep(1.5 * Scale, 0.45 * Bevel, inset);
+    col += float3(1.0, 1.0, 1.0) * (near * toward * toward * rimBand * 0.32);
+    // and a faint glow on the surface right under it
+    col = lerp(col, float3(1.0, 1.0, 1.0), dome * 0.06);
+
+    // ---- Sheen: a soft gloss across the top, fading out toward the middle ----
+    float top = saturate(0.5 - 0.5 * p.y / max(GlassHalfSize.y, 1.0));
+    col = lerp(col, float3(1.0, 1.0, 1.0), Sheen * 0.16 * pow(top, 3.0));
+
+    // ---- Rim light: a thin bright line just inside the edge, strongest where the rim
+    // faces the light or faces straight away from it ----
+    float ringIn = smoothstep(0.6 * Scale, 1.6 * Scale, inset);
+    float ringOut = 1.0 - smoothstep(2.2 * Scale, 3.6 * Scale, inset);
+    float facing = abs(dot(outward, l2));
+    float ring = ringIn * ringOut * (0.25 + 0.75 * facing * facing);
+    col += float3(ring, ring, ring) * (0.5 * RimLight);
 
     // A hairline where light catches the very edge of the glass.
     float lip = (1.0 - smoothstep(0.0, 1.25 * Scale, inset)) * (0.35 + 0.65 * saturate(dot(outward, l2)));
@@ -339,9 +416,21 @@ uploadScene();
 // Glass position as a fraction of the canvas, so it survives resizes.
 let pos = { x: 0.5, y: 1.0 };
 let drag = null;
-canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }; canvas.classList.add("dragging"); canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener("pointermove", e => { if (!drag) return; pos.x = drag.px + (e.clientX - drag.x) / innerWidth; pos.y = drag.py + (e.clientY - drag.y) / innerHeight; });
-canvas.addEventListener("pointerup", () => { drag = null; canvas.classList.remove("dragging"); });
+// Living glass: the mouse (lens and light), the last click (ripple), demo icons (colour bleed).
+let mouse = { x: -1e4, y: -1e4 }, cursorAmount = 0, rippleAt = { x: 0, y: 0 }, rippleStart = -1, lastT = performance.now();
+const demoIcons = ["#ff5a4e", "#ffb020", "#3ddc84", "#2f8cff", "#a259ff", "#ff4fa3"];
+canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y, moved: false }; canvas.classList.add("dragging"); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => {
+  mouse = { x: e.clientX, y: e.clientY };
+  if (!drag) return;
+  if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) drag.moved = true;
+  pos.x = drag.px + (e.clientX - drag.x) / innerWidth; pos.y = drag.py + (e.clientY - drag.y) / innerHeight;
+});
+canvas.addEventListener("pointerup", e => {
+  if (drag && !drag.moved) { rippleAt = { x: e.clientX, y: e.clientY }; rippleStart = performance.now(); }
+  drag = null; canvas.classList.remove("dragging");
+});
+canvas.addEventListener("pointerleave", () => { mouse = { x: -1e4, y: -1e4 }; });
 
 function frame() {
   const s = window.devicePixelRatio || 1;
@@ -375,6 +464,39 @@ function frame() {
   gl.uniform1f(U("ShadowRadius"), state.ShadowRadiusDip * s);
   gl.uniform1f(U("Opacity"), 1.0);
   gl.uniform2f(U("LightDir"), Math.cos(a), Math.sin(a));
+
+  const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  const mx = mouse.x * s, my = mouse.y * s;
+  const inside = Math.abs(mx - cx) < gw / 2 && Math.abs(my - cy) < gh / 2;
+  cursorAmount += ((inside ? 1 : 0) - cursorAmount) * Math.min(1, dt * 9);
+  const S = Math.min(46 * s, gh * 0.68);
+  gl.uniform1f(U("Sheen"), state.Sheen ?? 0);
+  gl.uniform1f(U("RimLight"), state.RimLight ?? 0);
+  gl.uniform3f(U("TintColor"), 1, 1, 1);
+  if (inside) gl.uniform2f(U("Cursor"), mx, my);
+  gl.uniform1f(U("CursorRadius"), S * 0.85);
+  gl.uniform1f(U("CursorAmount"), state.LivingGlass ? cursorAmount : 0);
+  const age = rippleStart < 0 ? -1 : (now - rippleStart) / 1000;
+  gl.uniform2f(U("RippleAt"), rippleAt.x * s, rippleAt.y * s);
+  gl.uniform1f(U("RippleAge"), state.LivingGlass && age < 1.4 ? age : -1);
+
+  // Demo icons along the glass, and the colour each one spills into it.
+  const ictx = document.getElementById("icons").getContext("2d");
+  const ic = ictx.canvas; if (ic.width !== W || ic.height !== Hh) { ic.width = W; ic.height = Hh; }
+  ictx.clearRect(0, 0, W, Hh);
+  const n = demoIcons.length, step = S * 1.35, glow = new Float32Array(64), glowCol = new Float32Array(64);
+  demoIcons.forEach((hex, i) => {
+    const x = cx + (i - (n - 1) / 2) * step, y = cy;
+    const d = (mx - x) / (S * 1.5), mag = inside ? 1 + 0.3 * Math.exp(-d * d) : 1, sz = S * mag;
+    ictx.fillStyle = hex; ictx.beginPath(); ictx.roundRect(x - sz / 2, y - sz / 2, sz, sz, sz * 0.24); ictx.fill();
+    const c = parseInt(hex.slice(1), 16), r = (c >> 16 & 255) / 255, g = (c >> 8 & 255) / 255, b = (c & 255) / 255, m = Math.max(r, g, b);
+    const hov = inside && Math.abs(mx - x) < step / 2;
+    glow.set([x, y + S * 0.30, S * 0.95 * mag, 0.6 + (hov ? 0.4 : 0)], i * 4);
+    glowCol.set([r / m, g / m, b / m, 0], i * 4);
+  });
+  gl.uniform4fv(U("Glow"), glow);
+  gl.uniform4fv(U("GlowColor"), glowCol);
+  gl.uniform1f(U("GlowCount"), state.LivingGlass ? n : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   requestAnimationFrame(frame);
 }
