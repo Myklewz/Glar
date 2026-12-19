@@ -162,8 +162,86 @@ internal sealed class AppCatalog
     {
         if (appId is not null && _byId.TryGetValue(appId, out var a)) return a;
         if (exePath is not null && _byPath.TryGetValue(exePath, out a)) return a;
+        if (exePath is not null && Loaded)
+        {
+            var key = exePath.ToLowerInvariant();
+            var apps = _apps;
+            if (!ReferenceEquals(_matchedFor, apps))
+            {
+                _matched.Clear();
+                _matchedFor = apps;
+            }
+            if (!_matched.TryGetValue(key, out var found))
+            {
+                found = SystemApp(key) ?? ByInstallFolder(key, apps);
+                _matched[key] = found;
+            }
+            if (found is not null) return found;
+        }
         if (exePath is not null) return ForExe(exePath);
         return _adHoc.GetOrAdd("unknown", _ => new AppEntry { Id = "exe:unknown", Name = "?" });
+    }
+
+    private readonly ConcurrentDictionary<string, AppEntry?> _matched = new();
+    private object? _matchedFor;
+
+    /// <summary>Windows programs that Start lists under a shell name rather than their path.</summary>
+    private AppEntry? SystemApp(string exe)
+    {
+        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows).ToLowerInvariant();
+        if (exe == Path.Combine(win, "explorer.exe"))
+        {
+            if (_byId.TryGetValue("Microsoft.Windows.Explorer", out var e)) return e;
+            return _apps.FirstOrDefault(x => x.TargetPath is not null && x.TargetPath.EndsWith(@"\explorer.exe", StringComparison.Ordinal));
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A program inside an app's install folder belongs to that app, if the names agree.
+    /// Apps that update themselves start through a launcher (Discord's shortcut runs
+    /// Discord\Update.exe, the window comes from Discord\app-1.0.x\Discord.exe).
+    /// </summary>
+    private static AppEntry? ByInstallFolder(string exe, IReadOnlyList<AppEntry> apps)
+    {
+        string? dir = Path.GetDirectoryName(exe);
+        if (dir is null) return null;
+        string stem = Path.GetFileNameWithoutExtension(exe);
+        string file = Path.GetFileName(exe);
+        AppEntry? best = null;
+        int bestLen = 0;
+        foreach (var a in apps)
+        {
+            if (a.TargetPath is null) continue;
+            string? tdir = Path.GetDirectoryName(a.TargetPath);
+            if (tdir is null || tdir.Length <= bestLen || IsSharedFolder(tdir)) continue;
+            if (!(dir == tdir || dir.StartsWith(tdir + "\\", StringComparison.Ordinal))) continue;
+            bool sameFile = Path.GetFileName(a.TargetPath) == file;
+            string name = a.Name.ToLowerInvariant();
+            string firstWord = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+            bool namesAgree = stem.Length >= 3 && (name.Contains(stem) || (firstWord.Length >= 3 && stem.Contains(firstWord)));
+            if (!sameFile && !namesAgree) continue;
+            best = a;
+            bestLen = tdir.Length;
+        }
+        return best;
+    }
+
+    /// <summary>Folders that hold many programs, which say nothing about which app a program is.</summary>
+    private static bool IsSharedFolder(string dir)
+    {
+        static string F(Environment.SpecialFolder f) => Environment.GetFolderPath(f).ToLowerInvariant().TrimEnd('\\');
+        string d = dir.TrimEnd('\\');
+        if (d.Length <= 3) return true; // a drive root
+        string local = F(Environment.SpecialFolder.LocalApplicationData);
+        string[] shared =
+        [
+            F(Environment.SpecialFolder.Windows), F(Environment.SpecialFolder.System), F(Environment.SpecialFolder.SystemX86),
+            F(Environment.SpecialFolder.ProgramFiles), F(Environment.SpecialFolder.ProgramFilesX86),
+            F(Environment.SpecialFolder.ApplicationData), local, Path.Combine(local, "programs"),
+            Path.Combine(local, "microsoft", "windowsapps"),
+        ];
+        return shared.Contains(d);
     }
 
     /// <summary>An app entry for a program that isn't in the Start list.</summary>

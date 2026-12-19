@@ -32,6 +32,7 @@ internal sealed class DockView : PanelView, IDropHandler
         // Launch feedback: keeps bouncing until the app's window shows up.
         public long LaunchUntil;
         public int LaunchBaseline;
+        public nint LaunchForeground;
         // layout, recomputed every frame
         public float X, W;
         public float CenterX => X + W / 2 + Shift.Value;
@@ -210,7 +211,9 @@ internal sealed class DockView : PanelView, IDropHandler
             if (it.LaunchUntil != 0)
             {
                 long now = Environment.TickCount64;
-                if (now > it.LaunchUntil || it.App is null || App.Windows.WindowsOf(it.App).Count() > it.LaunchBaseline)
+                // Done once the app shows a window, or as soon as any new window comes to the front.
+                bool newFront = App.Windows.Foreground != it.LaunchForeground && now > it.LaunchUntil - 5600;
+                if (now > it.LaunchUntil || it.App is null || newFront || App.Windows.WindowsOf(it.App).Count() > it.LaunchBaseline)
                 {
                     it.LaunchUntil = 0;
                 }
@@ -699,6 +702,7 @@ internal sealed class DockView : PanelView, IDropHandler
         it.Bounce.Velocity = -330;
         it.LaunchBaseline = it.App is null ? 0 : App.Windows.WindowsOf(it.App).Count();
         it.LaunchUntil = Environment.TickCount64 + 6000;
+        it.LaunchForeground = App.Windows.Foreground;
     }
 
     /// <summary>Win+1…9 (and 0 for the tenth): opens or switches to that app, like the taskbar.</summary>
