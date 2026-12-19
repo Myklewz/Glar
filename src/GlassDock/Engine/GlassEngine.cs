@@ -241,6 +241,21 @@ internal sealed class GlassEngine : IDisposable
         return _capture is not null && _capture.Update(0) == CaptureResult.NewImage;
     }
 
+    /// <summary>
+    /// Did the screen change behind this panel since the last <see cref="ClearCaptureChanges"/>?
+    /// The margin covers how far the glass reaches sideways (refraction and frost).
+    /// </summary>
+    public bool CaptureTouches(GlassPanel p)
+    {
+        if (StreamingMode || _capture is null) return true;
+        var b = p.Bounds;
+        var o = _capture.Bounds;
+        int m = (int)(96 * p.Scale);
+        return _capture.Touches(new RawRect(b.Left - o.Left - m, b.Top - o.Top - m, b.Right - o.Left + m, b.Bottom - o.Top + m));
+    }
+
+    public void ClearCaptureChanges() => _capture?.ClearDirty();
+
     public void SetStreamingMode(bool on)
     {
         if (StreamingMode == on) return;

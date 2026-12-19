@@ -82,6 +82,7 @@ internal sealed class App : IDisposable
     private bool _capturePending;
     private long _lastCaptureRender, _nextStats;
     private int _renders;
+    private long _nextGpuTrim;
     private long _popupOpenedAt;
 
     public App()
@@ -304,13 +305,14 @@ internal sealed class App : IDisposable
         foreach (var p in _panels)
         {
             if (!p.IsShown) continue;
-            if (screenChanged || p.Dirty)
+            if (p.Dirty || (screenChanged && Engine.CaptureTouches(p)))
             {
                 Engine.Render(p);
                 _renders++;
             }
             Engine.UpdateComposition(p);
         }
+        if (screenChanged) Engine.ClearCaptureChanges();
         Engine.Commit();
 
         return animating;
@@ -398,6 +400,22 @@ internal sealed class App : IDisposable
         {
             _nextTrayKeep = t + 2000;
             // (The tray thread keeps itself on top and prunes dead icons.)
+        }
+        if (t >= _nextGpuTrim)
+        {
+            _nextGpuTrim = t + 3000;
+            // Panels that have been closed a while give their swap chains and textures back;
+            // they are rebuilt (in a few milliseconds) the next time they open.
+            bool released = false;
+            foreach (var p in _panels)
+            {
+                if (!p.IsShown && p.SwapChain is not null && t - p.HiddenAt > 8000)
+                {
+                    Engine.ReleasePanel(p);
+                    released = true;
+                }
+            }
+            if (released) Native.TrimWorkingSet();
         }
         if (t >= _nextFileCheck)
         {

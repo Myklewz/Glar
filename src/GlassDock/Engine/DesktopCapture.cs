@@ -34,6 +34,74 @@ internal sealed class DesktopCapture : IDisposable
 
     public bool HasImage { get; private set; }
 
+    // What changed on screen since the panels last looked (output-local px). The dock
+    // only needs a new frame when something changes behind it, not anywhere on screen.
+    private readonly List<RawRect> _dirty = new();
+    private bool _allDirty = true;
+    private RawRect[] _rectBuf = new RawRect[64];
+    private OutduplMoveRect[] _moveBuf = new OutduplMoveRect[16];
+
+    /// <summary>True if anything changed inside the rectangle (output-local px) since <see cref="ClearDirty"/>.</summary>
+    public bool Touches(RawRect r)
+    {
+        if (_allDirty) return true;
+        foreach (var d in _dirty)
+        {
+            if (d.Left < r.Right && d.Right > r.Left && d.Top < r.Bottom && d.Bottom > r.Top) return true;
+        }
+        return false;
+    }
+
+    public void ClearDirty()
+    {
+        _dirty.Clear();
+        _allDirty = false;
+    }
+
+    private unsafe void CollectChanges(OutduplFrameInfo info)
+    {
+        if (_allDirty) return;
+        if (info.TotalMetadataBufferSize == 0 || _dirty.Count > 256)
+        {
+            _allDirty = true;
+            return;
+        }
+        try
+        {
+            uint need;
+            var hr = _duplication!.GetFrameMoveRects((uint)(_moveBuf.Length * sizeof(OutduplMoveRect)), _moveBuf, out need);
+            if (hr.Code == unchecked((int)0x887A0003)) // DXGI_ERROR_MORE_DATA
+            {
+                _moveBuf = new OutduplMoveRect[need / sizeof(OutduplMoveRect) + 8];
+                hr = _duplication.GetFrameMoveRects((uint)(_moveBuf.Length * sizeof(OutduplMoveRect)), _moveBuf, out need);
+            }
+            if (hr.Failure) { _allDirty = true; return; }
+            for (int i = 0; i < need / sizeof(OutduplMoveRect); i++)
+            {
+                var m = _moveBuf[i];
+                var dst = m.DestinationRect;
+                _dirty.Add(dst);
+                _dirty.Add(new RawRect(m.SourcePoint.X, m.SourcePoint.Y, m.SourcePoint.X + dst.Right - dst.Left, m.SourcePoint.Y + dst.Bottom - dst.Top));
+            }
+
+            hr = _duplication.GetFrameDirtyRects((uint)(_rectBuf.Length * sizeof(RawRect)), _rectBuf, out need);
+            if (hr.Code == unchecked((int)0x887A0003))
+            {
+                _rectBuf = new RawRect[need / sizeof(RawRect) + 16];
+                hr = _duplication.GetFrameDirtyRects((uint)(_rectBuf.Length * sizeof(RawRect)), _rectBuf, out need);
+            }
+            if (hr.Failure) { _allDirty = true; return; }
+            for (int i = 0; i < need / sizeof(RawRect); i++) _dirty.Add(_rectBuf[i]);
+        }
+        catch
+        {
+            // Some versions throw for a full buffer instead of returning MORE_DATA: grow for next time.
+            if (_rectBuf.Length < 4096) _rectBuf = new RawRect[_rectBuf.Length * 2];
+            if (_moveBuf.Length < 1024) _moveBuf = new OutduplMoveRect[_moveBuf.Length * 2];
+            _allDirty = true;
+        }
+    }
+
     private bool _paused;
 
     /// <summary>Releases the duplication while a fullscreen game runs, and restarts it afterwards.</summary>
@@ -115,6 +183,7 @@ internal sealed class DesktopCapture : IDisposable
             resource?.Dispose();
             _duplication.Dispose();
             _duplication = null;
+            _allDirty = true;
             _retryDelay = Math.Min(_retryDelay * 2, 4000);
             _nextRetryTicks = Environment.TickCount64 + _retryDelay;
             return CaptureResult.NoChange;
@@ -133,6 +202,7 @@ internal sealed class DesktopCapture : IDisposable
             EnsureDesktopTexture(frame.Description);
             _context.CopyResource(Desktop!, frame);
             HasImage = true;
+            CollectChanges(info);
             return CaptureResult.NewImage;
         }
         finally

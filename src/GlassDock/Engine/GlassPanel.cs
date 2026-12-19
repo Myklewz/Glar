@@ -104,6 +104,8 @@ internal sealed class GlassPanel : IDisposable
     public float Scale => App.Current.Scale;
 
     public bool IsShown { get; private set; }
+    /// <summary>When the panel was last hidden (TickCount64), so idle panels can hand back their GPU memory.</summary>
+    public long HiddenAt { get; private set; }
     public bool Wanted { get; private set; }
     public bool Dirty { get; set; } = true;
     public Smooth Opacity = new(0, 16);
@@ -289,6 +291,7 @@ internal sealed class GlassPanel : IDisposable
         if (!Wanted && Opacity.Value <= 0.001f)
         {
             IsShown = false;
+            HiddenAt = Environment.TickCount64;
             Native.ShowWindow(VisualHandle, Native.SW_HIDE);
             return false;
         }
