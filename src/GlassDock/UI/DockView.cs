@@ -503,6 +503,9 @@ internal sealed class DockView : PanelView, IDropHandler
         {
             _hover = hover;
             _tipTimer = 0;
+            // Warm up the right-click menu: its recent files and their icons.
+            if (hover is { Kind: Kind.App, App: { } a })
+                foreach (var f in JumpList.Recent(a)) App.Icons.Get(f, 32);
         }
         Invalidate();
     }
@@ -712,6 +715,23 @@ internal sealed class DockView : PanelView, IDropHandler
             items.Add(new MenuItem(string.IsNullOrWhiteSpace(w.Title) ? app.Name : w.Title, Glyphs.Open, () => win.Activate()));
         }
         if (wins.Count > 0) items.Add(MenuItem.Sep);
+        // Recent files, from the app's own jump list: open one with this app.
+        var recent = JumpList.Recent(app);
+        if (recent.Count > 0)
+        {
+            items.Add(new MenuItem(L.T("recent"), Header: true));
+            foreach (var file in recent)
+            {
+                var f = file;
+                items.Add(new MenuItem(Path.GetFileName(f.TrimEnd('\\')), Glyphs.Document, () =>
+                {
+                    App.ClosePopups();
+                    if (!OpenWith.Open(app, new DropPayload(new[] { f }, Array.Empty<string>()))) ShellFiles.Open(f);
+                    if (!App.Windows.WindowsOf(app).Any()) StartLaunchBounce(it);
+                }, Icon: App.Icons.Get(f, 32)));
+            }
+            items.Add(MenuItem.Sep);
+        }
         items.Add(new MenuItem(wins.Count > 0 ? L.T("new.window") : L.T("open"), Glyphs.NewWindow, () => Launch(it)));
         if (app.Id != "exe:unknown")
         {

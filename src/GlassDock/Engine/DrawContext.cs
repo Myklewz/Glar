@@ -244,6 +244,7 @@ internal static class Glyphs
     public const string Exit = "\uE7E8";
     public const string Open = "\uE8A7";
     public const string More = "\uE712";
+    public const string Document = "\uE8A5";
     public const string User = "\uE77B";
     public const string Apps = "\uE71D";
 

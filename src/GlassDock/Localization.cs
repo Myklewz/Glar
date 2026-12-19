@@ -46,6 +46,7 @@ internal static class L
     {
         ["en"] = new()
         {
+            ["recent"] = "Recent",
             ["calc.copy"] = "Enter to copy",
             ["copied"] = "Copied {0}",
             ["kind.app"] = "App",
@@ -122,6 +123,7 @@ internal static class L
         },
         ["fr"] = new()
         {
+            ["recent"] = "Récents",
             ["calc.copy"] = "Entrée pour copier",
             ["copied"] = "{0} copié",
             ["kind.app"] = "Application",
@@ -198,6 +200,7 @@ internal static class L
         },
         ["es"] = new()
         {
+            ["recent"] = "Recientes",
             ["calc.copy"] = "Intro para copiar",
             ["copied"] = "{0} copiado",
             ["kind.app"] = "Aplicación",
@@ -274,6 +277,7 @@ internal static class L
         },
         ["pt"] = new()
         {
+            ["recent"] = "Recentes",
             ["calc.copy"] = "Enter para copiar",
             ["copied"] = "{0} copiado",
             ["kind.app"] = "Aplicativo",
@@ -350,6 +354,7 @@ internal static class L
         },
         ["de"] = new()
         {
+            ["recent"] = "Zuletzt verwendet",
             ["calc.copy"] = "Eingabe zum Kopieren",
             ["copied"] = "{0} kopiert",
             ["kind.app"] = "App",
