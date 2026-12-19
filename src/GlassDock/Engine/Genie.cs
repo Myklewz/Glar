@@ -153,7 +153,7 @@ internal sealed partial class GlassEngine
     {
         if (!Ready || !_snaps.TryGetValue(hwnd, out var snap)) return false;
         if (_genie is not null) FinishGenie(); // one at a time: the previous one ends at once
-        _genie = new GenieRun { Snap = snap, Icon = icon, Restore = restore, Duration = restore ? 0.42f : 0.5f, Done = done };
+        _genie = new GenieRun { Snap = snap, Icon = icon, Restore = restore, Duration = restore ? 0.3f : 0.36f, Done = done };
         if (restore)
         {
             // Its picture goes with it: the next minimise takes a fresh one.
@@ -164,6 +164,19 @@ internal sealed partial class GlassEngine
         _genieRect = new Native.RECT(Math.Min(s.Left, icon.Left) - 4, Math.Min(s.Top, icon.Top) - 4,
             Math.Max(s.Right, icon.Right) + 4, Math.Max(s.Bottom, icon.Bottom) + 4);
         _genieHideAt = 0;
+        // The first frame goes up right now, in the same moment the window disappears:
+        // waiting for the next loop pass left a blink with neither on screen.
+        try
+        {
+            DrawGenie(_genie, restore ? 1 : 0);
+            Commit();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Genie failed: {ex.Message}");
+            FinishGenie();
+            return false;
+        }
         return true;
     }
 
@@ -173,7 +186,7 @@ internal sealed partial class GlassEngine
         if (_genieHideAt != 0 && Environment.TickCount64 >= _genieHideAt)
         {
             _genieHideAt = 0;
-            if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
+            HideGenieWindow();
         }
         var run = _genie;
         if (run is null) return _genieHideAt != 0;
@@ -189,7 +202,7 @@ internal sealed partial class GlassEngine
         {
             Log.Write($"Genie failed: {ex.Message}");
             FinishGenie();
-            if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
+            HideGenieWindow();
         }
         return true;
     }
@@ -203,7 +216,7 @@ internal sealed partial class GlassEngine
         // The overlay stays a moment on its last frame, so the real window can appear under it
         // (restore) without a blank frame in between.
         _genieHideAt = Environment.TickCount64 + (run.Restore ? 70 : 0);
-        if (!run.Restore) { if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0); _genieHideAt = 0; }
+        if (!run.Restore) { HideGenieWindow(); _genieHideAt = 0; }
         try { run.Done?.Invoke(); } catch (Exception ex) { Log.Write($"Genie finish: {ex.Message}"); }
     }
 
@@ -235,10 +248,6 @@ internal sealed partial class GlassEngine
             _genieTarget.SetRoot(_genieVisual).CheckError();
             _dcomp.Commit();
         }
-        // The overlay covers just the window and the icon, above everything (the dock included).
-        Native.SetWindowPos(_genieWindow, Native.HWND_TOPMOST, gr.Left, gr.Top, _genieW, _genieH,
-            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
-
         float ox = gr.Left, oy = gr.Top;
         var s = run.Snap.Rect;
         var ic = run.Icon;
@@ -270,6 +279,31 @@ internal sealed partial class GlassEngine
         ctx.PSSetShaderResource(0, null!);
         ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
         _genieSwap.Present(0, PresentFlags.None);
+        // Only now is the overlay moved and shown: the new picture is ready, so it never
+        // appears for a frame with the last animation's leftovers.
+        Native.SetWindowPos(_genieWindow, Native.HWND_TOPMOST, gr.Left, gr.Top, _genieW, _genieH,
+            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+    }
+
+    /// <summary>Hides the overlay and leaves it empty, so nothing old can flash when it shows next.</summary>
+    private void HideGenieWindow()
+    {
+        if (_genieWindow == 0) return;
+        Native.ShowWindow(_genieWindow, 0);
+        try
+        {
+            if (_genieSwap is not null && _device is not null)
+            {
+                using var back = _genieSwap.GetBuffer<ID3D11Texture2D>(0);
+                using var rtv = _device.CreateRenderTargetView(back);
+                _context!.ClearRenderTargetView(rtv, new Color4(0, 0, 0, 0));
+                _genieSwap.Present(0, PresentFlags.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Genie clear: {ex.Message}");
+        }
     }
 
     private static float SmoothStep(float a, float b, float x)
