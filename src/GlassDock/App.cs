@@ -1,0 +1,1011 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace GlassDock;
+
+/// <summary>
+/// The whole app on one thread: a hidden message window, every glass panel, the
+/// shell services (apps, windows, tray, taskbar, status) and the frame loop.
+///
+/// The loop renders only when something changed: the screen behind a visible
+/// panel (from Desktop Duplication), a panel's content, or an animation. While
+/// animating it paces itself to the display with DwmFlush; otherwise it sleeps
+/// until there is input or 16 ms have passed.
+/// </summary>
+internal sealed class App : IDisposable
+{
+    public static App Current { get; private set; } = null!;
+
+    public static AppSettings Settings => Current._settings;
+    public static GlassLook Look { get => Current._look; set => Current._look = value; }
+    public static SystemStatus Status => Current._status;
+    public static AppCatalog Catalog => Current._catalog;
+    public static IconLoader Icons => Current._icons;
+    public static WindowTracker Windows => Current._windows;
+    public static TrayHost? Tray => Current._tray;
+    public static int PinsVersion => Current._pinsVersion;
+
+    public GlassEngine Engine { get; } = new();
+    public float Scale { get; private set; } = 1;
+
+    private AppSettings _settings;
+    private GlassLook _look;
+    private readonly SystemStatus _status = new();
+    private readonly AppCatalog _catalog = new();
+    private readonly IconLoader _icons = new();
+    private readonly WindowTracker _windows;
+    private TrayHost? _tray;
+    private InputHooks? _hooks;
+    private int _pinsVersion;
+
+    // Panels
+    private readonly List<GlassPanel> _panels = new();
+    private GlassPanel _dock = null!;
+    private DockView _dockView = null!;
+    private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
+        _calendar = null!, _preview = null!, _settingsPanel = null!;
+    private readonly List<GlassPanel> _stack = new(); // open popups, bottom to top
+
+    public static GlassPanel TrayPopup => Current._tray_;
+    public static GlassPanel VolumePopup => Current._volume;
+    public static GlassPanel NetworkPopup => Current._network;
+    public static GlassPanel CalendarPopup => Current._calendar;
+
+    // Main window & messages
+    private nint _hwnd;
+    private Native.WndProc? _wndProc;
+    private uint _shellHookMsg, _taskbarCreatedMsg;
+    private const uint WM_CATALOG_LOADED = Native.WM_APP + 31;
+    private const uint WM_WALLPAPER_LOADED = Native.WM_APP + 47;
+    private volatile WallpaperImage? _loadedWallpaper;
+    private long _trimAt;
+    private DropTarget? _dropTarget;
+    private const uint WM_CHECK_FOCUS = Native.WM_APP + 32;
+    private const int HotkeyScreenshot = 1;
+
+    // State
+    private bool _running = true;
+    private bool _fullscreen;
+    private int _fullscreenVotes;
+    private bool _maximized, _revealed;
+    private long _revealLeaveAt;
+    private string _fullscreenWhy = "";
+    private Native.RECT _monitor;
+    private DateTime _lookStamp, _settingsStamp;
+    private long _nextWindowRefresh, _nextEnforce, _nextFullscreenCheck, _nextTrayKeep, _nextFileCheck, _nextStatus, _nextEngineRetry;
+    private long _tooltipHideAt;
+    private bool _capturePending;
+    private long _lastCaptureRender, _nextStats;
+    private int _renders;
+    private long _popupOpenedAt;
+
+    public App()
+    {
+        Current = this;
+        _settings = AppSettings.Load();
+        _look = GlassLook.LoadOrCreate();
+        _lookStamp = Json.Stamp(GlassLook.FilePath);
+        _settingsStamp = Json.Stamp(AppSettings.FilePath);
+        L.SetLanguage(_settings.Language);
+        _windows = new WindowTracker(_catalog);
+    }
+
+    // ------------------------------------------------------------------ startup
+
+    public int Run()
+    {
+        CreateMainWindow();
+        UpdateMonitor();
+
+        Engine.Initialize();
+        CreatePanels();
+        ApplyCaptureMode();
+        LoadWallpaper();
+        // Drop files on a dock app to open them with it, or on the dock to pin them.
+        _dropTarget = DropTarget.Register(_dock.InputHandle, _dockView);
+        _trimAt = Environment.TickCount64 + 10000;
+
+        _catalog.LoadAsync(() => Native.PostMessageW(_hwnd, WM_CATALOG_LOADED, 0, 0));
+        _windows.Refresh();
+        _status.Start();
+
+        if (_settings.ReplaceTaskbar)
+        {
+            TaskbarControl.StartWatchdog();
+            TaskbarControl.Enforce();
+        }
+        if (_settings.HostTrayIcons)
+        {
+            try
+            {
+                _tray = new TrayHost((int)Math.Round(20 * Scale));
+                _tray.StartThread();
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Tray host failed: {ex}");
+                _tray = null;
+            }
+        }
+        _hooks = new InputHooks(_hwnd);
+        _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher;
+        _hooks.Start();
+        SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
+
+        _dock.Show(animate: true);
+        Log.Write("Running");
+        Loop();
+        Shutdown();
+        return 0;
+    }
+
+    private void CreateMainWindow()
+    {
+        _wndProc = MainProc;
+        var wc = new Native.WNDCLASSEX
+        {
+            cbSize = (uint)Marshal.SizeOf<Native.WNDCLASSEX>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            hInstance = Native.GetModuleHandleW(null),
+            lpszClassName = "GlassDock.Main",
+        };
+        Native.RegisterClassExW(ref wc);
+        _hwnd = Native.CreateWindowExW(Native.WS_EX_TOOLWINDOW, "GlassDock.Main", "Glass Dock", Native.WS_POPUP, 0, 0, 0, 0, 0, 0, wc.hInstance, 0);
+        _shellHookMsg = Native.RegisterWindowMessageW("SHELLHOOK");
+        _taskbarCreatedMsg = Native.RegisterWindowMessageW("TaskbarCreated");
+        Native.RegisterShellHookWindow(_hwnd);
+        if (!Native.RegisterHotKey(_hwnd, HotkeyScreenshot, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 'S'))
+        {
+            Log.Write("Ctrl+Alt+S is taken by another app; use the dock menu for screenshots.");
+        }
+    }
+
+    private void CreatePanels()
+    {
+        GlassPanel Add(PanelView view, string name, bool activatable)
+        {
+            var p = new GlassPanel(view, name, activatable);
+            _panels.Add(p);
+            Engine.Register(p);
+            return p;
+        }
+        _dockView = new DockView();
+        _dock = Add(_dockView, "Dock", false);
+        _launcher = Add(new LauncherView(), "Launcher", true);
+        _tray_ = Add(new TrayView(), "Background apps", false);
+        _volume = Add(new VolumeView(), "Volume", false);
+        _network = Add(new NetworkView(), "Network", false);
+        _calendar = Add(new CalendarView(), "Calendar", false);
+        _preview = Add(new PreviewView(), "Windows", false);
+        _settingsPanel = Add(new SettingsView(), "Settings", true);
+        _menu = Add(new MenuView(), "Menu", false);
+        _tooltip = Add(new TooltipView(), "Tooltip", false);
+        LayoutDock();
+    }
+
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
+
+    private void UpdateMonitor()
+    {
+        var mi = Native.PrimaryMonitor();
+        _monitor = mi.rcMonitor;
+        nint hmon = Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY);
+        float scale = 1;
+        try
+        {
+            if (GetDpiForMonitor(hmon, 0, out uint dx, out _) == 0 && dx > 0) scale = dx / 96f;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"DPI query failed: {ex.Message}");
+        }
+        Scale = scale;
+    }
+
+    /// <summary>The dock's window spans the bottom of the primary monitor; the glass inside it sizes itself.</summary>
+    private void LayoutDock()
+    {
+        int h = (int)Math.Ceiling(DockView.WindowHeight * Scale);
+        _dock.SetBounds(new Native.RECT(_monitor.Left, _monitor.Bottom - h, _monitor.Right, _monitor.Bottom));
+        _dock.ZoomOrigin = new Vector2(_monitor.Width / Scale / 2, DockView.WindowHeight);
+    }
+
+    // ------------------------------------------------------------------ main loop
+
+    private void Loop()
+    {
+        var clock = Stopwatch.StartNew();
+        double last = 0;
+        while (_running)
+        {
+            while (Native.PeekMessageW(out var msg, 0, 0, 0, Native.PM_REMOVE))
+            {
+                if (msg.message == Native.WM_QUIT) { _running = false; break; }
+                Native.TranslateMessage(ref msg);
+                Native.DispatchMessageW(ref msg);
+            }
+            if (!_running) break;
+
+            double now = clock.Elapsed.TotalSeconds;
+            float dt = (float)Math.Clamp(now - last, 0, 0.05);
+            last = now;
+
+            bool animating = false;
+            try
+            {
+                Timers();
+                animating = Frame(dt);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Frame failed, rebuilding the GPU state: {ex}");
+                Engine.Reset();
+                _nextEngineRetry = Environment.TickCount64 + 1000;
+            }
+
+            if (animating) Native.DwmFlush();
+            else Native.MsgWaitForMultipleObjectsEx(0, 0, 16, Native.QS_ALLINPUT, Native.MWMO_INPUTAVAILABLE);
+        }
+    }
+
+    private bool Frame(float dt)
+    {
+        if (!Engine.Ready)
+        {
+            if (Environment.TickCount64 < _nextEngineRetry) return false;
+            try
+            {
+                Engine.Initialize();
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"GPU not ready yet: {ex.Message}");
+                _nextEngineRetry = Environment.TickCount64 + 2000;
+                return false;
+            }
+        }
+
+        // A new screen image redraws the glass, at most about 60 times a second (high
+        // refresh-rate monitors would otherwise push it to 144 or 240).
+        if (Engine.PollCapture()) _capturePending = true;
+        long nowTicks = Environment.TickCount64;
+        bool screenChanged = _capturePending && nowTicks - _lastCaptureRender >= 15;
+        if (screenChanged)
+        {
+            _capturePending = false;
+            _lastCaptureRender = nowTicks;
+        }
+        if (_icons.TakeChanged()) MarkAllDirty();
+
+        bool animating = false;
+        foreach (var p in _panels)
+        {
+            if (!p.IsShown) continue;
+            animating |= p.StepTransition(dt);
+            if (!p.IsShown) continue;
+            if (p.View.Update(dt))
+            {
+                animating = true;
+                p.Dirty = true;
+            }
+            if (p.View is PopupView pv && pv.Measure() != pv.PlacedSize) Place(p, pv);
+        }
+
+        foreach (var p in _panels)
+        {
+            if (!p.IsShown) continue;
+            if (screenChanged || p.Dirty)
+            {
+                Engine.Render(p);
+                _renders++;
+            }
+            Engine.UpdateComposition(p);
+        }
+        Engine.Commit();
+
+        return animating;
+    }
+
+    // ------------------------------------------------------------------ streaming mode
+
+    private void LoadWallpaper()
+    {
+        var hwnd = _hwnd;
+        WallpaperSource.LoadAsync(_monitor, img =>
+        {
+            _loadedWallpaper = img;
+            Native.PostMessageW(hwnd, WM_WALLPAPER_LOADED, 0, 0);
+        });
+    }
+
+    private void ApplyCaptureMode()
+    {
+        bool visible = _settings.VisibleInCapture;
+        foreach (var p in _panels) p.SetCaptureVisible(visible);
+        Engine.SetStreamingMode(visible);
+        Log.Write(visible ? "Streaming mode: visible to screen capture, glass bends the wallpaper" : "Hidden from screen capture, glass bends the live screen");
+    }
+
+    private void Timers()
+    {
+        long t = Environment.TickCount64;
+        UpdateDockVisibility(t);
+
+        if (t >= _nextStats)
+        {
+            // Once a minute, so a log from a slow PC shows how busy the dock was.
+            if (_nextStats != 0) Log.Write($"Stats: {_renders / 60.0:0.0} panel redraws/s, {GC.GetTotalMemory(false) / 1048576} MB managed, {Environment.WorkingSet / 1048576} MB working set{(_fullscreen ? ", fullscreen" : "")}");
+            _renders = 0;
+            _nextStats = t + 60000;
+        }
+        if (_trimAt != 0 && t >= _trimAt)
+        {
+            // Hand back the start-up memory (catalog scan, icon loading) that isn't needed any more.
+            _trimAt = 0;
+            GC.Collect(2, GCCollectionMode.Optimized, false);
+            Native.TrimWorkingSet();
+        }
+        if (t >= _nextWindowRefresh)
+        {
+            _nextWindowRefresh = t + 1000;
+            _windows.Refresh();
+        }
+        if (t >= _nextStatus)
+        {
+            _nextStatus = t + 250;
+            int v = _status.Version;
+            _status.Poll();
+            if (v != _status.Version) _dock.Dirty = true;
+        }
+        if (t >= _nextFullscreenCheck)
+        {
+            _nextFullscreenCheck = t + 250;
+            CheckFullscreen();
+        }
+        if (_settings.ReplaceTaskbar && !_fullscreen && t >= _nextEnforce)
+        {
+            _nextEnforce = t + 2000;
+            TaskbarControl.Enforce();
+        }
+        if (_tray is not null && t >= _nextTrayKeep)
+        {
+            _nextTrayKeep = t + 2000;
+            // (The tray thread keeps itself on top and prunes dead icons.)
+        }
+        if (t >= _nextFileCheck)
+        {
+            _nextFileCheck = t + 1000;
+            ReloadFiles();
+        }
+        if (_tooltipHideAt != 0 && t >= _tooltipHideAt)
+        {
+            _tooltipHideAt = 0;
+            _tooltip.Hide();
+        }
+    }
+
+    private void ReloadFiles()
+    {
+        var ls = Json.Stamp(GlassLook.FilePath);
+        if (ls != _lookStamp)
+        {
+            _lookStamp = ls;
+            _look = GlassLook.LoadOrCreate(_look);
+            MarkAllDirty();
+            Log.Write("Glass look reloaded");
+        }
+        var ss = Json.Stamp(AppSettings.FilePath);
+        if (ss != _settingsStamp)
+        {
+            _settingsStamp = ss;
+            _settings = AppSettings.Load();
+            _pinsVersion++;
+            ApplySettings();
+        }
+    }
+
+    // ------------------------------------------------------------------ dock visibility
+
+    /// <summary>
+    /// Over a maximised window the dock gets out of the way; push the mouse against
+    /// the bottom of the screen to bring it back. Over normal windows it always shows.
+    /// </summary>
+    private void UpdateDockVisibility(long t)
+    {
+        if (_fullscreen) return; // fully hidden, handled by CheckFullscreen
+        bool want = true;
+        if (_maximized)
+        {
+            Native.GetCursorPos(out var pt);
+            bool onMonitor = pt.X >= _monitor.Left && pt.X < _monitor.Right;
+            // "Almost touching" the bottom is enough: the last few pixels of the screen.
+            bool atEdge = onMonitor && pt.Y >= _monitor.Bottom - (int)Math.Ceiling(6 * Scale);
+            var g = _dock.Glass;
+            float s = Scale;
+            int gl = _dock.Bounds.Left + (int)((g.X - 40) * s), gr = _dock.Bounds.Left + (int)((g.Right + 40) * s);
+            bool overDock = onMonitor && pt.X >= gl && pt.X <= gr && pt.Y >= DockGlassTop - (int)(30 * s);
+            if (atEdge || overDock && _revealed)
+            {
+                _revealed = true;
+                _revealLeaveAt = 0;
+            }
+            else if (_revealed && !AnyPopupOpen)
+            {
+                if (_revealLeaveAt == 0) _revealLeaveAt = t + 500;
+                else if (t >= _revealLeaveAt) _revealed = false;
+            }
+            want = _revealed || AnyPopupOpen;
+        }
+        else
+        {
+            _revealed = false;
+        }
+        if (want && !_dock.Wanted) _dock.Show();
+        else if (!want && _dock.Wanted)
+        {
+            _dock.Hide();
+            HideTooltipNow();
+        }
+    }
+
+    // ------------------------------------------------------------------ fullscreen games
+
+    private void CheckFullscreen()
+    {
+        bool raw = DetectFullscreen();
+        // Switch only once the answer has been steady for a moment (0.5 s in, 1 s out),
+        // so a window flashing past never makes the dock flicker.
+        _fullscreenVotes = raw == _fullscreen ? 0 : _fullscreenVotes + 1;
+        if (_fullscreenVotes < (raw ? 2 : 4)) return;
+        _fullscreenVotes = 0;
+        bool fs = raw;
+        _fullscreen = fs;
+        Log.Write(fs ? $"Fullscreen app ({_fullscreenWhy}): dock steps aside, input hooks off" : "Fullscreen app gone: dock back");
+        if (fs)
+        {
+            ClosePopups();
+            _tooltip.Hide(false);
+            _dock.Hide(false); // gone at once, not faded
+            Engine.SetPaused(true);
+            Native.TrimWorkingSet();
+        }
+        else
+        {
+            Engine.SetPaused(false);
+            // UpdateDockVisibility brings the dock back (unless a maximised window is in front).
+        }
+        if (_hooks is not null)
+        {
+            // In a game, unhook the keyboard and mouse entirely: nothing of ours watches or sends input.
+            _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher && !fs;
+            _hooks.SetSuspended(fs);
+        }
+    }
+
+    private bool DetectFullscreen()
+    {
+        // Windows' own signal: 2 = busy (a fullscreen app), 3 = Direct3D exclusive fullscreen, 4 = presentation mode.
+        if (Native.SHQueryUserNotificationState(out int state) == 0 && state is 2 or 3 or 4)
+        {
+            _fullscreenWhy = $"Windows reports state {state}";
+            return true;
+        }
+
+        // The window you're using is fullscreen on any monitor (a game on the second screen counts too).
+        nint fg = Native.GetForegroundWindow();
+        if (fg != 0)
+        {
+            Native.GetWindowThreadProcessId(fg, out uint fgPid);
+            if (fgPid == Environment.ProcessId) return _fullscreen; // our own launcher/menus have focus
+            if (IsFullscreenWindow(fg))
+            {
+                _fullscreenWhy = Native.GetClassName(fg);
+                return true;
+            }
+        }
+
+        // Focus may be on another monitor while a fullscreen video or game fills the dock's monitor.
+        // Walk the windows from the top: the first real window on the dock's monitor decides.
+        bool found = false, zoomed = false;
+        uint own = (uint)Environment.ProcessId;
+        Native.EnumWindows((h, _) =>
+        {
+            if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || IsOverlay(h) || Native.IsCloaked(h)) return true;
+            Native.GetWindowThreadProcessId(h, out uint pid);
+            if (pid == own) return true;
+            string cls = Native.GetClassName(h);
+            if (cls is "Progman" or "WorkerW") return false; // reached the desktop
+            if (!Native.GetWindowRect(h, out var r)) return true;
+            if (r.Right <= _monitor.Left || r.Left >= _monitor.Right || r.Bottom <= _monitor.Top || r.Top >= _monitor.Bottom) return true;
+            if (r.Width < 50 || r.Height < 50) return true;
+            long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
+            bool covers = r.Left <= _monitor.Left && r.Top <= _monitor.Top && r.Right >= _monitor.Right && r.Bottom >= _monitor.Bottom;
+            if (!covers && (ex & Native.WS_EX_TOPMOST) != 0) return true; // small always-on-top window (picture-in-picture)
+            found = IsFullscreenWindow(h);
+            if (found) _fullscreenWhy = cls;
+            zoomed = !found && Native.IsZoomed(h);
+            return false;
+        }, 0);
+        _maximized = zoomed;
+        return found;
+    }
+
+    /// <summary>
+    /// Overlays (NVIDIA, Steam, Discord, Xbox Game Bar) are invisible, click-through
+    /// windows the size of the screen. They must never count as fullscreen apps.
+    /// </summary>
+    private static bool IsOverlay(nint h)
+    {
+        long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
+        if ((ex & (Native.WS_EX_TRANSPARENT | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE)) != 0) return true;
+        if ((ex & Native.WS_EX_LAYERED) != 0 && (ex & Native.WS_EX_TOPMOST) != 0) return true;
+        return false;
+    }
+
+    /// <summary>Fills its whole monitor, has no title bar, isn't simply maximised and isn't an overlay or the desktop.</summary>
+    private static bool IsFullscreenWindow(nint h)
+    {
+        if (IsOverlay(h)) return false;
+        string cls = Native.GetClassName(h);
+        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow") return false;
+        if (!Native.GetWindowRect(h, out var r)) return false;
+        var m = Native.GetMonitorInfo(Native.MonitorFromWindow(h, Native.MONITOR_DEFAULTTONEAREST)).rcMonitor;
+        if (!(r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom)) return false;
+        // The taskbar auto-hides, so maximised windows fill the screen too; they keep the dock.
+        if (Native.IsZoomed(h)) return false;
+        long style = Native.GetWindowLongPtr(h, Native.GWL_STYLE);
+        return (style & Native.WS_CAPTION) != Native.WS_CAPTION;
+    }
+
+    // ------------------------------------------------------------------ main window messages
+
+    private nint MainProc(nint hwnd, uint msg, nint wParam, nint lParam)
+    {
+        try
+        {
+            if (msg == _shellHookMsg && _shellHookMsg != 0)
+            {
+                _windows.OnShellHook((int)wParam, lParam);
+                return 0;
+            }
+            if (msg == _taskbarCreatedMsg && _taskbarCreatedMsg != 0)
+            {
+                // Explorer restarted: hide its new taskbar again.
+                if (_settings.ReplaceTaskbar) TaskbarControl.Enforce();
+                return 0;
+            }
+            switch (msg)
+            {
+                case InputHooks.WM_HOOK_WINKEY:
+                    if (!_fullscreen) ToggleLauncher();
+                    return 0;
+                case InputHooks.WM_HOOK_WINNUM:
+                    if (!_fullscreen) _dockView.ActivateSlot((int)wParam);
+                    return 0;
+                case InputHooks.WM_HOOK_MOUSEDOWN:
+                    OnGlobalMouseDown(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
+                    return 0;
+                case WM_CATALOG_LOADED:
+                    OnCatalogLoaded();
+                    return 0;
+                case WM_WALLPAPER_LOADED:
+                    Engine.SetWallpaper(_loadedWallpaper);
+                    if (_loadedWallpaper is not null) Log.Write($"Wallpaper: {_loadedWallpaper.Width}x{_loadedWallpaper.Height} ({_loadedWallpaper.Source})");
+                    return 0;
+                case WM_CHECK_FOCUS:
+                    CheckFocus();
+                    return 0;
+                case Native.WM_HOTKEY:
+                    if ((int)wParam == HotkeyScreenshot) TakeScreenshot();
+                    return 0;
+                case Native.WM_DISPLAYCHANGE:
+                case Native.WM_DPICHANGED:
+                    OnDisplayChanged();
+                    return 0;
+                case Native.WM_SETTINGCHANGE:
+                    if ((int)wParam == Native.SPI_SETDESKWALLPAPER) LoadWallpaper();
+                    Ui.ResetAccent();
+                    MarkAllDirty();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Main window message 0x{msg:X4} failed: {ex}");
+        }
+        return Native.DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private void OnCatalogLoaded()
+    {
+        if (!_settings.PinsInitialized)
+        {
+            _settings.Pinned = _catalog.DefaultPins();
+            _settings.PinsInitialized = true;
+            SaveSettings();
+        }
+        _catalog.MarkChanged();
+        _windows.Refresh();
+        _pinsVersion++;
+        MarkAllDirty();
+    }
+
+    private void OnDisplayChanged()
+    {
+        Log.Write("Display changed");
+        ClosePopups();
+        UpdateMonitor();
+        Engine.Reset(); // the capture output may have changed
+        _nextEngineRetry = Environment.TickCount64 + 300;
+        LoadWallpaper();
+        LayoutDock();
+        if (_settings.ReplaceTaskbar) TaskbarControl.Enforce();
+        MarkAllDirty();
+    }
+
+    // ------------------------------------------------------------------ popups
+
+    public static bool AnyPopupOpen => Current._stack.Count > 0;
+    public static bool TooltipVisible => Current._tooltip.Wanted;
+
+    private int DockGlassTop => _dockView.GlassTopScreen;
+
+    /// <summary>Opens a popup above the dock (closing others), or closes it if it is already open.</summary>
+    public static void TogglePopup(GlassPanel panel, int anchorX)
+    {
+        var app = Current;
+        if (app._stack.Contains(panel) && panel.Wanted)
+        {
+            ClosePopups();
+            return;
+        }
+        // A click on the dock that closed this popup a moment ago (via the mouse hook) shouldn't reopen it.
+        if (app._lastClosedPanel == panel && Environment.TickCount64 - app._lastClosedAt < 250) return;
+        app.Open(panel, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+    }
+
+    private GlassPanel? _lastClosedPanel;
+    private long _lastClosedAt;
+
+    private void Open(GlassPanel panel, Placement placement, Native.POINT anchor, bool child)
+    {
+        HideTooltip();
+        if (!child) CloseAllExcept(null);
+        else
+        {
+            // A child replaces any other child (only the bottom popup is kept).
+            while (_stack.Count > 1) CloseTop();
+            if (_stack.Count == 1 && _stack[0] == panel) CloseTop();
+        }
+        var view = (PopupView)panel.View;
+        view.Placement = placement;
+        view.Anchor = anchor;
+        Place(panel, view);
+        _stack.Add(panel);
+        _popupOpenedAt = Environment.TickCount64;
+        panel.Dirty = true;
+        panel.Show();
+    }
+
+    private void Place(GlassPanel panel, PopupView view)
+    {
+        float s = Scale, m = PopupView.Margin;
+        var size = view.Measure();
+        view.PlacedSize = size;
+        float monL = _monitor.Left / s, monT = _monitor.Top / s, monR = _monitor.Right / s, monB = _monitor.Bottom / s;
+        float gx, gy;
+        Vector2 origin;
+        switch (view.Placement)
+        {
+            case Placement.AtPoint:
+            {
+                gx = view.Anchor.X / s;
+                gy = view.Anchor.Y / s;
+                if (gy + size.Y > DockGlassTop / s - 8) gy -= size.Y; // open upward near the dock
+                origin = new Vector2(0, 0);
+                break;
+            }
+            case Placement.Center:
+                gx = (monL + monR - size.X) / 2;
+                gy = (monT + monB - size.Y) / 2;
+                origin = size / 2;
+                break;
+            default:
+            {
+                float topY = view.Anchor.Y != 0 ? view.Anchor.Y / s : DockGlassTop / s;
+                gx = view.Anchor.X / s - size.X / 2;
+                gy = topY - view.AnchorGap - size.Y;
+                origin = new Vector2(view.Anchor.X / s - gx, size.Y + view.AnchorGap);
+                break;
+            }
+        }
+        gx = Math.Clamp(gx, monL + 8, MathF.Max(monL + 8, monR - 8 - size.X));
+        gy = Math.Clamp(gy, monT + 8, MathF.Max(monT + 8, monB - 8 - size.Y));
+        if (view.Placement == Placement.AboveDock) origin.X = view.Anchor.X / s - gx;
+
+        int left = (int)MathF.Floor((gx - m) * s), top = (int)MathF.Floor((gy - m) * s);
+        int w = (int)MathF.Ceiling((size.X + 2 * m) * s), h = (int)MathF.Ceiling((size.Y + 2 * m) * s);
+        panel.SetBounds(new Native.RECT(left, top, left + w, top + h));
+        float offX = gx - left / s, offY = gy - top / s;
+        panel.SetGlass(new RectF(offX, offY, size.X, size.Y), view.CornerRadius);
+        panel.ZoomOrigin = new Vector2(offX + origin.X, offY + origin.Y);
+    }
+
+    private void CloseTop()
+    {
+        var p = _stack[^1];
+        _stack.RemoveAt(_stack.Count - 1);
+        p.Hide();
+        _lastClosedPanel = p;
+        _lastClosedAt = Environment.TickCount64;
+    }
+
+    private void CloseAllExcept(GlassPanel? keep)
+    {
+        for (int i = _stack.Count - 1; i >= 0; i--)
+        {
+            if (_stack[i] == keep) continue;
+            var p = _stack[i];
+            _stack.RemoveAt(i);
+            p.Hide();
+            _lastClosedPanel = p;
+            _lastClosedAt = Environment.TickCount64;
+        }
+    }
+
+    public static void ClosePopups()
+    {
+        Current.CloseAllExcept(null);
+        Current.HideTooltipNow();
+    }
+
+    /// <summary>Closes context menus but leaves the popup they came from.</summary>
+    public static void CloseMenus()
+    {
+        var app = Current;
+        if (app._stack.Count > 0 && app._stack[^1] == app._menu) app.CloseTop();
+    }
+
+    public static void ToggleLauncher()
+    {
+        var app = Current;
+        if (app._stack.Contains(app._launcher))
+        {
+            ClosePopups();
+            return;
+        }
+        ((LauncherView)app._launcher.View).Reset();
+        int center = (app._monitor.Left + app._monitor.Right) / 2;
+        app.Open(app._launcher, Placement.AboveDock, new Native.POINT(center, 0), child: false);
+    }
+
+    public static void OpenSettings()
+    {
+        var app = Current;
+        int center = (app._monitor.Left + app._monitor.Right) / 2;
+        app.Open(app._settingsPanel, Placement.AboveDock, new Native.POINT(center, 0), child: false);
+    }
+
+    public static void ShowPreviews(AppEntry entry, int anchorX)
+    {
+        var app = Current;
+        if (app._stack.Contains(app._preview))
+        {
+            ClosePopups();
+            return;
+        }
+        ((PreviewView)app._preview.View).SetApp(entry);
+        app.Open(app._preview, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+    }
+
+    public static void ShowMenuAboveDock(List<MenuItem> items, int anchorX)
+    {
+        var app = Current;
+        ((MenuView)app._menu.View).SetItems(items);
+        app.Open(app._menu, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+    }
+
+    /// <summary>A menu at a point, on top of the current popup (which stays open).</summary>
+    public static void ShowMenuAt(List<MenuItem> items, Native.POINT screen)
+    {
+        var app = Current;
+        ((MenuView)app._menu.View).SetItems(items);
+        bool child = app._stack.Count > 0 && app._stack[^1] != app._menu || app._stack.Count > 1;
+        app.Open(app._menu, Placement.AtPoint, screen, child);
+    }
+
+    /// <summary>A click anywhere on screen (from the mouse hook): close popups it landed outside of.</summary>
+    private void OnGlobalMouseDown(int x, int y)
+    {
+        if (_stack.Count == 0) return;
+        // Clicks on the dock are handled by the dock itself (it toggles its popups).
+        if (_dock.ContainsScreenPoint(x, y)) return;
+        for (int i = _stack.Count - 1; i >= 0; i--)
+        {
+            if (_stack[i].ContainsScreenPoint(x, y))
+            {
+                // Inside a lower popup: close the ones above it.
+                while (_stack.Count - 1 > i) CloseTop();
+                return;
+            }
+        }
+        ClosePopups();
+    }
+
+    /// <summary>An activatable popup lost focus: close everything unless focus moved to another of our panels.</summary>
+    public static void PopupDeactivated() => Native.PostMessageW(Current._hwnd, WM_CHECK_FOCUS, 0, 0);
+
+    private void CheckFocus()
+    {
+        if (_stack.Count == 0) return;
+        if (Environment.TickCount64 - _popupOpenedAt < 300) return; // focus settling just after opening
+        nint fg = Native.GetForegroundWindow();
+        if (_panels.Any(p => p.InputHandle == fg)) return;
+        ClosePopups();
+    }
+
+    // ------------------------------------------------------------------ tooltip
+
+    public static void ShowTooltip(string text, int anchorX, int topY)
+    {
+        var app = Current;
+        if (app._fullscreen) return;
+        var view = (TooltipView)app._tooltip.View;
+        view.SetText(text);
+        view.Placement = Placement.AboveDock;
+        view.Anchor = new Native.POINT(anchorX, topY);
+        view.AnchorGap = 10;
+        app.Place(app._tooltip, view);
+        app._tooltipHideAt = 0;
+        if (!app._tooltip.Wanted) app._tooltip.Show();
+    }
+
+    public static void HideTooltip()
+    {
+        var app = Current;
+        if (app._tooltip.Wanted && app._tooltipHideAt == 0) app._tooltipHideAt = Environment.TickCount64 + 60;
+    }
+
+    private void HideTooltipNow()
+    {
+        _tooltipHideAt = 0;
+        _tooltip.Hide();
+    }
+
+    private void Toast(string text)
+    {
+        int center = (_monitor.Left + _monitor.Right) / 2;
+        ShowTooltip(text, center, DockGlassTop);
+        _tooltipHideAt = Environment.TickCount64 + 2500;
+    }
+
+    // ------------------------------------------------------------------ pins
+
+    public static bool IsPinned(AppEntry app) => Settings.Pinned.Any(id => id.Equals(app.Id, StringComparison.OrdinalIgnoreCase));
+
+    public static void Pin(AppEntry app)
+    {
+        if (IsPinned(app)) return;
+        Settings.Pinned.Add(app.Id);
+        Current._pinsVersion++;
+        SaveSettings();
+    }
+
+    public static void Unpin(AppEntry app)
+    {
+        Settings.Pinned.RemoveAll(id => id.Equals(app.Id, StringComparison.OrdinalIgnoreCase));
+        Current._pinsVersion++;
+        SaveSettings();
+    }
+
+    public static void SetPinOrder(List<string> ids)
+    {
+        // Keep pins that aren't shown (not installed right now) at the end.
+        var rest = Settings.Pinned.Where(p => !ids.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        Settings.Pinned = ids.Concat(rest).ToList();
+        Current._pinsVersion++;
+        SaveSettings();
+    }
+
+    public static void BounceApp(AppEntry app) => Current._dock.Dirty = true;
+
+    // ------------------------------------------------------------------ settings
+
+    public static void SaveSettings()
+    {
+        var app = Current;
+        app._settings.Save();
+        app._settingsStamp = Json.Stamp(AppSettings.FilePath);
+    }
+
+    public static void SaveLook()
+    {
+        var app = Current;
+        Json.Save(GlassLook.FilePath, app._look);
+        app._lookStamp = Json.Stamp(GlassLook.FilePath);
+    }
+
+    /// <summary>Applies changed settings right away.</summary>
+    public static void ApplySettings()
+    {
+        var app = Current;
+        var s = app._settings;
+        string before = L.Current;
+        L.SetLanguage(s.Language);
+        SystemStatus.SetStartWithWindows(s.StartWithWindows);
+        if (s.ReplaceTaskbar) TaskbarControl.Enforce();
+        else TaskbarControl.Restore();
+        if (app._hooks is not null) app._hooks.InterceptWinKey = s.WinKeyOpensLauncher && !app._fullscreen;
+        if (s.VisibleInCapture != app.Engine.StreamingMode) app.ApplyCaptureMode();
+        app.LayoutDock();
+        MarkAllDirty();
+        if (before != L.Current) Log.Write($"Language: {L.Current}");
+    }
+
+    /// <summary>Resizes the dock after an icon-size change.</summary>
+    public static void RelayoutDock()
+    {
+        Current.LayoutDock();
+        MarkAllDirty();
+    }
+
+    public static void MarkAllDirty()
+    {
+        foreach (var p in Current._panels) p.Dirty = true;
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    public static void TakeScreenshot()
+    {
+        var app = Current;
+        app.HideTooltipNow();
+        string? path = null;
+        try
+        {
+            path = app.Engine.Screenshot();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Screenshot failed: {ex}");
+        }
+        if (path is null) return;
+        Log.Write($"Screenshot: {path}");
+        app.Toast(L.T("screenshot.saved"));
+        try
+        {
+            Process.Start("explorer.exe", $"/select,\"{path}\"");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Could not show the screenshot: {ex.Message}");
+        }
+    }
+
+    public static void Quit()
+    {
+        Current._running = false;
+    }
+
+    private void Shutdown()
+    {
+        Log.Write("Shutting down");
+        foreach (var p in _panels) p.Hide(false);
+        if (_dropTarget is not null) DropTarget.Unregister(_dock.InputHandle);
+        _hooks?.Dispose();
+        _tray?.Dispose();
+        if (_settings.ReplaceTaskbar) TaskbarControl.Restore();
+        Native.UnregisterHotKey(_hwnd, HotkeyScreenshot);
+        Native.DeregisterShellHookWindow(_hwnd);
+    }
+
+    public void Dispose()
+    {
+        foreach (var p in _panels) p.Dispose();
+        Engine.Dispose();
+        _icons.Dispose();
+        _status.Dispose();
+        if (_hwnd != 0) Native.DestroyWindow(_hwnd);
+    }
+}

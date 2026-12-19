@@ -1,0 +1,46 @@
+name: Glass Dock build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      # The app compiles its shader at startup. Compile it here as well, with
+      # Microsoft's fxc, so a shader error fails the build instead of the app.
+      - name: Check shader with fxc
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" |
+                 Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { throw "fxc.exe not found" }
+          $src = "src/GlassDock/Shaders/Glass.hlsl"
+          & $fxc.FullName /nologo /T vs_4_0 /E VSMain /O3 /Fo NUL $src
+          if ($LASTEXITCODE -ne 0) { throw "Vertex shader failed to compile" }
+          & $fxc.FullName /nologo /T ps_4_0 /E PSMain /O3 /Fo NUL $src
+          if ($LASTEXITCODE -ne 0) { throw "Pixel shader failed to compile" }
+
+      - name: Publish single-file exe
+        run: >
+          dotnet publish src/GlassDock/GlassDock.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -o out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassDock-win-x64
+          path: out/GlassDock.exe

@@ -1,0 +1,682 @@
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using Vortice;
+using Vortice.D3DCompiler;
+using Vortice.Direct2D1;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
+using Vortice.DirectWrite;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+using FeatureLevel = Vortice.Direct3D.FeatureLevel;
+using Filter = Vortice.Direct3D11.Filter;
+using D2DAlphaMode = Vortice.DCommon.AlphaMode;
+using D2DPixelFormat = Vortice.DCommon.PixelFormat;
+
+namespace GlassDock;
+
+/// <summary>
+/// Owns the GPU and draws every glass panel. All on the UI thread.
+///
+/// For each panel, every time it changes:
+///   1. the area of the screen behind it is copied from the desktop capture and
+///      mip-mapped (cheap blur);
+///   2. Glass.hlsl draws the glass into the panel's transparent swap chain;
+///   3. the panel's view draws its content (icons, text) on top with Direct2D;
+///   4. DirectComposition shows the result, and fades and zooms it for open
+///      and close animations.
+/// </summary>
+internal sealed class GlassEngine : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GlassConstants // must match the cbuffer in Glass.hlsl
+    {
+        public Vector2 WindowSize, CaptureOrigin, CaptureSize, GlassCenter, GlassHalfSize;
+        public float CornerRadius, Bevel, Thickness, Ior;
+        public float Refraction, Dispersion, Frost, Scale;
+        public float Tint, Saturation, Reflection, Specular;
+        public float ShadowAlpha, ShadowRadius;
+        public Vector2 LightDir;
+        public float Opacity, Pad;
+    }
+
+    private IDXGIFactory2? _factory;
+    private ID3D11Device? _device;
+    private ID3D11DeviceContext? _context;
+    private DesktopCapture? _capture;
+    private ID3D11VertexShader? _vs;
+    private ID3D11PixelShader? _ps;
+    private ID3D11SamplerState? _sampler;
+    private ID3D11Buffer? _constants;
+    private ID3D11Texture2D? _lumaStaging;
+    private IDCompositionDevice? _dcomp;
+    private ID2D1Factory1? _d2dFactory;
+    private ID2D1Device? _d2dDevice;
+    private ID2D1DeviceContext? _d2d;
+    private IDWriteFactory? _dwrite;
+    private readonly List<GlassPanel> _panels = new();
+    private bool _paused;
+    private bool _compDirty;
+
+    // The wallpaper, which streaming mode bends instead of the live screen.
+    private ID3D11Texture2D? _wallpaper;
+    private ID3D11ShaderResourceView? _wallpaperSrv;
+    private WallpaperImage? _wallpaperImage;
+    private bool _wallpaperChanged;
+
+    /// <summary>
+    /// Streaming mode: the panels are visible to screen capture (Discord, OBS), so they
+    /// can't bend the live screen (they would see themselves). They bend the wallpaper.
+    /// </summary>
+    public bool StreamingMode { get; private set; }
+
+    public DrawContext? Draw { get; private set; }
+    public bool Ready => _device is not null;
+    public bool HasImage => StreamingMode ? _wallpaperImage is not null : _capture?.HasImage == true;
+
+    /// <summary>What the glass bends: the live screen, or the wallpaper in streaming mode.</summary>
+    private ID3D11Texture2D? Source => StreamingMode ? EnsureWallpaper() : _capture?.Desktop;
+
+    public void Register(GlassPanel panel) => _panels.Add(panel);
+
+    // ------------------------------------------------------------------ lifetime
+
+    public void Initialize()
+    {
+        _factory = DXGI.CreateDXGIFactory1<IDXGIFactory2>();
+        var (adapter, output) = FindPrimaryOutput();
+        using (adapter)
+        {
+            FeatureLevel[] levels = [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0];
+            D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, levels,
+                out ID3D11Device device, out ID3D11DeviceContext context).CheckError();
+            _device = device;
+            _context = context;
+        }
+        _capture = new DesktopCapture(_device, _context, output);
+
+        CreateShaders();
+
+        using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
+        {
+            _dcomp = DComp.DCompositionCreateDevice<IDCompositionDevice>(dxgiDevice);
+            _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>(Vortice.Direct2D1.FactoryType.SingleThreaded);
+            _d2dDevice = _d2dFactory.CreateDevice(dxgiDevice);
+        }
+        _d2d = _d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
+        _d2d.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
+        _dwrite = DWrite.DWriteCreateFactory<IDWriteFactory>(Vortice.DirectWrite.FactoryType.Shared);
+        Draw = new DrawContext(_d2d, _dwrite);
+
+        foreach (var p in _panels) p.Dirty = true;
+        Log.Write($"Engine ready: {_device.FeatureLevel}, monitor {_capture.Bounds.Left},{_capture.Bounds.Top} {_capture.Bounds.Right - _capture.Bounds.Left}x{_capture.Bounds.Bottom - _capture.Bounds.Top}");
+    }
+
+    private (IDXGIAdapter1, IDXGIOutput1) FindPrimaryOutput()
+    {
+        var mon = Native.PrimaryMonitor().rcMonitor;
+        var adapters = new List<IDXGIAdapter1>();
+        var outputs = new List<(IDXGIAdapter1 Adapter, IDXGIOutput Output)>();
+        for (uint a = 0; _factory!.EnumAdapters1(a, out IDXGIAdapter1? adapter).Success; a++)
+        {
+            adapters.Add(adapter);
+            for (uint o = 0; adapter.EnumOutputs(o, out IDXGIOutput? output).Success; o++)
+            {
+                outputs.Add((adapter, output));
+            }
+        }
+        try
+        {
+            if (outputs.Count == 0) throw new InvalidOperationException("No monitor found to capture.");
+            var best = outputs.FirstOrDefault(x =>
+            {
+                var r = x.Output.Description.DesktopCoordinates;
+                return r.Left == mon.Left && r.Top == mon.Top;
+            });
+            if (best.Output is null) best = outputs[0];
+            return (best.Adapter.QueryInterface<IDXGIAdapter1>(), best.Output.QueryInterface<IDXGIOutput1>());
+        }
+        finally
+        {
+            foreach (var (_, o) in outputs) o.Dispose();
+            foreach (var a in adapters) a.Dispose();
+        }
+    }
+
+    private void CreateShaders()
+    {
+        string Resource(string name)
+        {
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)
+                ?? throw new InvalidOperationException($"{name} is missing from the build.");
+            using var r = new StreamReader(s);
+            return r.ReadToEnd();
+        }
+        string source = Resource("Glass.hlsl").Replace("#include \"GlassCore.hlsli\"", Resource("GlassCore.hlsli"));
+
+        // d3dcompiler_47.dll ships with Windows 10 and 11.
+        ReadOnlyMemory<byte> vs = Compiler.Compile(source, "VSMain", "Glass.hlsl", "vs_4_0", ShaderFlags.OptimizationLevel3);
+        ReadOnlyMemory<byte> ps = Compiler.Compile(source, "PSMain", "Glass.hlsl", "ps_4_0", ShaderFlags.OptimizationLevel3);
+        _vs = _device!.CreateVertexShader(vs.Span);
+        _ps = _device.CreatePixelShader(ps.Span);
+    }
+
+    /// <summary>Throws everything away after a GPU error; the next frame rebuilds it.</summary>
+    public void Reset()
+    {
+        foreach (var p in _panels) ReleasePanel(p);
+        _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
+        _wallpaper?.Dispose(); _wallpaper = null;
+        Draw?.Dispose(); Draw = null;
+        _d2d?.Dispose(); _d2d = null;
+        _d2dDevice?.Dispose(); _d2dDevice = null;
+        _d2dFactory?.Dispose(); _d2dFactory = null;
+        _dwrite?.Dispose(); _dwrite = null;
+        _dcomp?.Dispose(); _dcomp = null;
+        _lumaStaging?.Dispose(); _lumaStaging = null;
+        _constants?.Dispose(); _constants = null;
+        _sampler?.Dispose(); _sampler = null;
+        _ps?.Dispose(); _ps = null;
+        _vs?.Dispose(); _vs = null;
+        _capture?.Dispose(); _capture = null;
+        _context?.ClearState();
+        _context?.Dispose(); _context = null;
+        _device?.Dispose(); _device = null;
+        _factory?.Dispose(); _factory = null;
+    }
+
+    public void Dispose() => Reset();
+
+    /// <summary>Stops capturing the screen (for fullscreen games) or starts again.</summary>
+    public void SetPaused(bool paused)
+    {
+        _paused = paused;
+        _capture?.SetPaused(paused || StreamingMode);
+    }
+
+    /// <summary>Copies a new screen image if there is one. Returns true when the backdrop changed.</summary>
+    public bool PollCapture()
+    {
+        if (_paused) return false;
+        if (StreamingMode)
+        {
+            bool changed = _wallpaperChanged;
+            _wallpaperChanged = false;
+            return changed;
+        }
+        return _capture is not null && _capture.Update(0) == CaptureResult.NewImage;
+    }
+
+    public void SetStreamingMode(bool on)
+    {
+        if (StreamingMode == on) return;
+        StreamingMode = on;
+        _capture?.SetPaused(_paused || on);
+        foreach (var p in _panels) p.Dirty = true;
+    }
+
+    /// <summary>Takes a new wallpaper image (from any thread's result, called on the UI thread).</summary>
+    public void SetWallpaper(WallpaperImage? image)
+    {
+        _wallpaperImage = image;
+        _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
+        _wallpaper?.Dispose(); _wallpaper = null;
+        _wallpaperChanged = true;
+        if (StreamingMode) foreach (var p in _panels) p.Dirty = true;
+    }
+
+    /// <summary>Uploads the wallpaper to the GPU with a full mip chain (for frost).</summary>
+    private ID3D11Texture2D? EnsureWallpaper()
+    {
+        if (_wallpaper is not null || _wallpaperImage is null || _device is null) return _wallpaper;
+        var img = _wallpaperImage;
+        uint mips = (uint)Math.Max(1, (int)Math.Floor(Math.Log2(Math.Max(img.Width, img.Height))) + 1);
+        _wallpaper = _device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)img.Width,
+            Height = (uint)img.Height,
+            MipLevels = mips,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+            MiscFlags = ResourceOptionFlags.GenerateMips,
+        });
+        unsafe
+        {
+            fixed (byte* data = img.Bgra)
+            {
+                _context!.UpdateSubresource(_wallpaper, 0, null, (nint)data, (uint)(img.Width * 4), 0);
+            }
+        }
+        _wallpaperSrv = _device.CreateShaderResourceView(_wallpaper);
+        _context!.GenerateMips(_wallpaperSrv);
+        return _wallpaper;
+    }
+
+    // ------------------------------------------------------------------ per-panel resources
+
+    private void EnsurePanelResources(GlassPanel p)
+    {
+        int w = Math.Max(1, p.Bounds.Width), h = Math.Max(1, p.Bounds.Height);
+        if (p.SwapChain is null)
+        {
+            p.SwapChain = _factory!.CreateSwapChainForComposition(_device!, new SwapChainDescription1
+            {
+                Width = (uint)w,
+                Height = (uint)h,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                BufferUsage = Usage.RenderTargetOutput,
+                BufferCount = 2,
+                Scaling = Scaling.Stretch,
+                SwapEffect = SwapEffect.FlipSequential,
+                AlphaMode = Vortice.DXGI.AlphaMode.Premultiplied,
+            });
+            p.SwapWidth = w;
+            p.SwapHeight = h;
+            CreateTargets(p);
+
+            _dcomp!.CreateTargetForHwnd(p.VisualHandle, true, out p.CompTarget).CheckError();
+            _dcomp.CreateVisual(out p.CompVisual).CheckError();
+            _dcomp.CreateEffectGroup(out p.CompEffect).CheckError();
+            _dcomp.CreateScaleTransform(out p.CompScale).CheckError();
+            p.CompVisual.SetContent(p.SwapChain).CheckError();
+            p.CompVisual.SetEffect(p.CompEffect).CheckError();
+            p.CompVisual.SetTransform(p.CompScale).CheckError();
+            p.CompTarget.SetRoot(p.CompVisual).CheckError();
+            _compDirty = true;
+        }
+        else if (w != p.SwapWidth || h != p.SwapHeight)
+        {
+            _d2d!.Target = null;
+            p.D2DTarget?.Dispose(); p.D2DTarget = null;
+            p.Rtv?.Dispose(); p.Rtv = null;
+            _context!.ClearState();
+            _context.Flush();
+            p.SwapChain.ResizeBuffers(2, (uint)w, (uint)h, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
+            p.SwapWidth = w;
+            p.SwapHeight = h;
+            CreateTargets(p);
+        }
+    }
+
+    private void CreateTargets(GlassPanel p)
+    {
+        using var buffer = p.SwapChain!.GetBuffer<ID3D11Texture2D>(0);
+        p.Rtv = _device!.CreateRenderTargetView(buffer);
+        using var surface = buffer.QueryInterface<IDXGISurface>();
+        p.D2DTarget = _d2d!.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1(
+            new D2DPixelFormat(Format.B8G8R8A8_UNorm, D2DAlphaMode.Premultiplied), 96, 96,
+            BitmapOptions.Target | BitmapOptions.CannotDraw));
+    }
+
+    public void ReleasePanel(GlassPanel p)
+    {
+        if (_d2d is not null) _d2d.Target = null;
+        p.D2DTarget?.Dispose(); p.D2DTarget = null;
+        p.Rtv?.Dispose(); p.Rtv = null;
+        p.BackdropSrv?.Dispose(); p.BackdropSrv = null;
+        p.Backdrop?.Dispose(); p.Backdrop = null;
+        p.BackdropWidth = p.BackdropHeight = 0;
+        p.CompScale?.Dispose(); p.CompScale = null;
+        p.CompEffect?.Dispose(); p.CompEffect = null;
+        p.CompVisual?.Dispose(); p.CompVisual = null;
+        p.CompTarget?.Dispose(); p.CompTarget = null;
+        p.SwapChain?.Dispose(); p.SwapChain = null;
+        p.Dirty = true;
+    }
+
+    private void EnsureBackdrop(GlassPanel p, int width, int height)
+    {
+        if (p.Backdrop is not null && p.BackdropWidth == width && p.BackdropHeight == height) return;
+        p.BackdropSrv?.Dispose();
+        p.Backdrop?.Dispose();
+        uint mips = (uint)Math.Max(1, (int)Math.Floor(Math.Log2(Math.Max(width, height))) + 1);
+        p.Backdrop = _device!.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = mips,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+            MiscFlags = ResourceOptionFlags.GenerateMips,
+        });
+        p.BackdropSrv = _device.CreateShaderResourceView(p.Backdrop);
+        p.BackdropWidth = width;
+        p.BackdropHeight = height;
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    /// <summary>Renders a panel and presents it.</summary>
+    public void Render(GlassPanel p)
+    {
+        if (!Ready || !HasImage || p.Bounds.Width <= 0) return;
+        EnsurePanelResources(p);
+        if (!PrepareBackdrop(p, out var constants)) return;
+        DrawPanel(p, constants, p.Rtv!, p.D2DTarget!);
+        var hr = p.SwapChain!.Present(0, PresentFlags.None);
+        if (hr.Failure)
+        {
+            throw new InvalidOperationException($"Present failed (0x{hr.Code:X8})");
+        }
+        p.Dirty = false;
+    }
+
+    /// <summary>Pushes the panel's fade and zoom to DirectComposition.</summary>
+    public void UpdateComposition(GlassPanel p)
+    {
+        if (p.CompEffect is null || p.CompScale is null) return;
+        p.CompEffect.SetOpacity(Math.Clamp(p.Opacity.Value, 0f, 1f));
+        float s = p.Scale;
+        p.CompScale.SetCenterX(p.ZoomOrigin.X * s);
+        p.CompScale.SetCenterY(p.ZoomOrigin.Y * s);
+        p.CompScale.SetScaleX(p.Zoom.Value);
+        p.CompScale.SetScaleY(p.Zoom.Value);
+        _compDirty = true;
+    }
+
+    public void Commit()
+    {
+        if (_compDirty && _dcomp is not null)
+        {
+            _dcomp.Commit();
+            _compDirty = false;
+        }
+    }
+
+    private bool PrepareBackdrop(GlassPanel p, out GlassConstants constants)
+    {
+        constants = default;
+        var look = App.Look;
+        var b = p.Bounds;
+        var monitor = _capture!.Bounds;
+        int monW = monitor.Right - monitor.Left, monH = monitor.Bottom - monitor.Top;
+        float s = p.Scale;
+        bool frosted = p.View.Frosted;
+        float frost = (float)(frosted ? look.PanelFrost : look.DockFrost);
+        float thickness = (float)(look.ThicknessDip * s);
+
+        // Capture a margin around the window: the rim bends in pixels from further away.
+        int pad = (int)Math.Ceiling(thickness * 1.6 * look.Refraction * (1 + look.Dispersion) + 2 * Math.Pow(2, frost) + 4);
+        int rw = Math.Min(b.Width + 2 * pad, monW), rh = Math.Min(b.Height + 2 * pad, monH);
+        int rl = Math.Clamp(b.Left - pad, monitor.Left, monitor.Right - rw);
+        int rt = Math.Clamp(b.Top - pad, monitor.Top, monitor.Bottom - rh);
+        if (rw <= 0 || rh <= 0) return false;
+
+        EnsureBackdrop(p, rw, rh);
+        int sx = rl - monitor.Left, sy = rt - monitor.Top;
+        var source = Source;
+        if (source is null) return false;
+        var sd = source.Description;
+        int cw = Math.Min(rw, (int)sd.Width - sx), ch = Math.Min(rh, (int)sd.Height - sy);
+        if (cw <= 0 || ch <= 0) return false;
+        _context!.CopySubresourceRegion(p.Backdrop!, 0, 0, 0, 0, source, 0, new Box(sx, sy, 0, sx + cw, sy + ch, 1));
+        _context.GenerateMips(p.BackdropSrv!);
+
+        if (Environment.TickCount64 >= p.NextLumaTicks)
+        {
+            p.NextLumaTicks = Environment.TickCount64 + 350;
+            SampleBrightness(p, b.Left - rl, b.Top - rt);
+        }
+
+        var g = p.Glass;
+        float gw = g.W * s, gh = g.H * s;
+        // The rounded edge is never wider than the corner rounding: past that it would meet
+        // itself and show creases running in from the corners.
+        float maxBevel = Math.Max(1, Math.Min(Math.Min(gw, gh) / 2 - 1, p.Radius * s));
+        float bevel = look.BevelDip < 0 ? maxBevel : Math.Min((float)(look.BevelDip * s), maxBevel);
+        constants = MakeConstants(s, frost, (float)(frosted ? look.PanelTint : look.DockTint),
+            new Vector2(b.Width, b.Height), new Vector2(b.Left - rl, b.Top - rt), new Vector2(rw, rh),
+            new Vector2(g.CenterX * s, g.CenterY * s), new Vector2(gw, gh), p.Radius * s, bevel, 1);
+        return true;
+    }
+
+    private static GlassConstants MakeConstants(float s, float frost, float tint, Vector2 windowSize, Vector2 captureOrigin,
+        Vector2 captureSize, Vector2 center, Vector2 size, float radius, float bevel, float opacity)
+    {
+        var look = App.Look;
+        double angle = look.LightAngleDeg * Math.PI / 180;
+        return new GlassConstants
+        {
+            WindowSize = windowSize,
+            CaptureOrigin = captureOrigin,
+            CaptureSize = captureSize,
+            GlassCenter = center,
+            GlassHalfSize = size / 2,
+            CornerRadius = Math.Min(radius, Math.Min(size.X, size.Y) / 2),
+            Bevel = Math.Max(1, bevel),
+            Thickness = (float)(look.ThicknessDip * s),
+            Ior = (float)look.Ior,
+            Refraction = (float)look.Refraction,
+            Dispersion = (float)look.Dispersion,
+            Frost = frost,
+            Scale = s,
+            Tint = tint,
+            Saturation = (float)look.Saturation,
+            Reflection = (float)look.Reflection,
+            Specular = (float)look.Specular,
+            ShadowAlpha = (float)look.ShadowAlpha,
+            ShadowRadius = (float)(look.ShadowRadiusDip * s),
+            LightDir = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)),
+            Opacity = opacity,
+        };
+    }
+
+    /// <summary>Reads the average colour behind the panel (the 1×1 mip) to choose light or dark content.</summary>
+    private const int LumaGrid = 16;
+
+    /// <summary>
+    /// Measures the brightness right behind the glass itself (not the whole window,
+    /// which for the dock is the full width of the screen) from a small mip level.
+    /// </summary>
+    private void SampleBrightness(GlassPanel p, int originX, int originY)
+    {
+        try
+        {
+            var g = p.Glass;
+            float sc = p.Scale;
+            int x0 = originX + (int)(g.X * sc), y0 = originY + (int)(g.Y * sc);
+            int x1 = originX + (int)(g.Right * sc), y1 = originY + (int)(g.Bottom * sc);
+            var desc = p.Backdrop!.Description;
+            // The level at which the glass is at most LumaGrid texels wide.
+            int level = 0;
+            while (level < desc.MipLevels - 1 && ((x1 - x0) >> level) > LumaGrid) level++;
+            int lw = Math.Max(1, (int)desc.Width >> level), lh = Math.Max(1, (int)desc.Height >> level);
+            int l = Math.Clamp(x0 >> level, 0, lw - 1), t = Math.Clamp(y0 >> level, 0, lh - 1);
+            int r = Math.Clamp((x1 >> level) + 1, l + 1, Math.Min(lw, l + LumaGrid));
+            int bt = Math.Clamp((y1 >> level) + 1, t + 1, Math.Min(lh, t + LumaGrid));
+            _context!.CopySubresourceRegion(_lumaStaging!, 0, 0, 0, 0, p.Backdrop, (uint)level, new Box(l, t, 0, r, bt, 1));
+            var map = _context.Map(_lumaStaging!, 0, MapMode.Read);
+            float bl = 0, gr = 0, rd = 0;
+            int n = 0;
+            unsafe
+            {
+                for (int y = 0; y < bt - t; y++)
+                {
+                    byte* row = (byte*)map.DataPointer + y * map.RowPitch;
+                    for (int x = 0; x < r - l; x++)
+                    {
+                        bl += row[x * 4] / 255f; gr += row[x * 4 + 1] / 255f; rd += row[x * 4 + 2] / 255f;
+                        n++;
+                    }
+                }
+            }
+            _context.Unmap(_lumaStaging!, 0);
+            bl /= Math.Max(1, n); gr /= Math.Max(1, n); rd /= Math.Max(1, n);
+            float luma = 0.2126f * rd + 0.7152f * gr + 0.0722f * bl;
+            // Frosted panels add a white lift, which brightens them a little more.
+            if (p.View.Frosted) luma = luma * 0.92f + 0.06f;
+            // Hysteresis, so the ink doesn't flicker on mid-grey backdrops.
+            if (p.Ink.Target < 0.5f && luma > 0.66f) p.Ink.Target = 1;
+            else if (p.Ink.Target > 0.5f && luma < 0.56f) p.Ink.Target = 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Brightness sample failed: {ex.Message}");
+        }
+    }
+
+    private void DrawPanel(GlassPanel p, GlassConstants constants, ID3D11RenderTargetView rtv, ID2D1Bitmap1 d2dTarget)
+    {
+        _context!.UpdateSubresource(in constants, _constants!);
+        _context.OMSetRenderTargets(rtv);
+        _context.RSSetViewport(new Viewport(0, 0, constants.WindowSize.X, constants.WindowSize.Y));
+        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        _context.IASetInputLayout(null);
+        _context.VSSetShader(_vs);
+        _context.PSSetShader(_ps);
+        _context.PSSetShaderResource(0, p.BackdropSrv!);
+        _context.PSSetSampler(0, _sampler!);
+        _context.PSSetConstantBuffer(0, _constants!);
+        _context.Draw(3, 0);
+        _context.PSSetShaderResource(0, null!);
+        _context.OMSetRenderTargets((ID3D11RenderTargetView)null!);
+
+        // Content on top, with Direct2D on the same device.
+        var dc = Draw!;
+        dc.Scale = p.Scale;
+        dc.Ink = p.Ink.Value;
+        _d2d!.Target = d2dTarget;
+        _d2d.BeginDraw();
+        _d2d.Transform = Matrix3x2.CreateScale(p.Scale);
+        try
+        {
+            p.View.Draw(dc);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"{p.Name}: drawing failed: {ex}");
+        }
+        finally
+        {
+            _d2d.Transform = Matrix3x2.Identity;
+            _d2d.EndDraw();
+            _d2d.Target = null;
+        }
+    }
+
+    // ------------------------------------------------------------------ screenshot
+
+    /// <summary>
+    /// Normal screenshot tools can't see the panels: they are left out of screen
+    /// capture on purpose. This draws every visible panel again offscreen, lays
+    /// them over the captured monitor image and saves a PNG.
+    /// </summary>
+    public string? Screenshot()
+    {
+        if (!Ready || !HasImage || Source is null) return null;
+        var monitor = _capture!.Bounds;
+        int monW = monitor.Right - monitor.Left, monH = monitor.Bottom - monitor.Top;
+
+        byte[] rgba = new byte[monW * monH * 4];
+        using (var deskStaging = CreateStaging((uint)monW, (uint)monH))
+        {
+            var source = Source!;
+            var sd = source.Description;
+            _context!.CopySubresourceRegion(deskStaging, 0, 0, 0, 0, source, 0,
+                new Box(0, 0, 0, Math.Min(monW, (int)sd.Width), Math.Min(monH, (int)sd.Height), 1));
+            var desk = _context.Map(deskStaging, 0, MapMode.Read);
+            unsafe
+            {
+                for (int y = 0; y < monH; y++)
+                {
+                    byte* src = (byte*)desk.DataPointer + (long)y * desk.RowPitch;
+                    int o = y * monW * 4;
+                    for (int x = 0; x < monW; x++, src += 4, o += 4)
+                    {
+                        rgba[o] = src[2]; rgba[o + 1] = src[1]; rgba[o + 2] = src[0]; rgba[o + 3] = 255;
+                    }
+                }
+            }
+            _context.Unmap(deskStaging, 0);
+        }
+
+        foreach (var p in _panels.Where(p => p.IsShown && p.Opacity.Value > 0.01f).OrderBy(p => p.Name == "Dock" ? 0 : 1))
+        {
+            CompositePanel(p, rgba, monitor, monW, monH);
+        }
+
+        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Glass Dock");
+        Directory.CreateDirectory(folder);
+        string file = Path.Combine(folder, $"GlassDock_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png");
+        Png.Write(file, monW, monH, rgba);
+        Log.Write($"Screenshot saved: {file}");
+        return file;
+    }
+
+    private void CompositePanel(GlassPanel p, byte[] rgba, RawRect monitor, int monW, int monH)
+    {
+        int w = p.Bounds.Width, h = p.Bounds.Height;
+        if (w <= 0 || h <= 0 || !PrepareBackdrop(p, out var constants)) return;
+
+        using var tex = _device!.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)w,
+            Height = (uint)h,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget,
+        });
+        using (var rtv = _device.CreateRenderTargetView(tex))
+        using (var surface = tex.QueryInterface<IDXGISurface>())
+        using (var target = _d2d!.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1(
+            new D2DPixelFormat(Format.B8G8R8A8_UNorm, D2DAlphaMode.Premultiplied), 96, 96, BitmapOptions.Target | BitmapOptions.CannotDraw)))
+        {
+            DrawPanel(p, constants, rtv, target);
+        }
+
+        using var staging = CreateStaging((uint)w, (uint)h);
+        _context!.CopyResource(staging, tex);
+        var map = _context.Map(staging, 0, MapMode.Read);
+        float opacity = Math.Clamp(p.Opacity.Value, 0, 1);
+        unsafe
+        {
+            int offX = p.Bounds.Left - monitor.Left, offY = p.Bounds.Top - monitor.Top;
+            for (int y = 0; y < h; y++)
+            {
+                int my = y + offY;
+                if (my < 0 || my >= monH) continue;
+                byte* row = (byte*)map.DataPointer + (long)y * map.RowPitch;
+                for (int x = 0; x < w; x++)
+                {
+                    int mx = x + offX;
+                    if (mx < 0 || mx >= monW) continue;
+                    byte* g = row + x * 4;
+                    float a = g[3] / 255f * opacity;
+                    if (a <= 0) continue;
+                    int o = (my * monW + mx) * 4;
+                    float inv = 1 - a;
+                    rgba[o] = (byte)Math.Min(255, g[2] * opacity + rgba[o] * inv);
+                    rgba[o + 1] = (byte)Math.Min(255, g[1] * opacity + rgba[o + 1] * inv);
+                    rgba[o + 2] = (byte)Math.Min(255, g[0] * opacity + rgba[o + 2] * inv);
+                }
+            }
+        }
+        _context.Unmap(staging, 0);
+    }
+
+    private ID3D11Texture2D CreateStaging(uint width, uint height) => _device!.CreateTexture2D(new Texture2DDescription
+    {
+        Width = width,
+        Height = height,
+        MipLevels = 1,
+        ArraySize = 1,
+        Format = Format.B8G8R8A8_UNorm,
+        SampleDescription = new SampleDescription(1, 0),
+        Usage = ResourceUsage.Staging,
+        CPUAccessFlags = CpuAccessFlags.Read,
+    });
+
+    public RawRect MonitorBounds => _capture?.Bounds ?? default;
+}

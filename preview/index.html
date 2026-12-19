@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glass Dock – look preview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  canvas#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; cursor: grab; }
+  canvas#gl.dragging { cursor: grabbing; }
+  #panel {
+    position: fixed; top: 12px; right: 12px; width: 270px; padding: 12px 14px;
+    background: rgba(20, 20, 26, .82); color: #eee; border-radius: 12px;
+    backdrop-filter: blur(10px); box-shadow: 0 8px 30px rgba(0,0,0,.35);
+  }
+  #panel h1 { font-size: 14px; margin: 0 0 4px; }
+  #panel p { margin: 0 0 10px; color: #aaa; font-size: 12px; }
+  #panel label { display: grid; grid-template-columns: 96px 1fr 42px; gap: 6px; align-items: center; margin: 4px 0; }
+  #panel input[type=range] { width: 100%; }
+  #panel output { text-align: right; font-variant-numeric: tabular-nums; color: #ccc; }
+  #panel select, #panel button { width: 100%; margin-top: 8px; padding: 6px; border-radius: 7px; border: 0; background: #333; color: #eee; font: inherit; }
+  #panel button { background: #3b6df0; cursor: pointer; }
+  #panel textarea { width: 100%; height: 80px; margin-top: 8px; box-sizing: border-box; background: #0c0c10; color: #9fd; border: 0; border-radius: 7px; font: 11px/1.3 ui-monospace, monospace; display: none; }
+  #panel.hidden > :not(h1) { display: none; }
+  #panel h1 { cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="panel">
+  <h1>Glass look ▾</h1>
+  <p>Drag the glass around. The sliders match the keys in <code>glass.json</code>.</p>
+  <div id="sliders"></div>
+  <select id="scene">
+    <option value="dunes">Background: dusk dunes</option>
+    <option value="busy">Background: busy desktop</option>
+    <option value="text">Background: text page</option>
+  </select>
+  <button id="copy">Copy as glass.json</button>
+  <textarea id="json" readonly></textarea>
+</div>
+
+<script>
+// Keep these defaults in sync with GlassSettings.cs.
+const params = [
+  // key,             min,  max,  step,  default
+  ["WidthDip",        200, 1200,   1,   620],
+  ["HeightDip",        36,  140,   1,    68],
+  ["CornerRadiusDip",  -1,   70,   1,    28],
+  ["BevelDip",         -1,   60, 0.5,    -1],
+  ["ThicknessDip",      0,  120, 0.5,    58],
+  ["Ior",               1,  2.4, 0.01,  1.5],
+  ["Refraction",        0,    3, 0.01,  1.0],
+  ["Dispersion",        0,    1, 0.01,  0.45],
+  ["Frost",             0,    5, 0.05,  0.4],
+  ["Tint",              0,  0.5, 0.005, 0.02],
+  ["Saturation",        0,    2, 0.01,  1.12],
+  ["Reflection",        0,    2, 0.01,  1.0],
+  ["Specular",          0,    3, 0.01,  1.0],
+  ["ShadowAlpha",       0,    1, 0.01,  0.22],
+  ["ShadowRadiusDip",   0,   50,   1,    18],
+  ["LightAngleDeg",     0,  360,   1,   250],
+];
+var state = Object.fromEntries(params.map(p => [p[0], p[4]]));
+
+const sliders = document.getElementById("sliders");
+for (const [key, min, max, step] of params) {
+  const label = document.createElement("label");
+  label.innerHTML = `<span>${key.replace(/Dip$|Deg$/, "")}</span><input type=range min=${min} max=${max} step=${step} value=${state[key]}><output>${state[key]}</output>`;
+  const input = label.querySelector("input"), out = label.querySelector("output");
+  input.addEventListener("input", () => { state[key] = +input.value; out.textContent = input.value; });
+  sliders.appendChild(label);
+}
+document.querySelector("#panel h1").onclick = () => document.getElementById("panel").classList.toggle("hidden");
+document.getElementById("copy").onclick = () => {
+  const ta = document.getElementById("json");
+  ta.style.display = "block";
+  ta.value = JSON.stringify(state, null, 2);
+  ta.select();
+  navigator.clipboard?.writeText(ta.value).catch(() => {});
+};
+
+// ---------------------------------------------------------------- backgrounds
+const bg = document.createElement("canvas");
+function drawScene(kind, w, h) {
+  bg.width = w; bg.height = h;
+  const c = bg.getContext("2d");
+  if (kind === "dunes") {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#f6b48f"); sky.addColorStop(.5, "#e9877a"); sky.addColorStop(1, "#7d2a45");
+    c.fillStyle = sky; c.fillRect(0, 0, w, h);
+    c.fillStyle = "rgba(255,236,200,.75)";
+    c.beginPath(); c.arc(w * .62, h * .28, Math.min(w, h) * .11, 0, 7); c.fill();
+    const cols = ["#d9707a", "#c95b6f", "#b44a64", "#9c3b58", "#80304d", "#652641"];
+    cols.forEach((col, i) => {
+      const base = h * (.38 + i * .11);
+      const g = c.createLinearGradient(0, base - 60, 0, base + 120);
+      g.addColorStop(0, col); g.addColorStop(1, cols[Math.min(i + 1, cols.length - 1)]);
+      c.fillStyle = g; c.beginPath(); c.moveTo(0, h);
+      for (let x = 0; x <= w; x += 8) {
+        const y = base + Math.sin(x / (180 + i * 40) + i * 1.7) * (30 + i * 6) + Math.sin(x / 63 + i) * 6;
+        c.lineTo(x, y);
+      }
+      c.lineTo(w, h); c.closePath(); c.fill();
+    });
+  } else if (kind === "busy") {
+    c.fillStyle = "#1d2433"; c.fillRect(0, 0, w, h);
+    const hues = [200, 340, 120, 45, 270, 10, 170];
+    for (let i = 0; i < 26; i++) {
+      const x = (i * 197) % w, y = (i * 131) % h, ww = 180 + (i * 53) % 260, hh = 120 + (i * 37) % 200;
+      c.fillStyle = `hsl(${hues[i % hues.length]} 70% ${40 + (i % 3) * 12}%)`;
+      c.beginPath(); c.roundRect(x, y, ww, hh, 10); c.fill();
+      c.fillStyle = "rgba(255,255,255,.9)"; c.font = "bold 22px Segoe UI, sans-serif";
+      c.fillText("Window " + (i + 1), x + 14, y + 34);
+    }
+    c.strokeStyle = "rgba(255,255,255,.25)"; c.lineWidth = 1;
+    for (let x = 0; x < w; x += 40) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+  } else {
+    c.fillStyle = "#fafafa"; c.fillRect(0, 0, w, h);
+    c.fillStyle = "#222"; c.font = "18px Georgia, serif";
+    const words = "The quick brown fox jumps over the lazy dog while light bends through thick polished glass and every edge catches a little rainbow".split(" ");
+    for (let y = 30, n = 0; y < h; y += 28) {
+      let line = ""; for (let i = 0; i < 14; i++) line += words[(n++) % words.length] + " ";
+      c.fillText(line, 20, y);
+    }
+    c.fillStyle = "#e33"; c.fillRect(w * .3, h * .55, w * .4, 14);
+    c.fillStyle = "#26f"; c.fillRect(w * .35, h * .62, 14, h * .3);
+  }
+}
+
+// ---------------------------------------------------------------- WebGL
+const canvas = document.getElementById("gl");
+const gl = canvas.getContext("webgl2", { premultipliedAlpha: false, preserveDrawingBuffer: true });
+
+const vs = `#version 300 es
+void main() {
+  vec2 uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// The glass maths below is copied from src/GlassDock/Shaders/GlassCore.hlsli by tools/sync_preview.py.
+const fs = `#version 300 es
+precision highp float;
+uniform vec2 WindowSize, CaptureOrigin, CaptureSize, GlassCenter, GlassHalfSize, LightDir;
+uniform float CornerRadius, Bevel, Thickness, Ior, Refraction, Dispersion, Frost, Scale, Tint, Saturation, Reflection, Specular, ShadowAlpha, ShadowRadius, Opacity;
+uniform sampler2D Backdrop;
+out vec4 fragColor;
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define lerp mix
+float saturate(float x) { return clamp(x, 0.0, 1.0); }
+vec2 saturate(vec2 x) { return clamp(x, 0.0, 1.0); }
+vec3 saturate(vec3 x) { return clamp(x, 0.0, 1.0); }
+vec3 BackdropAt(vec2 uv, float lod) { return textureLod(Backdrop, uv, lod).rgb; }
+// CORE BEGIN
+// GlassCore.hlsli - the optics of the glass, shared by the app (Glass.hlsl) and
+// the browser preview. tools/sync_preview.py copies this file into
+// preview/index.html, so it is written in the subset that HLSL and GLSL share:
+// every literal is a float, there are no single-argument vector constructors,
+// no scalar swizzles and no globals.
+//
+// The model is a real slab of glass lying on the screen:
+//   • Its edge is a rounded bevel (between a circle and a squircle), wide enough
+//     that the lensing band reads as real thickness rather than a thin sheet.
+//   • Every pixel sends a view ray down through that surface. The ray bends by
+//     Snell's law (index of refraction Ior) and hits the screen at an offset,
+//     which is the refraction. Red, green and blue use slightly different
+//     indices, which gives dispersion.
+//   • The surface reflects a soft environment (Fresnel, F0 = 0.04 as for real
+//     glass), so the edge facing the light brightens and the far edge darkens.
+//   • A sharp specular glint shows where the rim faces the light.
+//   • The body adds only a little frost and colour lift, so the centre stays clear.
+//   • Depth cues of a thick slab: the rim is a touch darker (light travels further
+//     through the glass there), and the side away from the light glows, where light
+//     that entered the lit side leaves through the thickness.
+
+float RoundBoxDistance(float2 p, float2 halfSize, float r)
+{
+    float2 q = abs(p) - halfSize + float2(r, r);
+    return length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Surface height at 'inset' px from the edge, and its slope.
+float GlassHeight(float inset)
+{
+    float s = saturate(inset / max(Bevel, 1.0));
+    float a = 1.0 - s;
+    // h = T * (1 - a^2.5)^0.4
+    return Thickness * pow(saturate(1.0 - pow(a, 2.5)), 0.4);
+}
+
+float GlassSlope(float inset)
+{
+    float s = saturate(inset / max(Bevel, 1.0));
+    float a = 1.0 - s;
+    float inner = max(1.0 - pow(a, 2.5), 0.0005);
+    float slope = (Thickness / max(Bevel, 1.0)) * pow(a, 1.5) * pow(inner, -0.6);
+    return min(slope, 40.0);
+}
+
+float3 BackdropBlur(float2 px, float lod)
+{
+    float2 uv = (px + CaptureOrigin) / CaptureSize;
+    float2 o = exp2(lod) * 0.5 / CaptureSize;
+    float3 c = BackdropAt(uv + float2(o.x, o.y), lod);
+    c += BackdropAt(uv + float2(-o.x, o.y), lod);
+    c += BackdropAt(uv + float2(o.x, -o.y), lod);
+    c += BackdropAt(uv + float2(-o.x, -o.y), lod);
+    return c * 0.25;
+}
+
+// Where the view ray through the surface lands, for one index of refraction.
+float2 RefractOffset(float3 normal, float height, float ior)
+{
+    float3 r = refract(float3(0.0, 0.0, -1.0), normal, 1.0 / ior);
+    return r.xy * (height / max(-r.z, 0.08)) * Refraction;
+}
+
+// Premultiplied colour of the glass (and its shadow) at a window pixel.
+float4 GlassPixel(float2 pixel)
+{
+    float2 p = pixel - GlassCenter;
+    float d = RoundBoxDistance(p, GlassHalfSize, CornerRadius);
+
+    // Soft, faint drop shadow: real glass casts a very light one.
+    float2 shadowOffset = float2(0.0, 0.25 * ShadowRadius);
+    float ds = RoundBoxDistance(p - shadowOffset, GlassHalfSize, CornerRadius);
+    float sdist = max(ds, 0.0) / max(ShadowRadius, 1.0);
+    float shadow = ShadowAlpha * exp(-2.5 * sdist * sdist) * Opacity;
+
+    float coverage = saturate(0.5 - d);
+    if (coverage <= 0.0)
+    {
+        return float4(0.0, 0.0, 0.0, saturate(shadow));
+    }
+
+    // Outward direction of the rim.
+    float2 e = float2(0.5, 0.0);
+    float2 g = float2(
+        RoundBoxDistance(p + e, GlassHalfSize, CornerRadius) - RoundBoxDistance(p - e, GlassHalfSize, CornerRadius),
+        RoundBoxDistance(p + float2(0.0, 0.5), GlassHalfSize, CornerRadius) - RoundBoxDistance(p - float2(0.0, 0.5), GlassHalfSize, CornerRadius));
+    float2 outward = g / max(length(g), 0.00001);
+
+    float inset = max(-d, 0.0);
+    float height = GlassHeight(inset);
+    float slope = GlassSlope(inset);
+    float3 normal = normalize(float3(outward.x * slope, outward.y * slope, 1.0));
+
+    // ---- Refraction with dispersion (Cauchy-like spread of the index) ----
+    float spread = 0.045 * Dispersion;
+    float2 offR = RefractOffset(normal, height, Ior - spread);
+    float2 offG = RefractOffset(normal, height, Ior);
+    float2 offB = RefractOffset(normal, height, Ior + spread);
+
+    float3 col;
+    col.r = BackdropBlur(pixel + offR, Frost).r;
+    col.g = BackdropBlur(pixel + offG, Frost).g;
+    col.b = BackdropBlur(pixel + offB, Frost).b;
+
+    // ---- Body ----
+    float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
+    col = lerp(float3(luma, luma, luma), col, Saturation);
+    col = lerp(col, float3(1.0, 1.0, 1.0), Tint);
+
+    float2 l2 = normalize(LightDir);
+
+    // ---- Thickness: longer path through the glass near the rim ----
+    float path = saturate((1.0 / max(normal.z, 0.2) - 1.0) * 0.35);
+    col *= 1.0 - 0.05 * path * Reflection;
+
+    // ---- Light leaving through the far side of the slab ----
+    float band = saturate(1.0 - inset / max(0.5 * Bevel, 1.0));
+    float far = saturate(dot(outward, -l2));
+    col = lerp(col, float3(1.0, 1.0, 1.0), band * band * far * 0.10 * Specular);
+
+    // ---- Reflection of a soft environment (Fresnel) ----
+    float3 view = float3(0.0, 0.0, 1.0);
+    float3 refl = reflect(-view, normal);
+    float cosTheta = saturate(normal.z);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
+    float towardLight = saturate(0.5 + 0.5 * dot(refl.xy, l2) / max(length(refl.xy), 0.0001));
+    float3 env = lerp(float3(0.06, 0.06, 0.08), float3(1.0, 1.0, 1.0), towardLight * towardLight);
+    col = lerp(col, env, saturate(fresnel * Reflection));
+
+    // ---- Specular glint from a light up and to the side ----
+    float3 L = normalize(float3(l2.x, l2.y, 0.35));
+    float spec = pow(saturate(dot(refl, L)), 120.0);
+    col += float3(spec, spec, spec) * (2.2 * Specular);
+
+    // A hairline where light catches the very edge of the glass.
+    float lip = (1.0 - smoothstep(0.0, 1.25 * Scale, inset)) * (0.35 + 0.65 * saturate(dot(outward, l2)));
+    col += float3(lip, lip, lip) * (0.38 * Specular);
+
+    col = saturate(col);
+    float a = coverage * Opacity;
+    float alpha = a + saturate(shadow) * (1.0 - a);
+    return float4(col * a, alpha);
+}
+// CORE END
+void main() {
+  vec2 pixel = vec2(gl_FragCoord.x, WindowSize.y - gl_FragCoord.y);
+  vec4 g = GlassPixel(pixel);
+  vec3 behind = textureLod(Backdrop, pixel / CaptureSize, 0.0).rgb;
+  fragColor = vec4(g.rgb + behind * (1.0 - g.a), 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+gl.bindVertexArray(gl.createVertexArray());
+const U = n => gl.getUniformLocation(prog, n);
+
+const tex = gl.createTexture();
+function uploadScene() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+  drawScene(document.getElementById("scene").value, canvas.width, canvas.height);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bg);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+document.getElementById("scene").addEventListener("change", uploadScene);
+addEventListener("resize", uploadScene);
+uploadScene();
+
+// Glass position as a fraction of the canvas, so it survives resizes.
+let pos = { x: 0.5, y: 1.0 };
+let drag = null;
+canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }; canvas.classList.add("dragging"); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => { if (!drag) return; pos.x = drag.px + (e.clientX - drag.x) / innerWidth; pos.y = drag.py + (e.clientY - drag.y) / innerHeight; });
+canvas.addEventListener("pointerup", () => { drag = null; canvas.classList.remove("dragging"); });
+
+function frame() {
+  const s = window.devicePixelRatio || 1;
+  const W = canvas.width, Hh = canvas.height;
+  const gw = state.WidthDip * s, gh = state.HeightDip * s;
+  const radius = state.CornerRadiusDip < 0 ? gh / 2 : Math.min(state.CornerRadiusDip * s, gh / 2, gw / 2);
+  const maxBevel = Math.max(1, Math.min(Math.min(gw, gh) / 2 - 1, radius));
+  const bevel = state.BevelDip < 0 ? maxBevel : Math.min(state.BevelDip * s, maxBevel);
+  const cx = pos.x * W, cy = pos.y === 1.0 ? Hh - 14 * s - gh / 2 : pos.y * Hh;
+  const a = state.LightAngleDeg * Math.PI / 180;
+
+  gl.viewport(0, 0, W, Hh);
+  gl.uniform2f(U("WindowSize"), W, Hh);
+  gl.uniform2f(U("CaptureOrigin"), 0, 0);
+  gl.uniform2f(U("CaptureSize"), W, Hh);
+  gl.uniform2f(U("GlassCenter"), cx, cy);
+  gl.uniform2f(U("GlassHalfSize"), gw / 2, gh / 2);
+  gl.uniform1f(U("CornerRadius"), radius);
+  gl.uniform1f(U("Bevel"), bevel);
+  gl.uniform1f(U("Thickness"), state.ThicknessDip * s);
+  gl.uniform1f(U("Ior"), state.Ior);
+  gl.uniform1f(U("Refraction"), state.Refraction);
+  gl.uniform1f(U("Dispersion"), state.Dispersion);
+  gl.uniform1f(U("Frost"), state.Frost);
+  gl.uniform1f(U("Scale"), s);
+  gl.uniform1f(U("Tint"), state.Tint);
+  gl.uniform1f(U("Saturation"), state.Saturation);
+  gl.uniform1f(U("Reflection"), state.Reflection);
+  gl.uniform1f(U("Specular"), state.Specular);
+  gl.uniform1f(U("ShadowAlpha"), state.ShadowAlpha);
+  gl.uniform1f(U("ShadowRadius"), state.ShadowRadiusDip * s);
+  gl.uniform1f(U("Opacity"), 1.0);
+  gl.uniform2f(U("LightDir"), Math.cos(a), Math.sin(a));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,259 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Vortice.DCommon;
+using Vortice.Direct2D1;
+using Vortice.DirectWrite;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+
+namespace GlassDock;
+
+/// <summary>A decoded image: premultiplied BGRA pixels, turned into a GPU bitmap on first use.</summary>
+internal sealed class IconImage
+{
+    public int Width { get; }
+    public int Height { get; }
+    public byte[] Pixels { get; }
+    internal ID2D1Bitmap? Bitmap;
+    internal int Generation;
+
+    public IconImage(int width, int height, byte[] premultipliedBgra)
+    {
+        Width = width;
+        Height = height;
+        Pixels = premultipliedBgra;
+    }
+}
+
+internal enum HAlign { Left, Center, Right }
+
+/// <summary>
+/// Drawing helpers on top of Direct2D and DirectWrite. Views draw in DIPs; the
+/// engine sets the transform for the DPI. Text uses Segoe UI Variable (or Segoe
+/// UI), and icons come from Segoe Fluent Icons (or MDL2 Assets on Windows 10).
+/// </summary>
+internal sealed class DrawContext : IDisposable
+{
+    private readonly ID2D1DeviceContext _ctx;
+    private readonly IDWriteFactory _dwrite;
+    private readonly ID2D1SolidColorBrush _brush;
+    private readonly Dictionary<(float, FontWeight, bool, HAlign, bool), (IDWriteTextFormat Format, IDWriteInlineObject Trim)> _formats = new();
+    private readonly string _textFamily;
+    private readonly string _iconFamily;
+    private int _generation = 1;
+    private readonly List<IconImage> _liveIcons = new();
+
+    public ID2D1DeviceContext Context => _ctx;
+    public float Scale { get; set; } = 1;
+    /// <summary>Content colour: 0 = white ink (for dark backdrops), 1 = dark ink (for bright ones).</summary>
+    public float Ink { get; set; }
+
+    public DrawContext(ID2D1DeviceContext ctx, IDWriteFactory dwrite)
+    {
+        _ctx = ctx;
+        _dwrite = dwrite;
+        _brush = ctx.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
+        _textFamily = FirstInstalled("Segoe UI Variable Text", "Segoe UI");
+        _iconFamily = FirstInstalled("Segoe Fluent Icons", "Segoe MDL2 Assets");
+    }
+
+    private string FirstInstalled(params string[] families)
+    {
+        try
+        {
+            using var collection = _dwrite.GetSystemFontCollection(false);
+            foreach (var f in families)
+            {
+                if (collection.FindFamilyName(f, out _))
+                {
+                    return f;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Font lookup failed: {ex.Message}");
+        }
+        return families[^1];
+    }
+
+    // ------------------------------------------------------------------ colours
+
+    /// <summary>The content colour for the current backdrop, at the given opacity.</summary>
+    public Color4 InkColor(float alpha)
+    {
+        float v = 1f - Ink * 0.9f;
+        return new Color4(v, v, v, alpha);
+    }
+
+    public static Color4 Rgba(float r, float g, float b, float a) => new(r, g, b, a);
+
+    private ID2D1SolidColorBrush Brush(Color4 c)
+    {
+        _brush.Color = c;
+        return _brush;
+    }
+
+    // ------------------------------------------------------------------ shapes
+
+    public void FillRound(RectF r, float radius, Color4 c) =>
+        _ctx.FillRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), Brush(c));
+
+    public void StrokeRound(RectF r, float radius, Color4 c, float width = 1f) =>
+        _ctx.DrawRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), Brush(c), width);
+
+    public void FillRect(RectF r, Color4 c) => _ctx.FillRectangle(r.Raw, Brush(c));
+
+    public void FillCircle(Vector2 center, float radius, Color4 c) =>
+        _ctx.FillEllipse(new Ellipse(center, radius, radius), Brush(c));
+
+    public void StrokeCircle(Vector2 center, float radius, Color4 c, float width) =>
+        _ctx.DrawEllipse(new Ellipse(center, radius, radius), Brush(c), width);
+
+    public void Line(Vector2 a, Vector2 b, Color4 c, float width = 1f) => _ctx.DrawLine(a, b, Brush(c), width);
+
+    public void PushClip(RectF r) => _ctx.PushAxisAlignedClip(r.Raw, AntialiasMode.PerPrimitive);
+    public void PopClip() => _ctx.PopAxisAlignedClip();
+
+    // ------------------------------------------------------------------ text
+
+    private (IDWriteTextFormat Format, IDWriteInlineObject Trim) Format(float size, FontWeight weight, bool icon, HAlign align, bool wrap)
+    {
+        var key = (size, weight, icon, align, wrap);
+        if (_formats.TryGetValue(key, out var f))
+        {
+            return f;
+        }
+        var format = _dwrite.CreateTextFormat(icon ? _iconFamily : _textFamily, (IDWriteFontCollection?)null!, weight, FontStyle.Normal, FontStretch.Normal, size, L.Culture.Name);
+        format.TextAlignment = align switch
+        {
+            HAlign.Center => TextAlignment.Center,
+            HAlign.Right => TextAlignment.Trailing,
+            _ => TextAlignment.Leading,
+        };
+        format.ParagraphAlignment = ParagraphAlignment.Center;
+        format.WordWrapping = wrap ? WordWrapping.Wrap : WordWrapping.NoWrap;
+        var trim = _dwrite.CreateEllipsisTrimmingSign(format);
+        format.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, trim);
+        f = (format, trim);
+        _formats[key] = f;
+        return f;
+    }
+
+    public void Text(string text, RectF r, float size, Color4 c, HAlign align = HAlign.Left,
+        FontWeight weight = FontWeight.Normal, bool wrap = false)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var (format, _) = Format(size, weight, false, align, wrap);
+        _ctx.DrawText(text, format, r.Raw, Brush(c), DrawTextOptions.Clip);
+    }
+
+    public float MeasureText(string text, float size, FontWeight weight = FontWeight.Normal)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        var (format, _) = Format(size, weight, false, HAlign.Left, false);
+        using var layout = _dwrite.CreateTextLayout(text, format, 10000, 1000);
+        return layout.Metrics.WidthIncludingTrailingWhitespace;
+    }
+
+    /// <summary>Draws a symbol from the icon font, centred in the rectangle.</summary>
+    public void Glyph(string glyph, RectF r, float size, Color4 c)
+    {
+        var (format, _) = Format(size, FontWeight.Normal, true, HAlign.Center, false);
+        _ctx.DrawText(glyph, format, r.Raw, Brush(c), DrawTextOptions.None);
+    }
+
+    // ------------------------------------------------------------------ images
+
+    public void Image(IconImage? icon, RectF r, float opacity = 1f)
+    {
+        if (icon is null) return;
+        if (icon.Bitmap is null || icon.Generation != _generation)
+        {
+            icon.Bitmap?.Dispose();
+            var handle = GCHandle.Alloc(icon.Pixels, GCHandleType.Pinned);
+            try
+            {
+                icon.Bitmap = _ctx.CreateBitmap(new SizeI(icon.Width, icon.Height), handle.AddrOfPinnedObject(),
+                    (uint)(icon.Width * 4), new BitmapProperties(new PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied)));
+                icon.Generation = _generation;
+                _liveIcons.Add(icon);
+            }
+            finally
+            {
+                handle.Free();
+            }
+        }
+        _ctx.DrawBitmap(icon.Bitmap, r.Raw, opacity, BitmapInterpolationMode.Linear, null);
+    }
+
+    public void Dispose()
+    {
+        foreach (var icon in _liveIcons)
+        {
+            icon.Bitmap?.Dispose();
+            icon.Bitmap = null;
+        }
+        _liveIcons.Clear();
+        _generation++;
+        foreach (var f in _formats.Values)
+        {
+            f.Trim.Dispose();
+            f.Format.Dispose();
+        }
+        _formats.Clear();
+        _brush.Dispose();
+    }
+}
+
+/// <summary>Symbols from Segoe Fluent Icons / Segoe MDL2 Assets.</summary>
+internal static class Glyphs
+{
+    public const string ChevronUp = "\uE70E";
+    public const string ChevronLeft = "\uE76B";
+    public const string ChevronRight = "\uE76C";
+    public const string Search = "\uE721";
+    public const string Power = "\uE7E8";
+    public const string Settings = "\uE713";
+    public const string Lock = "\uE72E";
+    public const string Sleep = "\uE708";
+    public const string Restart = "\uE72C";
+    public const string SignOut = "\uE748";
+    public const string Pin = "\uE718";
+    public const string Unpin = "\uE77A";
+    public const string Close = "\uE711";
+    public const string Calendar = "\uE787";
+    public const string Camera = "\uE722";
+    public const string TaskManager = "\uE9D9";
+    public const string Wifi = "\uE701";
+    public const string Ethernet = "\uE839";
+    public const string Globe = "\uE774";
+    public const string Mute = "\uE74F";
+    public const string Volume0 = "\uE992";
+    public const string Volume1 = "\uE993";
+    public const string Volume2 = "\uE994";
+    public const string Volume3 = "\uE995";
+    public const string Previous = "\uE892";
+    public const string Next = "\uE893";
+    public const string Play = "\uE768";
+    public const string Pause = "\uE769";
+    public const string Music = "\uE8D6";
+    public const string NewWindow = "\uE78B";
+    public const string Shield = "\uEA18";
+    public const string Folder = "\uE838";
+    public const string Exit = "\uE7E8";
+    public const string Open = "\uE8A7";
+    public const string More = "\uE712";
+    public const string User = "\uE77B";
+    public const string Apps = "\uE71D";
+
+    public static string Battery(int percent, bool charging)
+    {
+        int step = Math.Clamp((int)Math.Round(percent / 10.0), 0, 10);
+        if (charging)
+        {
+            return step >= 10 ? "\uEA93" : ((char)(0xE85A + step)).ToString();
+        }
+        return step >= 10 ? "\uE83F" : ((char)(0xE850 + step)).ToString();
+    }
+}
