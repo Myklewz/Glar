@@ -419,7 +419,13 @@ internal sealed class App : IDisposable
     {
         if (_fullscreen) return; // fully hidden, handled by CheckFullscreen
         bool want = true;
-        if (_maximized)
+        bool autoHide = _settings.AutoHide switch
+        {
+            "always" => true,
+            "never" => false,
+            _ => _maximized,
+        };
+        if (autoHide)
         {
             Native.GetCursorPos(out var pt);
             bool onMonitor = pt.X >= _monitor.Left && pt.X < _monitor.Right;

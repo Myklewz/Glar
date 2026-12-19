@@ -38,8 +38,9 @@ internal sealed class DockView : PanelView, IDropHandler
     }
 
     /// <summary>How much icons under the mouse grow. The glass is tall enough that they stay inside it.</summary>
-    private const float MaxMag = 1.3f;
-    private const float HoverScale = MaxMag;
+    private static float MaxMag => 1f + (float)Math.Clamp(App.Settings.MagnifyPercent, 0, 36) / 100f;
+    /// <summary>Icons are loaded at the largest size they can be shown at, so magnified ones stay sharp.</summary>
+    private const float HoverScale = 1.36f;
 
     private readonly List<Item> _items = new();
     private (int, int, int, bool, bool, int) _stamp = (-1, -1, -1, false, false, -1);

@@ -82,6 +82,10 @@ internal sealed class AppSettings
     /// <summary>Show the dock to screen capture and streams; the glass then bends the wallpaper.</summary>
     public bool VisibleInCapture { get; set; } = false;
     public double IconSizeDip { get; set; } = 46;
+    /// <summary>How much icons grow under the mouse, in percent (0 = off; at most 36 so they stay inside the glass).</summary>
+    public double MagnifyPercent { get; set; } = 30;
+    /// <summary>When the dock slides away: "never", "maximized" (over maximised windows) or "always".</summary>
+    public string AutoHide { get; set; } = "maximized";
     public double BottomMarginDip { get; set; } = 10;
     /// <summary>App ids (AppsFolder parsing names, or "exe:" + path) pinned to the dock, in order.</summary>
     public List<string> Pinned { get; set; } = [];

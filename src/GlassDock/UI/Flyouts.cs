@@ -637,8 +637,8 @@ internal sealed class PreviewView : PopupView
 
 internal sealed class SettingsView : PopupView
 {
-    private const float Wd = 500, Pad = 24, RowH = 50, TitleH = 64;
-    private enum RowKind { Language, Toggle, Slider, Button }
+    private const float Wd = 520, Pad = 24, RowH = 45, TitleH = 64;
+    private enum RowKind { Language, Toggle, Slider, Button, Choice }
     private sealed record Row(string Key, RowKind Kind, string Label, string? Hint = null);
 
     private readonly Dictionary<string, Smooth> _anim = new();
@@ -654,7 +654,9 @@ internal sealed class SettingsView : PopupView
         new("tray", RowKind.Toggle, L.T("host.tray"), L.T("restart.needed")),
         new("capture", RowKind.Toggle, L.T("capture.visible"), L.T("capture.hint")),
         new("icons", RowKind.Slider, L.T("icon.size")),
-        new("frost", RowKind.Slider, L.T("clarity")),
+        new("magnify", RowKind.Slider, L.T("magnify")),
+        new("autohide", RowKind.Choice, L.T("autohide")),
+        new("glass", RowKind.Choice, L.T("glass.style")),
         new("refraction", RowKind.Slider, L.T("refraction")),
         new("advanced", RowKind.Button, L.T("advanced.look")),
     ];
@@ -671,7 +673,7 @@ internal sealed class SettingsView : PopupView
         {
             RowKind.Toggle => new RectF(r.Right - 12 - 46, r.CenterY - 12, 46, 24),
             RowKind.Slider => new RectF(r.Right - 16 - 190, r.Y, 190, r.H),
-            RowKind.Language => new RectF(r.Right - 8 - 170, r.Y + 6, 170, r.H - 12),
+            RowKind.Language or RowKind.Choice => new RectF(r.Right - 8 - 190, r.Y + 6, 190, r.H - 12),
             _ => new RectF(r.Right - 8 - 44, r.Y + 6, 44, r.H - 12),
         };
     }
@@ -689,7 +691,7 @@ internal sealed class SettingsView : PopupView
     private static float SliderValue(string key) => key switch
     {
         "icons" => (float)((App.Settings.IconSizeDip - 34) / (64 - 34)),
-        "frost" => (float)(App.Look.DockFrost / 3.0),
+        "magnify" => (float)(App.Settings.MagnifyPercent / 36.0),
         "refraction" => (float)(App.Look.Refraction / 2.0),
         _ => 0,
     };
@@ -741,12 +743,14 @@ internal sealed class SettingsView : PopupView
                     Ui.Slider(dc, ctl.Inflate(-10, 0), SliderValue(row.Key), Hover(ctl) || _dragging == row.Key);
                     break;
                 case RowKind.Language:
+                case RowKind.Choice:
                 {
                     bool hover = Hover(ctl);
                     dc.FillRound(ctl, 10, dc.InkColor(hover ? 0.14f : 0.08f));
                     dc.Glyph(Glyphs.ChevronLeft, new RectF(ctl.X, ctl.Y, 30, ctl.H), 10, dc.InkColor(0.7f));
                     dc.Glyph(Glyphs.ChevronRight, new RectF(ctl.Right - 30, ctl.Y, 30, ctl.H), 10, dc.InkColor(0.7f));
-                    dc.Text(L.LanguageName(App.Settings.Language), ctl.Inflate(-30, 0), 13, dc.InkColor(0.95f), HAlign.Center);
+                    string value = row.Kind == RowKind.Language ? L.LanguageName(App.Settings.Language) : ChoiceText(row.Key);
+                    dc.Text(value, ctl.Inflate(-30, 0), 13, dc.InkColor(0.95f), HAlign.Center);
                     break;
                 }
                 case RowKind.Button:
@@ -823,6 +827,13 @@ internal sealed class SettingsView : PopupView
                 s.Language = L.Languages[idx].Code;
                 break;
             }
+            case "autohide":
+            case "glass":
+            {
+                var ctl = ControlRect(i, row.Kind);
+                CycleChoice(row.Key, p.X < ctl.CenterX && ctl.Contains(p) ? -1 : 1);
+                break;
+            }
             case "startup": s.StartWithWindows = !s.StartWithWindows; break;
             case "taskbar": s.ReplaceTaskbar = !s.ReplaceTaskbar; break;
             case "winkey": s.WinKeyOpensLauncher = !s.WinKeyOpensLauncher; break;
@@ -837,6 +848,55 @@ internal sealed class SettingsView : PopupView
         App.SaveSettings();
     }
 
+    private static readonly string[] AutoHideModes = ["never", "maximized", "always"];
+
+    /// <summary>Glass styles: how much the dock frosts and how milky it is.</summary>
+    private static readonly (string Key, double Frost, double Tint)[] GlassStyles =
+    [
+        ("glass.clear", 0.4, 0.02),
+        ("glass.frosted", 2.0, 0.07),
+        ("glass.tinted", 3.0, 0.18),
+    ];
+
+    private static int CurrentStyle()
+    {
+        var look = App.Look;
+        for (int i = 0; i < GlassStyles.Length; i++)
+            if (Math.Abs(look.DockFrost - GlassStyles[i].Frost) < 0.05 && Math.Abs(look.DockTint - GlassStyles[i].Tint) < 0.005) return i;
+        return -1; // tuned by hand
+    }
+
+    private static string ChoiceText(string key) => key switch
+    {
+        "autohide" => L.T("autohide." + App.Settings.AutoHide),
+        "glass" => CurrentStyle() is int i and >= 0 ? L.T(GlassStyles[i].Key) : L.T("glass.custom"),
+        _ => "",
+    };
+
+    private static void CycleChoice(string key, int dir)
+    {
+        switch (key)
+        {
+            case "autohide":
+            {
+                int idx = Array.IndexOf(AutoHideModes, App.Settings.AutoHide);
+                if (idx < 0) idx = 1;
+                App.Settings.AutoHide = AutoHideModes[(idx + dir + AutoHideModes.Length) % AutoHideModes.Length];
+                break;
+            }
+            case "glass":
+            {
+                int idx = CurrentStyle();
+                idx = idx < 0 ? 0 : (idx + dir + GlassStyles.Length) % GlassStyles.Length;
+                var st = GlassStyles[idx];
+                App.Look = App.Look with { DockFrost = st.Frost, DockTint = st.Tint };
+                App.SaveLook();
+                App.MarkAllDirty();
+                break;
+            }
+        }
+    }
+
     private void SetSlider(string key, int i, Vector2 p)
     {
         var track = ControlRect(i, RowKind.Slider).Inflate(-10, 0);
@@ -847,8 +907,8 @@ internal sealed class SettingsView : PopupView
                 App.Settings.IconSizeDip = Math.Round(34 + v * 30);
                 App.RelayoutDock();
                 break;
-            case "frost":
-                App.Look = App.Look with { DockFrost = Math.Round(v * 3.0, 2) };
+            case "magnify":
+                App.Settings.MagnifyPercent = Math.Round(v * 36);
                 App.MarkAllDirty();
                 break;
             case "refraction":
