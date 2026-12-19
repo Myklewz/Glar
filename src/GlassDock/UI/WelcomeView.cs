@@ -25,7 +25,10 @@ internal sealed class WelcomeView : PopupView
     private const float TipH = 64, TopH = 118, ButtonsH = 84;
 
     public override float CornerRadius => 30;
-    public override Vector2 Measure() => new(W, TopH + Tips.Length * TipH + ButtonsH);
+    public override Vector2 Measure() => new(W, TopH + Tips.Length * TipH + NoteH + ButtonsH);
+
+    /// <summary>Room for a line that says what Install does, while running from the download.</summary>
+    private static float NoteH => OfferInstall ? 46 : 0;
 
     private static bool OfferInstall => !Installer.RunningInstalled;
 
@@ -48,6 +51,11 @@ internal sealed class WelcomeView : PopupView
             dc.Text(L.T(text), new RectF(G.X + Pad + 56, y + 24, G.W - 2 * Pad - 56, 36), 12, dc.InkColor(0.65f), HAlign.Left, FontWeight.Normal, wrap: true);
         }
 
+        if (OfferInstall)
+        {
+            dc.Text(L.T("welcome.install.note"), new RectF(G.X + Pad, G.Bottom - ButtonsH - NoteH + 2, G.W - 2 * Pad, NoteH - 6),
+                12, dc.InkColor(0.6f), HAlign.Left, FontWeight.Normal, wrap: true);
+        }
         Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Bottom - ButtonsH + 4);
         if (OfferInstall)
         {
