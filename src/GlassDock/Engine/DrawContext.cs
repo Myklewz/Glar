@@ -226,7 +226,29 @@ internal sealed class DrawContext : IDisposable
 
     // ------------------------------------------------------------------ images
 
-    public void Image(IconImage? icon, RectF r, float opacity = 1f)
+    /// <summary>An image cut to a rounded rectangle (album art, thumbnails).</summary>
+    public void ImageRound(IconImage? icon, RectF r, float radius, float opacity = 1f)
+    {
+        if (icon is null || r.W <= 0 || r.H <= 0) return;
+        var bmp = EnsureBitmap(icon);
+        using var brush = _ctx.CreateBitmapBrush(bmp, new BitmapBrushProperties1
+        {
+            ExtendModeX = ExtendMode.Clamp,
+            ExtendModeY = ExtendMode.Clamp,
+            InterpolationMode = InterpolationMode.Linear,
+        });
+        brush.Transform = System.Numerics.Matrix3x2.CreateScale(r.W / icon.Width, r.H / icon.Height) * System.Numerics.Matrix3x2.CreateTranslation(r.X, r.Y);
+        brush.Opacity = opacity;
+        _ctx.FillRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), brush);
+    }
+
+    private ID2D1Bitmap EnsureBitmap(IconImage icon)
+    {
+        Image(icon, default, 0, drawNothing: true);
+        return icon.Bitmap!;
+    }
+
+    public void Image(IconImage? icon, RectF r, float opacity = 1f, bool drawNothing = false)
     {
         if (icon is null) return;
         if (icon.Bitmap is null || icon.Generation != _generation)
@@ -245,6 +267,7 @@ internal sealed class DrawContext : IDisposable
                 handle.Free();
             }
         }
+        if (drawNothing) return;
         _ctx.DrawBitmap(icon.Bitmap, r.Raw, opacity, BitmapInterpolationMode.Linear, null);
     }
 

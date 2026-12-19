@@ -54,6 +54,7 @@ internal sealed class DockView : PanelView, IDropHandler
     private Item? _tipItem;
     private int _clockMinute = -1;
     private float _pulse;
+    private int _mediaPx = -1;
 
     // Drag and drop from other apps
     private DropPayload? _drop;
@@ -239,6 +240,12 @@ internal sealed class DockView : PanelView, IDropHandler
         Layout(winW);
         UpdateTooltip(dt);
         moving |= UpdateLivingGlass(dt);
+        // The now-playing bar grows a pixel at a time: redraw only when it does.
+        if (App.Status.Media is { Playing: true } m && m.Progress >= 0)
+        {
+            int px = (int)(m.Progress * S * 0.62f * Panel.Scale);
+            if (px != _mediaPx) { _mediaPx = px; Invalidate(); }
+        }
         return moving || _drag is not null || _drop is not null;
     }
 
@@ -490,11 +497,17 @@ internal sealed class DockView : PanelView, IDropHandler
         }
 
         if (it == _drag) return;
+        float y = Panel.Glass.Bottom - Pad * 0.42f;
+        var media = App.Status.Media;
+        if (media is not null && media.IsFrom(app) && (media.Title.Length > 0 || media.Artist.Length > 0))
+        {
+            DrawNowPlaying(dc, media, r, cx, y, alpha, icon?.Glow ?? new Vector3(1, 1, 1));
+            return;
+        }
         var wins = App.Windows.WindowsOf(app).ToList();
         if (wins.Count == 0) return;
         bool active = wins.Any(w => w.Handle == App.Windows.Foreground);
         bool flashing = wins.Any(w => w.Flashing);
-        float y = Panel.Glass.Bottom - Pad * 0.42f;
         if (flashing)
         {
             float k = 0.5f + 0.5f * MathF.Sin(_pulse * 6f);
@@ -509,6 +522,36 @@ internal sealed class DockView : PanelView, IDropHandler
         {
             DotS(dc, new Vector2(cx, y), 2.1f, dc.InkColor(0.8f * alpha));
             if (wins.Count > 1) DotS(dc, new Vector2(cx + 6, y), 2.1f, dc.InkColor(0.55f * alpha));
+        }
+    }
+
+    /// <summary>
+    /// The player's icon wears the album art as a small badge and a thin progress bar in
+    /// place of the open-app dot, tinted with the icon's own colour.
+    /// </summary>
+    private void DrawNowPlaying(DrawContext dc, SystemStatus.MediaInfo m, RectF icon, float cx, float y, float alpha, Vector3 tint)
+    {
+        if (m.Art is not null)
+        {
+            float b = icon.W * 0.46f;
+            var badge = new RectF(icon.Right - b * 0.78f, icon.Bottom - b * 0.78f, b, b);
+            dc.FillRound(badge.Offset(0, 1.2f).Inflate(1.6f), b * 0.28f, new Color4(0, 0, 0, 0.28f * alpha));
+            dc.FillRound(badge.Inflate(1.3f), b * 0.28f, new Color4(1, 1, 1, 0.9f * alpha));
+            dc.ImageRound(m.Art, badge, b * 0.24f, alpha * (m.Playing ? 1f : 0.55f));
+            if (!m.Playing) dc.Glyph(Glyphs.Pause, badge, b * 0.42f, new Color4(1, 1, 1, 0.95f * alpha));
+        }
+        float p = m.Progress;
+        float w = MathF.Round(S * 0.62f);
+        var track = RectF.FromCenter(cx, y, w, 3.5f);
+        PillS(dc, track, dc.InkColor(0.22f * alpha));
+        if (p >= 0)
+        {
+            var fill = new Color4(0.35f + 0.65f * tint.X, 0.35f + 0.65f * tint.Y, 0.35f + 0.65f * tint.Z, alpha);
+            dc.FillRound(new RectF(track.X, track.Y, MathF.Max(track.H, track.W * p), track.H), track.H / 2, fill);
+        }
+        else
+        {
+            DotS(dc, new Vector2(cx, y), 2.1f, dc.InkColor(0.8f * alpha));
         }
     }
 

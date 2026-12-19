@@ -481,13 +481,65 @@ internal sealed class PreviewView : PopupView
     private int PerRow => Math.Min(_cards.Count, 4);
     private int RowsCount => (int)Math.Ceiling(_cards.Count / (double)Math.Max(1, PerRow));
 
+    // The player's previews start with a now-playing strip: art, track and controls.
+    private const float MediaH = 76;
+    private SystemStatus.MediaInfo? Media => _app is not null && App.Status.Media is { } m && m.IsFrom(_app)
+        && (m.Title.Length > 0 || m.Artist.Length > 0) ? m : null;
+    private float Top => Media is null ? 0 : MediaH + Gap;
+    private string? _pressedButton;
+    private int _progressPx = -1;
+
     public override Vector2 Measure() =>
-        new(Math.Max(1, PerRow) * CardW + (Math.Max(1, PerRow) - 1) * Gap + 2 * Pad, Math.Max(1, RowsCount) * CardH + (Math.Max(1, RowsCount) - 1) * Gap + 2 * Pad);
+        new(Math.Max(1, PerRow) * CardW + (Math.Max(1, PerRow) - 1) * Gap + 2 * Pad,
+            Top + Math.Max(1, RowsCount) * CardH + (Math.Max(1, RowsCount) - 1) * Gap + 2 * Pad);
 
     private RectF Card(int i)
     {
         int row = i / Math.Max(1, PerRow), col = i % Math.Max(1, PerRow);
-        return new RectF(G.X + Pad + col * (CardW + Gap), G.Y + Pad + row * (CardH + Gap), CardW, CardH);
+        return new RectF(G.X + Pad + col * (CardW + Gap), G.Y + Pad + Top + row * (CardH + Gap), CardW, CardH);
+    }
+
+    private RectF MediaRect => new(G.X + Pad, G.Y + Pad, G.W - 2 * Pad, MediaH);
+    private RectF NextRect => new(MediaRect.Right - 44, MediaRect.Y + 18, 36, 36);
+    private RectF PlayRect => new(NextRect.X - 42, MediaRect.Y + 16, 40, 40);
+    private RectF PrevRect => new(PlayRect.X - 40, MediaRect.Y + 18, 36, 36);
+
+    private void DrawMedia(DrawContext dc, SystemStatus.MediaInfo m)
+    {
+        var card = MediaRect;
+        dc.FillRound(card, 16, dc.InkColor(0.07f));
+        var art = new RectF(card.X + 10, card.Y + 10, card.H - 20, card.H - 20);
+        if (m.Art is not null) dc.ImageRound(m.Art, art, 10);
+        else
+        {
+            dc.FillRound(art, 10, dc.InkColor(0.12f));
+            dc.Glyph(Glyphs.Music, art, 20, dc.InkColor(0.7f));
+        }
+        float tx = art.Right + 12, tw = PrevRect.X - 8 - tx;
+        dc.Text(m.Title, new RectF(tx, card.Y + 12, tw, 20), 13, dc.InkColor(0.95f), weight: FontWeight.SemiBold);
+        dc.Text(m.Artist, new RectF(tx, card.Y + 32, tw, 18), 12, dc.InkColor(0.62f));
+        float p = m.Progress;
+        if (p >= 0)
+        {
+            var bar = new RectF(tx, card.Bottom - 17, tw, 3);
+            dc.FillRound(bar, 1.5f, dc.InkColor(0.16f));
+            dc.FillRound(new RectF(bar.X, bar.Y, MathF.Max(3, bar.W * p), bar.H), 1.5f, dc.InkColor(0.85f));
+        }
+        Ui.HoverFill(dc, PrevRect, 10, Hover(PrevRect), _pressedButton == "prev");
+        dc.Glyph(Glyphs.Previous, PrevRect, 13, dc.InkColor(0.9f));
+        Ui.HoverFill(dc, PlayRect, 12, Hover(PlayRect), _pressedButton == "play");
+        dc.Glyph(m.Playing ? Glyphs.Pause : Glyphs.Play, PlayRect, 16, dc.InkColor(0.95f));
+        Ui.HoverFill(dc, NextRect, 10, Hover(NextRect), _pressedButton == "next");
+        dc.Glyph(Glyphs.Next, NextRect, 13, dc.InkColor(0.9f));
+    }
+
+    private string? MediaButton(Vector2 p)
+    {
+        if (Media is null) return null;
+        if (PrevRect.Contains(p)) return "prev";
+        if (PlayRect.Contains(p)) return "play";
+        if (NextRect.Contains(p)) return "next";
+        return null;
     }
 
     private RectF CloseRect(int i)
@@ -527,6 +579,11 @@ internal sealed class PreviewView : PopupView
             _version = App.Windows.Version;
             Sync();
             if (_cards.Count == 0) App.ClosePopups();
+        }
+        if (Media is { Playing: true } m && m.Progress >= 0)
+        {
+            int px = (int)(m.Progress * 400);
+            if (px != _progressPx) { _progressPx = px; Invalidate(); }
         }
         // Thumbnails don't fade with the glass, so show them once the panel has opened.
         bool show = Panel.Wanted && Panel.Opacity.Value > 0.92f && Panel.Zoom.Value > 0.985f;
@@ -578,6 +635,7 @@ internal sealed class PreviewView : PopupView
 
     public override void Draw(DrawContext dc)
     {
+        if (Media is { } media) DrawMedia(dc, media);
         for (int i = 0; i < _cards.Count; i++)
         {
             var c = Card(i);
@@ -609,12 +667,21 @@ internal sealed class PreviewView : PopupView
 
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
+        _pressedButton = button == MouseButton.Left ? MediaButton(p) : null;
         _pressed = Hit(p);
         Invalidate();
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
     {
+        if (_pressedButton is not null)
+        {
+            string? b = MediaButton(p);
+            if (b == _pressedButton) App.Status.MediaCommand(b);
+            _pressedButton = null;
+            Invalidate();
+            return;
+        }
         int i = Hit(p);
         bool same = i >= 0 && i == _pressed;
         _pressed = -1;

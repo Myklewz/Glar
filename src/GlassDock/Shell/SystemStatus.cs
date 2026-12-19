@@ -37,7 +37,33 @@ internal sealed class SystemStatus : IDisposable
 
     // ---------------------------------------------------------------- media
 
-    public sealed record MediaInfo(string Title, string Artist, bool Playing, IconImage? Art);
+    /// <summary>What is playing. Position is in seconds at <see cref="At"/> (TickCount64); Source is the player's app id.</summary>
+    public sealed record MediaInfo(string Title, string Artist, bool Playing, IconImage? Art,
+        string Source = "", double Position = 0, double Duration = 0, long At = 0)
+    {
+        /// <summary>How far through the track, 0..1, or -1 when the player doesn't say.</summary>
+        public float Progress
+        {
+            get
+            {
+                if (Duration <= 1) return -1;
+                double pos = Position + (Playing ? (Environment.TickCount64 - At) / 1000.0 : 0);
+                return (float)Math.Clamp(pos / Duration, 0, 1);
+            }
+        }
+
+        /// <summary>Is this app the player? Matched by app id, program name or window id.</summary>
+        public bool IsFrom(AppEntry app)
+        {
+            if (Source.Length == 0) return false;
+            if (app.Id.Equals(Source, StringComparison.OrdinalIgnoreCase)) return true;
+            string stem = Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Source[..^4] : Source;
+            if (stem.Contains('!')) return false; // a Store app id that didn't match
+            string? exe = app.FilePath ?? App.Windows.WindowsOf(app).Select(w => w.ExePath).FirstOrDefault(p => p is not null);
+            if (exe is not null && Path.GetFileNameWithoutExtension(exe).Equals(stem, StringComparison.OrdinalIgnoreCase)) return true;
+            return stem.Length >= 4 && app.Name.Contains(stem, StringComparison.OrdinalIgnoreCase);
+        }
+    }
     public volatile MediaInfo? Media;
     private GlobalSystemMediaTransportControlsSessionManager? _media;
     private string _lastTrackKey = "";
@@ -254,12 +280,26 @@ internal sealed class SystemStatus : IDisposable
                     }
                 }
             }
-            var info = new MediaInfo(props?.Title ?? "", props?.Artist ?? "", playing, _lastArt);
-            if (Media is null || Media.Title != info.Title || Media.Artist != info.Artist || Media.Playing != info.Playing || !ReferenceEquals(Media.Art, info.Art))
+            double pos = 0, dur = 0;
+            long at = Environment.TickCount64;
+            try
             {
-                Media = info;
-                Version++;
+                var tl = session.GetTimelineProperties();
+                dur = (tl.EndTime - tl.StartTime).TotalSeconds;
+                pos = (tl.Position - tl.StartTime).TotalSeconds;
+                // Players report the position only now and then: carry it forward from when it was taken.
+                if (playing && tl.LastUpdatedTime.Year > 2000)
+                    pos += Math.Clamp((DateTimeOffset.Now - tl.LastUpdatedTime).TotalSeconds, 0, dur);
             }
+            catch
+            {
+                // Some players have no timeline.
+            }
+            var info = new MediaInfo(props?.Title ?? "", props?.Artist ?? "", playing, _lastArt, session.SourceAppUserModelId ?? "", pos, dur, at);
+            bool changed = Media is null || Media.Title != info.Title || Media.Artist != info.Artist || Media.Playing != info.Playing
+                || !ReferenceEquals(Media.Art, info.Art) || Media.Source != info.Source;
+            Media = info;
+            if (changed) Version++;
         }
         catch (Exception ex)
         {
