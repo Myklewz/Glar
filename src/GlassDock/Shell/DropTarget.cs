@@ -109,6 +109,7 @@ internal sealed unsafe class DropTarget : IOleDropTarget
                 Log.Write($"Drag and drop unavailable (0x{hr:X8})");
                 return null;
             }
+            Log.Write("Drag and drop on");
             return target;
         }
         catch (Exception ex)
@@ -127,6 +128,7 @@ internal sealed unsafe class DropTarget : IOleDropTarget
     {
         var p = ToPoint(pt);
         uint allowed = effect;
+        Log.Write("Drag entering the dock");
         try
         {
             _payload = Read(data);

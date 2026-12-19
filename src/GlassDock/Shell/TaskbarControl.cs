@@ -132,7 +132,7 @@ internal static class TaskbarControl
         {
             string? exe = Environment.ProcessPath;
             if (exe is null) return;
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, $"--watchdog {Environment.ProcessId}")
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, $"--watchdog {Environment.ProcessId}{(CrashReport.SafeMode ? " --safe" : "")}")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -145,13 +145,20 @@ internal static class TaskbarControl
     }
 
     /// <summary>Runs in the watchdog process.</summary>
-    public static void RunWatchdog(int pid)
+    public static void RunWatchdog(int pid, bool safe)
     {
-        nint h = Native.OpenProcess(Native.SYNCHRONIZE, false, (uint)pid);
+        nint h = Native.OpenProcess(Native.SYNCHRONIZE | Native.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
         if (h == 0) return;
         Native.TrimWorkingSet(); // it only waits, so it needs almost no memory
         Native.WaitForSingleObject(h, Native.INFINITE);
+        if (!Native.GetExitCodeProcess(h, out uint code)) code = 0;
         Native.CloseHandle(h);
         Restore();
+        // A crash (an error status, not a normal quit or End task): find out why, then come back.
+        if (code >= 0x80000000 && code != 0xFFFFFFFF)
+        {
+            CrashReport.AfterExit(code, safe);
+            CrashReport.Restart(safe);
+        }
     }
 }

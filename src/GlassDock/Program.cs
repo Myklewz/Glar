@@ -15,7 +15,7 @@ internal static class Program
         }
         if (args.Length >= 2 && args[0] == "--watchdog" && int.TryParse(args[1], out int pid))
         {
-            TaskbarControl.RunWatchdog(pid);
+            TaskbarControl.RunWatchdog(pid, args.Contains("--safe"));
             return 0;
         }
 
@@ -33,6 +33,10 @@ internal static class Program
         using var singleInstance = new Mutex(true, @"Local\GlassDock.SingleInstance", out bool isFirst);
         if (!isFirst) return 0;
 
+        // A hard crash writes its stack trace to the error output: keep it for the watchdog.
+        CrashReport.CaptureErrors();
+        CrashReport.SafeMode = args.Contains("--safe");
+
         // A downloaded update takes over here, before anything starts.
         Updater.Cleanup();
         if (Updater.ApplyPending()) return 0;
@@ -46,7 +50,7 @@ internal static class Program
 
         try
         {
-            Log.Write($"Starting Glass Dock {typeof(Program).Assembly.GetName().Version}");
+            Log.Write($"Starting Glass Dock {typeof(Program).Assembly.GetName().Version}{(CrashReport.SafeMode ? " (safe mode)" : "")}");
             using var app = new App();
             return app.Run();
         }

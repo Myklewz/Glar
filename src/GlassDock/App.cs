@@ -107,7 +107,7 @@ internal sealed class App : IDisposable
         ApplyCaptureMode();
         LoadWallpaper();
         // Drop files on a dock app to open them with it, or on the dock to pin them.
-        _dropTarget = DropTarget.Register(_dock.InputHandle, _dockView);
+        if (!CrashReport.SafeMode) _dropTarget = DropTarget.Register(_dock.InputHandle, _dockView);
         _trimAt = Environment.TickCount64 + 10000;
 
         _catalog.LoadAsync(() => Native.PostMessageW(_hwnd, WM_CATALOG_LOADED, 0, 0));
