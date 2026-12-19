@@ -628,6 +628,7 @@ internal sealed class App : IDisposable
         {
             if (msg == _shellHookMsg && _shellHookMsg != 0)
             {
+                if ((int)wParam == HSHELL_GETMINRECT) return MinimizeTarget(lParam);
                 _windows.OnShellHook((int)wParam, lParam);
                 return 0;
             }
@@ -717,6 +718,50 @@ internal sealed class App : IDisposable
             OnDisplayChanged();
             _revealed = true; // it arrives showing, even over a maximised window
         }
+    }
+
+    private const int HSHELL_GETMINRECT = 5;
+    private bool _minRectLogged;
+
+    /// <summary>
+    /// Windows asks the shell where a window minimises to (and restores from). Answering
+    /// with the app's dock icon makes the system's own animation fly into the dock.
+    /// The pointer is probed and written through the process-memory calls, so a bad one
+    /// fails safely instead of crashing.
+    /// </summary>
+    private unsafe nint MinimizeTarget(nint info)
+    {
+        if (info == 0 || _fullscreen) return 0;
+        try
+        {
+            ShellHookInfo shi;
+            nint self = Native.GetCurrentProcess();
+            if (!Native.ReadProcessMemory(self, info, &shi, sizeof(ShellHookInfo), out _)) return 0;
+            nint target = shi.hwnd;
+            var w = _windows.Windows.FirstOrDefault(x => x.Handle == target);
+            if (w is null || !_dockView.IconScreenRect(w.App, out var r)) return 0;
+            shi.rc = r;
+            if (!Native.WriteProcessMemory(self, info, &shi, sizeof(ShellHookInfo), out _)) return 0;
+            _dockView.Receive(w.App);
+            if (!_minRectLogged)
+            {
+                _minRectLogged = true;
+                Log.Write($"Minimise animation aimed at the dock ({w.App.Name})");
+            }
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Minimise target failed: {ex.Message}");
+            return 0;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ShellHookInfo
+    {
+        public nint hwnd;
+        public Native.RECT rc;
     }
 
     private void OnDisplayChanged()

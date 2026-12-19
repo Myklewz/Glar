@@ -705,6 +705,31 @@ internal sealed class DockView : PanelView, IDropHandler
         it.LaunchForeground = App.Windows.Foreground;
     }
 
+    /// <summary>The screen rectangle (physical px) of the app's icon, for the minimise animation.</summary>
+    public bool IconScreenRect(AppEntry app, out Native.RECT rect)
+    {
+        rect = default;
+        var it = _items.FirstOrDefault(i => i.Kind == Kind.App && !i.Removing && i.App is not null
+            && (ReferenceEquals(i.App, app) || i.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)));
+        if (it is null) return false;
+        float s = Panel.Scale;
+        var b = Panel.Bounds;
+        float size = S * it.Mag.Value;
+        int l = b.Left + (int)((it.CenterX - size / 2) * s), t = b.Top + (int)((Panel.Glass.CenterY - size / 2) * s);
+        rect = new Native.RECT(l, t, l + (int)(size * s), t + (int)(size * s));
+        return true;
+    }
+
+    /// <summary>A window just minimised into this app: the icon gives a small nod as it lands.</summary>
+    public void Receive(AppEntry app)
+    {
+        var it = _items.FirstOrDefault(i => i.Kind == Kind.App && i.App is not null
+            && (ReferenceEquals(i.App, app) || i.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)));
+        if (it is null) return;
+        it.Bounce.Velocity = 120; // a dip, as if it caught the window
+        Invalidate();
+    }
+
     /// <summary>Win+1…9 (and 0 for the tenth): opens or switches to that app, like the taskbar.</summary>
     public void ActivateSlot(int index)
     {

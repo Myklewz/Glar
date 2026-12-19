@@ -429,6 +429,8 @@ internal static unsafe class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern nint GetModuleHandleW(string? name);
     [DllImport("kernel32.dll")] public static extern nint OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] public static extern bool GetExitCodeProcess(nint process, out uint code);
+    [DllImport("kernel32.dll")] public static extern unsafe bool ReadProcessMemory(nint process, nint address, void* buffer, nint size, out nint read);
+    [DllImport("kernel32.dll")] public static extern unsafe bool WriteProcessMemory(nint process, nint address, void* buffer, nint size, out nint written);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageNameW(nint process, uint flags, StringBuilder name, ref int size);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(nint handle);
     [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(nint handle, uint ms);
