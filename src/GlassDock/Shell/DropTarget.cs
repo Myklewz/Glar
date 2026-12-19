@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using ComTypes = System.Runtime.InteropServices.ComTypes;
 
 namespace GlassDock;
 
@@ -24,24 +23,26 @@ internal interface IDropHandler
 }
 
 
+// The data object is taken as a raw pointer and read through its vtable. Letting .NET
+// wrap it (and the STGMEDIUM it returns) double-releases objects that belong to the
+// drag source, which corrupts memory and crashes the process a moment later.
 [ComImport, Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IOleDropTarget
 {
-    // The point (a POINTL passed by value) is taken as one 64-bit number: passing the
-    // struct itself through COM interop can corrupt the call and crash the process.
-    [PreserveSig] int DragEnter([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, uint keys, long pt, ref uint effect);
+    // The point (a POINTL passed by value) is taken as one 64-bit number.
+    [PreserveSig] int DragEnter(nint data, uint keys, long pt, ref uint effect);
     [PreserveSig] int DragOver(uint keys, long pt, ref uint effect);
     [PreserveSig] int DragLeave();
-    [PreserveSig] int Drop([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, uint keys, long pt, ref uint effect);
+    [PreserveSig] int Drop(nint data, uint keys, long pt, ref uint effect);
 }
 
 [ComImport, Guid("4657278B-411B-11D2-839A-00C04FD918D0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IDropTargetHelper
 {
-    [PreserveSig] int DragEnter(nint hwndTarget, [MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, ref Native.POINT pt, uint effect);
+    [PreserveSig] int DragEnter(nint hwndTarget, nint data, ref Native.POINT pt, uint effect);
     [PreserveSig] int DragLeave();
     [PreserveSig] int DragOver(ref Native.POINT pt, uint effect);
-    [PreserveSig] int Drop([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, ref Native.POINT pt, uint effect);
+    [PreserveSig] int Drop(nint data, ref Native.POINT pt, uint effect);
     [PreserveSig] int Show([MarshalAs(UnmanagedType.Bool)] bool show);
 }
 
@@ -53,14 +54,33 @@ internal class DragDropHelperCom { }
 /// the mouse) keeps showing over it, and the handler sees plain paths and links.
 /// </summary>
 [ComVisible(true)]
-internal sealed class DropTarget : IOleDropTarget
+internal sealed unsafe class DropTarget : IOleDropTarget
 {
     public const uint DROPEFFECT_NONE = 0, DROPEFFECT_COPY = 1, DROPEFFECT_MOVE = 2, DROPEFFECT_LINK = 4;
-    private const short CF_UNICODETEXT = 13, CF_HDROP = 15;
+    private const ushort CF_UNICODETEXT = 13, CF_HDROP = 15;
+    private const uint TYMED_HGLOBAL = 1, DVASPECT_CONTENT = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FORMATETC
+    {
+        public ushort cfFormat;
+        public nint ptd;
+        public uint dwAspect;
+        public int lindex;
+        public uint tymed;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct STGMEDIUM
+    {
+        public uint tymed;
+        public nint handle;
+        public nint pUnkForRelease;
+    }
 
     private readonly nint _hwnd;
     private readonly IDropHandler _handler;
-    private IDropTargetHelper? _helper;
+    private readonly IDropTargetHelper? _helper;
     private DropPayload? _payload;
 
     private DropTarget(nint hwnd, IDropHandler handler)
@@ -103,13 +123,14 @@ internal sealed class DropTarget : IOleDropTarget
         try { RevokeDragDrop(hwnd); } catch { }
     }
 
-    int IOleDropTarget.DragEnter(ComTypes.IDataObject data, uint keys, long pt, ref uint effect)
+    int IOleDropTarget.DragEnter(nint data, uint keys, long pt, ref uint effect)
     {
         var p = ToPoint(pt);
         uint allowed = effect;
         try
         {
             _payload = Read(data);
+            Log.Write($"Drag over the dock: {_payload.Paths.Count} file(s), {_payload.Urls.Count} link(s)");
             effect = _payload.IsEmpty ? DROPEFFECT_NONE : Pick(_handler.DragEnter(_payload, p, keys), allowed);
         }
         catch (Exception ex)
@@ -146,7 +167,7 @@ internal sealed class DropTarget : IOleDropTarget
         return 0;
     }
 
-    int IOleDropTarget.Drop(ComTypes.IDataObject data, uint keys, long pt, ref uint effect)
+    int IOleDropTarget.Drop(nint data, uint keys, long pt, ref uint effect)
     {
         var p = ToPoint(pt);
         uint allowed = effect;
@@ -154,6 +175,7 @@ internal sealed class DropTarget : IOleDropTarget
         {
             var payload = _payload ?? Read(data);
             effect = payload.IsEmpty ? DROPEFFECT_NONE : Pick(_handler.Drop(payload, p, keys), allowed);
+            Log.Write($"Dropped on the dock (effect {effect})");
         }
         catch (Exception ex)
         {
@@ -179,36 +201,41 @@ internal sealed class DropTarget : IOleDropTarget
 
     // ------------------------------------------------------------------ reading the data
 
-    private static readonly short CF_URL = (short)RegisterClipboardFormatW("UniformResourceLocatorW");
+    private static readonly ushort CF_URL = (ushort)RegisterClipboardFormatW("UniformResourceLocatorW");
 
-    private static DropPayload Read(ComTypes.IDataObject data)
+    private static DropPayload Read(nint data)
     {
         var paths = new List<string>();
         var urls = new List<string>();
+        if (data == 0) return new DropPayload(paths, urls);
 
         if (TryGet(data, CF_HDROP, out var medium))
         {
             try
             {
-                uint n = DragQueryFileW(medium.unionmember, 0xFFFFFFFF, null, 0);
+                uint n = DragQueryFileW(medium.handle, 0xFFFFFFFF, null, 0);
                 for (uint i = 0; i < n && i < 500; i++)
                 {
-                    uint len = DragQueryFileW(medium.unionmember, i, null, 0);
+                    uint len = DragQueryFileW(medium.handle, i, null, 0);
+                    if (len == 0) continue;
                     var buf = new char[len + 1];
-                    DragQueryFileW(medium.unionmember, i, buf, len + 1);
-                    paths.Add(new string(buf, 0, (int)len));
+                    fixed (char* b = buf)
+                    {
+                        uint got = DragQueryFileW(medium.handle, i, b, len + 1);
+                        paths.Add(new string(b, 0, (int)Math.Min(got, len)));
+                    }
                 }
             }
             finally
             {
-                ReleaseStgMedium(ref medium);
+                ReleaseStgMedium(&medium);
             }
         }
         if (paths.Count == 0)
         {
             string? text = null;
-            if (CF_URL != 0 && TryGet(data, CF_URL, out medium)) text = ReadText(ref medium);
-            if (text is null && TryGet(data, CF_UNICODETEXT, out medium)) text = ReadText(ref medium);
+            if (CF_URL != 0 && TryGet(data, CF_URL, out medium)) text = ReadText(&medium);
+            if (text is null && TryGet(data, CF_UNICODETEXT, out medium)) text = ReadText(&medium);
             if (text is not null)
             {
                 foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -221,55 +248,53 @@ internal sealed class DropTarget : IOleDropTarget
         return new DropPayload(paths, urls);
     }
 
-    private static bool TryGet(ComTypes.IDataObject data, short format, out ComTypes.STGMEDIUM medium)
+    /// <summary>IDataObject::QueryGetData then GetData, through the object's vtable.</summary>
+    private static bool TryGet(nint data, ushort format, out STGMEDIUM medium)
     {
         medium = default;
-        var fmt = new ComTypes.FORMATETC
+        var fmt = new FORMATETC { cfFormat = format, dwAspect = DVASPECT_CONTENT, lindex = -1, tymed = TYMED_HGLOBAL };
+        var vtbl = *(nint**)data;
+        var queryGetData = (delegate* unmanaged[Stdcall]<nint, FORMATETC*, int>)vtbl[5];
+        var getData = (delegate* unmanaged[Stdcall]<nint, FORMATETC*, STGMEDIUM*, int>)vtbl[3];
+        if (queryGetData(data, &fmt) != 0) return false;
+        STGMEDIUM m;
+        if (getData(data, &fmt, &m) != 0) return false;
+        if (m.tymed != TYMED_HGLOBAL || m.handle == 0)
         {
-            cfFormat = format,
-            dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT,
-            lindex = -1,
-            tymed = ComTypes.TYMED.TYMED_HGLOBAL,
-        };
-        try
-        {
-            if (data.QueryGetData(ref fmt) != 0) return false;
-            data.GetData(ref fmt, out medium);
-            return medium.unionmember != 0;
-        }
-        catch
-        {
+            ReleaseStgMedium(&m);
             return false;
         }
+        medium = m;
+        return true;
     }
 
-    private static string? ReadText(ref ComTypes.STGMEDIUM medium)
+    private static string? ReadText(STGMEDIUM* medium)
     {
         try
         {
-            nint p = GlobalLock(medium.unionmember);
+            nint p = GlobalLock(medium->handle);
             if (p == 0) return null;
             try
             {
-                int max = (int)Math.Min(GlobalSize(medium.unionmember) / 2, 64 * 1024);
-                return Marshal.PtrToStringUni(p, max).Split('\0')[0];
+                int max = (int)Math.Min((long)GlobalSize(medium->handle) / 2, 64 * 1024);
+                return new string((char*)p, 0, max).Split('\0')[0];
             }
             finally
             {
-                GlobalUnlock(medium.unionmember);
+                GlobalUnlock(medium->handle);
             }
         }
         finally
         {
-            ReleaseStgMedium(ref medium);
+            ReleaseStgMedium(medium);
         }
     }
 
     [DllImport("ole32.dll")] private static extern int OleInitialize(nint reserved);
     [DllImport("ole32.dll")] private static extern int RegisterDragDrop(nint hwnd, IOleDropTarget target);
     [DllImport("ole32.dll")] private static extern int RevokeDragDrop(nint hwnd);
-    [DllImport("ole32.dll")] private static extern void ReleaseStgMedium(ref ComTypes.STGMEDIUM medium);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint DragQueryFileW(nint hDrop, uint index, char[]? file, uint size);
+    [DllImport("ole32.dll")] private static extern void ReleaseStgMedium(STGMEDIUM* medium);
+    [DllImport("shell32.dll")] private static extern uint DragQueryFileW(nint hDrop, uint index, char* file, uint size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
     [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint h);
     [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(nint h);
