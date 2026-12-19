@@ -143,6 +143,7 @@ internal sealed partial class GlassEngine : IDisposable
 
         foreach (var p in _panels) p.Dirty = true;
         _readyAt = Environment.TickCount64;
+        if (_genieEnabled) WatchOtherScreens();
         _fallbackLogged = false;
         Log.Write($"Engine ready: {_device.FeatureLevel}, monitor {_capture.Bounds.Left},{_capture.Bounds.Top} {_capture.Bounds.Right - _capture.Bounds.Left}x{_capture.Bounds.Bottom - _capture.Bounds.Top}");
     }
@@ -248,12 +249,14 @@ internal sealed partial class GlassEngine : IDisposable
     {
         _paused = paused;
         _capture?.SetPaused(paused || StreamingMode);
+        PauseOtherScreens(paused);
     }
 
     /// <summary>Copies a new screen image if there is one. Returns true when the backdrop changed.</summary>
     public bool PollCapture()
     {
         if (_paused) return false;
+        if (_otherScreens.Count > 0) PollOtherScreens();
         if (StreamingMode)
         {
             bool changed = _wallpaperChanged;

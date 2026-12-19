@@ -72,6 +72,10 @@ internal sealed partial class GlassEngine
     private long _genieHideAt;
     private bool _genieEnabled;
 
+    // The other monitors, watched only for the genie: a window on a neighbouring screen
+    // needs its picture too, and then flies across to the dock.
+    private readonly List<DesktopCapture> _otherScreens = new();
+
     /// <summary>On: the capture keeps the frame before the latest, so a window's last picture is at hand.</summary>
     public bool GenieEnabled
     {
@@ -80,11 +84,79 @@ internal sealed partial class GlassEngine
         {
             _genieEnabled = value;
             if (_capture is not null) _capture.KeepPrevious = value;
-            if (!value) DropGenieSnapshots();
+            if (!value)
+            {
+                DropGenieSnapshots();
+                DropOtherScreens();
+            }
+            else if (Ready && _otherScreens.Count == 0) WatchOtherScreens();
         }
     }
 
     public bool GenieBusy => _genie is not null;
+
+    /// <summary>Starts capturing every other monitor on the same graphics card (others can't share our device).</summary>
+    private void WatchOtherScreens()
+    {
+        DropOtherScreens();
+        if (_device is null || _capture is null) return;
+        try
+        {
+            using var dxgi = _device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgi.GetAdapter();
+            var main = _capture.Bounds;
+            for (uint o = 0; adapter.EnumOutputs(o, out IDXGIOutput? output).Success; o++)
+            {
+                var r = output.Description.DesktopCoordinates;
+                if (!output.Description.AttachedToDesktop || (r.Left == main.Left && r.Top == main.Top))
+                {
+                    output.Dispose();
+                    continue;
+                }
+                var o1 = output.QueryInterface<IDXGIOutput1>();
+                output.Dispose();
+                var cap = new DesktopCapture(_device, _context!, o1) { KeepPrevious = true };
+                cap.SetPaused(_paused);
+                _otherScreens.Add(cap);
+                Log.Write($"Genie also watches the monitor at {r.Left},{r.Top}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Other monitors unavailable for the genie: {ex.Message}");
+        }
+    }
+
+    private void DropOtherScreens()
+    {
+        foreach (var c in _otherScreens) c.Dispose();
+        _otherScreens.Clear();
+    }
+
+    /// <summary>Keeps the other monitors' pictures fresh (cheap: a copy on the graphics card when something changed).</summary>
+    private void PollOtherScreens()
+    {
+        foreach (var c in _otherScreens)
+        {
+            c.Update(0);
+            c.ClearDirty();
+        }
+    }
+
+    private void PauseOtherScreens(bool paused)
+    {
+        foreach (var c in _otherScreens) c.SetPaused(paused);
+    }
+
+    /// <summary>The capture of the monitor holding most of this rectangle.</summary>
+    private DesktopCapture? CaptureFor(Native.RECT rect)
+    {
+        int cx = (rect.Left + rect.Right) / 2, cy = (rect.Top + rect.Bottom) / 2;
+        static bool Has(RawRect b, int x, int y) => x >= b.Left && x < b.Right && y >= b.Top && y < b.Bottom;
+        if (_capture is not null && Has(_capture.Bounds, cx, cy)) return _capture;
+        foreach (var c in _otherScreens) if (Has(c.Bounds, cx, cy)) return c;
+        return _capture;
+    }
 
     /// <summary>Copies the window's picture from the last frame that still showed it.</summary>
     public bool GenieCapture(nint hwnd, Native.RECT rect, uint eventTime)
@@ -93,9 +165,11 @@ internal sealed partial class GlassEngine
         try
         {
             _capture.KeepPrevious = true;
-            var frame = _capture.FrameBefore(eventTime);
+            var cap = CaptureFor(rect);
+            if (cap is null || !cap.HasImage) return false;
+            var frame = cap.FrameBefore(eventTime);
             if (frame is null) return false;
-            var o = _capture.Bounds;
+            var o = cap.Bounds;
             var fd = frame.Description;
             int l = Math.Clamp(rect.Left - o.Left, 0, (int)fd.Width), t = Math.Clamp(rect.Top - o.Top, 0, (int)fd.Height);
             int r = Math.Clamp(rect.Right - o.Left, 0, (int)fd.Width), b = Math.Clamp(rect.Bottom - o.Top, 0, (int)fd.Height);
@@ -361,5 +435,6 @@ internal sealed partial class GlassEngine
         _genieConstants?.Dispose(); _genieConstants = null;
         if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
         _genieHideAt = 0;
+        DropOtherScreens();
     }
 }
