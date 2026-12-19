@@ -801,7 +801,7 @@ internal sealed class DockView : PanelView, IDropHandler
         }
         // Already in front: go to its next window (or minimise a single one), like the taskbar.
         int fg = wins.FindIndex(w => w.Handle == App.Windows.Foreground);
-        if (fg >= 0 && wins.Count == 1 && !Native.IsIconic(wins[0].Handle)) wins[0].Minimize();
+        if (fg >= 0 && wins.Count == 1 && !Native.IsIconic(wins[0].Handle)) App.MinimizeWindow(wins[0]);
         else Bring(wins[(fg + 1) % wins.Count]);
         it.Bounce.Velocity = -160;
         Invalidate();
@@ -826,7 +826,7 @@ internal sealed class DockView : PanelView, IDropHandler
         else if (wins.Count == 1)
         {
             var w = wins[0];
-            if (w.Handle == App.Windows.Foreground && !Native.IsIconic(w.Handle)) w.Minimize();
+            if (w.Handle == App.Windows.Foreground && !Native.IsIconic(w.Handle)) App.MinimizeWindow(w);
             else Bring(w);
         }
     }

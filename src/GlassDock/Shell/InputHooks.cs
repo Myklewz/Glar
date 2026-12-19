@@ -21,6 +21,7 @@ internal sealed class InputHooks : IDisposable
 {
     public const uint WM_HOOK_WINKEY = Native.WM_APP + 20;
     public const uint WM_HOOK_MOUSEDOWN = Native.WM_APP + 21;
+    public const uint WM_HOOK_MOUSEUP = Native.WM_APP + 27;
     /// <summary>Win+1…9, 0: wParam is the slot (0-based).</summary>
     public const uint WM_HOOK_WINNUM = Native.WM_APP + 22;
     private const ushort MaskKey = 0xE8;
@@ -165,6 +166,12 @@ internal sealed class InputHooks : IDisposable
                     if (_winDown) _otherKey = true; // Win + click is a combination too
                     Native.PostMessageW(_target, WM_HOOK_MOUSEDOWN, (nint)msg, Native.MakeLParam(m.pt.X, m.pt.Y));
                 }
+            }
+            else if (msg == Native.WM_LBUTTONUP)
+            {
+                var m = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
+                if ((m.flags & Native.LLMHF_INJECTED) == 0)
+                    Native.PostMessageW(_target, WM_HOOK_MOUSEUP, (nint)msg, Native.MakeLParam(m.pt.X, m.pt.Y));
             }
         }
         return Native.CallNextHookEx(_mouseHook, code, wParam, lParam);

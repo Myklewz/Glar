@@ -55,6 +55,9 @@ internal sealed partial class GlassEngine
         public bool Restore;
         public float Time, Duration;
         public Action? Done;
+        public nint Window;
+        public bool Armed;      // waiting, still, over the window that is about to minimise
+        public long ArmedUntil; // gives up after this (TickCount64)
     }
 
     private readonly Dictionary<nint, GenieSnapshot> _snaps = new();
@@ -159,7 +162,7 @@ internal sealed partial class GlassEngine
     }
 
     /// <summary>Copies the window's picture from the last frame that still showed it.</summary>
-    public bool GenieCapture(nint hwnd, Native.RECT rect, uint eventTime)
+    public bool GenieCapture(nint hwnd, Native.RECT rect, uint eventTime, bool latest = false)
     {
         if (!Ready || !_genieEnabled || StreamingMode || _capture is null) return false;
         try
@@ -167,7 +170,7 @@ internal sealed partial class GlassEngine
             _capture.KeepPrevious = true;
             var cap = CaptureFor(rect);
             if (cap is null || !cap.HasImage) return false;
-            var frame = cap.FrameBefore(eventTime);
+            var frame = latest ? cap.Desktop : cap.FrameBefore(eventTime);
             if (frame is null) return false;
             var o = cap.Bounds;
             var fd = frame.Description;
@@ -254,6 +257,45 @@ internal sealed partial class GlassEngine
         return true;
     }
 
+    /// <summary>
+    /// Puts the window's current picture exactly over it, ready to fly into the icon the
+    /// moment the window minimises (<see cref="GenieGo"/>).
+    /// </summary>
+    public bool GenieArm(nint hwnd, Native.RECT rect, Native.RECT icon, Action? done)
+    {
+        if (_genie is { Armed: true }) DisarmGenie();
+        if (!GenieCapture(hwnd, rect, 0, latest: true)) return false;
+        if (!GenieStart(hwnd, icon, restore: false, done)) return false;
+        _genie!.Window = hwnd;
+        _genie.Armed = true;
+        _genie.ArmedUntil = Environment.TickCount64 + 4000; // a long press still works
+        return true;
+    }
+
+    /// <summary>The window it was waiting for has minimised: start flying. False if it wasn't waiting for this one.</summary>
+    public bool GenieGo(nint hwnd)
+    {
+        if (_genie is not { Armed: true } run || run.Window != hwnd) return false;
+        run.Armed = false;
+        run.Time = 0;
+        return true;
+    }
+
+    /// <summary>The mouse button came up: if the window doesn't minimise right after, it was a cancelled press.</summary>
+    public void GenieReleased()
+    {
+        if (_genie is { Armed: true } run) run.ArmedUntil = Math.Min(run.ArmedUntil, Environment.TickCount64 + 400);
+    }
+
+    private void DisarmGenie()
+    {
+        var run = _genie;
+        if (run is null) return;
+        _genie = null;
+        if (!_snaps.ContainsValue(run.Snap)) run.Snap.Dispose();
+        HideGenieWindow();
+    }
+
     /// <summary>Advances and draws the genie. True while it runs.</summary>
     public bool GenieStep(float dt)
     {
@@ -264,6 +306,13 @@ internal sealed partial class GlassEngine
         }
         var run = _genie;
         if (run is null) return _genieHideAt != 0;
+        if (run.Armed)
+        {
+            // Still waiting: it already shows the window as it is. Give up if nothing happens
+            // or the window turns out not to be minimising.
+            if (Environment.TickCount64 >= run.ArmedUntil || !Native.IsWindow(run.Window)) DisarmGenie();
+            return false;
+        }
         try
         {
             run.Time += dt;

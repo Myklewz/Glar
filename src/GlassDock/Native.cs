@@ -380,6 +380,9 @@ internal static unsafe class Native
     [DllImport("user32.dll")] public static extern nint SetTimer(nint hwnd, nint id, uint ms, nint proc);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(nint hwnd, ref POINT pt);
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT pt);
+    [DllImport("user32.dll")] public static extern nint GetAncestor(nint hwnd, uint flags);
+    public const uint GA_ROOT = 2;
+    public const int HTMINBUTTON = 8;
     [DllImport("user32.dll")] public static extern nint SetParent(nint child, nint parent);
     [DllImport("user32.dll")] public static extern nint GetParent(nint hwnd);
     [DllImport("user32.dll")] public static extern bool RedrawWindow(nint hwnd, nint rect, nint region, uint flags);

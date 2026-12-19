@@ -654,6 +654,10 @@ internal sealed class App : IDisposable
                     return 0;
                 case InputHooks.WM_HOOK_MOUSEDOWN:
                     OnGlobalMouseDown(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
+                    if ((uint)wParam == Native.WM_LBUTTONDOWN) ArmGenieAt(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
+                    return 0;
+                case InputHooks.WM_HOOK_MOUSEUP:
+                    Engine.GenieReleased();
                     return 0;
                 case WM_CATALOG_LOADED:
                     OnCatalogLoaded();
@@ -774,12 +778,50 @@ internal sealed class App : IDisposable
     private void OnMinimizeStart(nint hwnd, uint time)
     {
         if (!_settings.GenieMinimize || _fullscreen || !Engine.Ready) return;
+        if (Engine.GenieGo(hwnd)) return; // it was ready and waiting: just let it fly
         var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
         var app = w?.App ?? _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), Native.GetProcessPath(GetPid(hwnd))?.ToLowerInvariant());
         if (!WindowRestoreRect(hwnd, out var rect)) return;
         if (!Engine.GenieCapture(hwnd, rect, time)) return;
         var icon = GenieTarget(app);
         Engine.GenieStart(hwnd, icon, restore: false, () => _dockView.Receive(app));
+    }
+
+    /// <summary>
+    /// Windows only reports a minimise once the window is already gone, so starting the
+    /// genie then shows the desktop for a frame. Pressing a minimise button gets the
+    /// genie ready first: an identical picture of the window goes on top (clicks pass
+    /// through it), and when the window drops away underneath the animation starts from it.
+    /// </summary>
+    private void ArmGenieAt(int x, int y)
+    {
+        if (!_settings.GenieMinimize || _fullscreen || !Engine.Ready) return;
+        var pt = new Native.POINT(x, y);
+        nint hwnd = Native.GetAncestor(Native.WindowFromPoint(pt), Native.GA_ROOT);
+        if (hwnd == 0 || GetPid(hwnd) == (uint)Environment.ProcessId || Native.IsIconic(hwnd)) return;
+        if (Native.SendMessageTimeoutW(hwnd, Native.WM_NCHITTEST, 0, Native.MakeLParam(x, y), Native.SMTO_ABORTIFHUNG, 40, out nint hit) == 0
+            || (int)hit != Native.HTMINBUTTON) return;
+        ArmGenie(hwnd);
+    }
+
+    private bool ArmGenie(nint hwnd)
+    {
+        if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT rect, Marshal.SizeOf<Native.RECT>()) != 0) return false;
+        if (rect.Right - rect.Left < 40 || rect.Bottom - rect.Top < 40) return false;
+        var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
+        var app = w?.App ?? _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), Native.GetProcessPath(GetPid(hwnd))?.ToLowerInvariant());
+        return Engine.GenieArm(hwnd, rect, GenieTarget(app), () => _dockView.Receive(app));
+    }
+
+    /// <summary>Minimises a window from the dock, with the genie ready before it disappears.</summary>
+    public static void MinimizeWindow(TrackedWindow w)
+    {
+        var app = Current;
+        if (app._settings.GenieMinimize && !app._fullscreen && app.Engine.Ready && app.ArmGenie(w.Handle))
+        {
+            Native.DwmFlush(); // the picture is on screen before the window goes
+        }
+        w.Minimize();
     }
 
     private static uint GetPid(nint hwnd)
