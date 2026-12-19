@@ -659,6 +659,19 @@ internal sealed class DockView : PanelView, IDropHandler
             ShowTip(it, immediate: true);
             Invalidate();
         }
+        else if (it is { Kind: Kind.App, App: { } app })
+        {
+            // Scroll over an app to flip through its windows.
+            var wins = App.Windows.WindowsOf(app).ToList();
+            if (wins.Count == 0) return;
+            int cur = wins.FindIndex(w => w.Handle == App.Windows.Foreground);
+            int next = cur < 0 ? 0 : (cur + (notches < 0 ? 1 : -1) + wins.Count) % wins.Count;
+            if (cur >= 0 && wins.Count == 1) return;
+            App.HideTooltip();
+            wins[next].Activate();
+            it.Bounce.Velocity = -90;
+            Invalidate();
+        }
     }
 
     private void DragReorder()
