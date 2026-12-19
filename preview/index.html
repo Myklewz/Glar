@@ -274,17 +274,17 @@ float4 GlassPixel(float2 pixel)
 
     // ---- Ripple from a click: one ring running outward and dying away ----
     float rippleGlow = 0.0;
-    if (RippleAge >= 0.0 && RippleAge < 1.6)
+    if (RippleAge >= 0.0 && RippleAge < 1.4)
     {
         float2 rp = pixel - RippleAt;
         float rd = max(length(rp), 0.001);
-        float w = 28.0 * Scale;
-        float x = (rd - RippleAge * 430.0 * Scale) / w;
-        float fade = (1.0 - RippleAge / 1.6);
+        float w = 22.0 * Scale;
+        float x = (rd - RippleAge * 520.0 * Scale) / w;
+        float fade = (1.0 - RippleAge / 1.4);
         float env = exp(-x * x * 0.6) * fade * fade * inner;
         float dwdr = (cos(x * 3.14159) * 3.14159 / w) * env;
-        tilt -= (rp / rd) * dwdr * 0.42 * Thickness;
-        height += sin(x * 3.14159) * env * 0.42 * Thickness;
+        tilt -= (rp / rd) * dwdr * 0.24 * Thickness;
+        height += sin(x * 3.14159) * env * 0.24 * Thickness;
         // the crest of the ring catches a little light
         rippleGlow = max(sin(x * 3.14159), 0.0) * env;
     }
@@ -343,7 +343,7 @@ float4 GlassPixel(float2 pixel)
         bleed += GlowColor[i].rgb * (gl.w * exp(-dot(gp, gp) / (gr * gr)));
     }
     col = col + bleed * 0.30 * (1.0 - 0.45 * col);
-    col = lerp(col, float3(1.0, 1.0, 1.0), rippleGlow * 0.55);
+    col = lerp(col, float3(1.0, 1.0, 1.0), rippleGlow * 0.18);
 
     // ---- Light from the mouse: the rim facing the pointer lights up nearby ----
     float near = CursorAmount * exp(-dot(cp, cp) / (9.0 * cr * cr));
@@ -478,7 +478,7 @@ function frame() {
   gl.uniform1f(U("CursorAmount"), state.LivingGlass ? cursorAmount : 0);
   const age = rippleStart < 0 ? -1 : (now - rippleStart) / 1000;
   gl.uniform2f(U("RippleAt"), rippleAt.x * s, rippleAt.y * s);
-  gl.uniform1f(U("RippleAge"), state.LivingGlass && age < 1.6 ? age : -1);
+  gl.uniform1f(U("RippleAge"), state.LivingGlass && age < 1.4 ? age : -1);
 
   // Demo icons along the glass, and the colour each one spills into it.
   const ictx = document.getElementById("icons").getContext("2d");
