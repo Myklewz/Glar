@@ -945,6 +945,8 @@ internal sealed class App : IDisposable
         _tooltip.Hide();
     }
 
+    public static void ShowToast(string text) => Current.Toast(text);
+
     private void Toast(string text)
     {
         int center = (_monitor.Left + _monitor.Right) / 2;

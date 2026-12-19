@@ -46,6 +46,11 @@ internal static class L
     {
         ["en"] = new()
         {
+            ["calc.copy"] = "Enter to copy",
+            ["copied"] = "Copied {0}",
+            ["kind.app"] = "App",
+            ["kind.window"] = "Open window · {0}",
+            ["kind.setting"] = "Settings",
             ["add.downloads"] = "Add Downloads stack",
             ["stack.empty"] = "This folder is empty",
             ["stack.open.folder"] = "Open in File Explorer",
@@ -117,6 +122,11 @@ internal static class L
         },
         ["fr"] = new()
         {
+            ["calc.copy"] = "Entrée pour copier",
+            ["copied"] = "{0} copié",
+            ["kind.app"] = "Application",
+            ["kind.window"] = "Fenêtre ouverte · {0}",
+            ["kind.setting"] = "Paramètres",
             ["add.downloads"] = "Ajouter la pile Téléchargements",
             ["stack.empty"] = "Ce dossier est vide",
             ["stack.open.folder"] = "Ouvrir dans l’Explorateur",
@@ -188,6 +198,11 @@ internal static class L
         },
         ["es"] = new()
         {
+            ["calc.copy"] = "Intro para copiar",
+            ["copied"] = "{0} copiado",
+            ["kind.app"] = "Aplicación",
+            ["kind.window"] = "Ventana abierta · {0}",
+            ["kind.setting"] = "Configuración",
             ["add.downloads"] = "Añadir pila de Descargas",
             ["stack.empty"] = "Esta carpeta está vacía",
             ["stack.open.folder"] = "Abrir en el Explorador",
@@ -259,6 +274,11 @@ internal static class L
         },
         ["pt"] = new()
         {
+            ["calc.copy"] = "Enter para copiar",
+            ["copied"] = "{0} copiado",
+            ["kind.app"] = "Aplicativo",
+            ["kind.window"] = "Janela aberta · {0}",
+            ["kind.setting"] = "Configurações",
             ["add.downloads"] = "Adicionar pilha de Downloads",
             ["stack.empty"] = "Esta pasta está vazia",
             ["stack.open.folder"] = "Abrir no Explorador",
@@ -330,6 +350,11 @@ internal static class L
         },
         ["de"] = new()
         {
+            ["calc.copy"] = "Eingabe zum Kopieren",
+            ["copied"] = "{0} kopiert",
+            ["kind.app"] = "App",
+            ["kind.window"] = "Offenes Fenster · {0}",
+            ["kind.setting"] = "Einstellungen",
             ["add.downloads"] = "Downloads-Stapel hinzufügen",
             ["stack.empty"] = "Dieser Ordner ist leer",
             ["stack.open.folder"] = "Im Explorer öffnen",

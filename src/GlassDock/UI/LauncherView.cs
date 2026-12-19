@@ -6,8 +6,9 @@ namespace GlassDock;
 
 /// <summary>
 /// The launcher: a search box over a grid of every app in the Start menu, with
-/// the user and power buttons at the bottom. Type to search, arrows to move,
-/// Enter to start, right-click for more.
+/// the user and power buttons at the bottom. Typing turns the grid into a ranked
+/// list: a calculator answer, apps, open windows, Windows settings, recent and
+/// nearby files, and a web search. Arrows move, Enter opens, right-click for more.
 /// </summary>
 internal sealed class LauncherView : PopupView
 {
@@ -25,6 +26,16 @@ internal sealed class LauncherView : PopupView
     private int _pressedCell = -1;
     private string? _pressedButton;
     private bool _keyboardNav;
+
+    private enum ResultKind { Calc, App, Window, Setting, File, Web }
+    private sealed record SearchResult(ResultKind Kind, string Title, string Sub, AppEntry? App = null,
+        TrackedWindow? Window = null, string? Path = null, string? Uri = null);
+    private List<SearchResult> _list = new();
+    private int _listWindowsVersion = -1;
+    private const float RowH = 52;
+
+    /// <summary>Typing switches from the app grid to the result list.</summary>
+    private bool ListMode => _query.Trim().Length > 0;
 
     public override float CornerRadius => 28;
     public override Vector2 Measure() => new(W, H);
@@ -44,14 +55,20 @@ internal sealed class LauncherView : PopupView
         _scroll.Snap(0);
         _keyboardNav = false;
         _resultsQuery = "\u0000";
+        FileIndex.Refresh();
         Invalidate();
     }
 
     private void RefreshResults()
     {
-        if (_resultsQuery == _query && _resultsVersion == App.Catalog.Version) return;
+        bool filesChanged = FileIndex.Changed;
+        if (filesChanged) FileIndex.Changed = false;
+        bool windowsChanged = ListMode && _listWindowsVersion != App.Windows.Version;
+        if (_resultsQuery == _query && _resultsVersion == App.Catalog.Version && !(ListMode && (filesChanged || windowsChanged))) return;
+        bool queryChanged = _resultsQuery != _query;
         _resultsQuery = _query;
         _resultsVersion = App.Catalog.Version;
+        _listWindowsVersion = App.Windows.Version;
         var apps = App.Catalog.Apps;
         if (_query.Length == 0)
         {
@@ -68,12 +85,82 @@ internal sealed class LauncherView : PopupView
                 .Select(x => x.App)
                 .ToList();
         }
+        if (ListMode)
+        {
+            BuildList();
+            if (queryChanged || _selected >= _list.Count) { _selected = _list.Count > 0 ? 0 : -1; _scroll.Target = 0; }
+            Invalidate();
+            return;
+        }
         _selected = _query.Length > 0 && _results.Count > 0 ? 0 : (_keyboardNav ? Math.Min(_selected, _results.Count - 1) : -1);
         _scroll.Target = 0;
         Invalidate();
     }
 
-    private static int Score(string name, string q)
+    private void BuildList()
+    {
+        string raw = _query.Trim();
+        string q = Ui.Fold(raw);
+        var list = new List<SearchResult>();
+
+        if (Calculator.TryEvaluate(raw, out double v))
+        {
+            list.Add(new SearchResult(ResultKind.Calc, "= " + Calculator.Format(v), L.T("calc.copy")));
+        }
+        foreach (var app in _results.Take(6))
+        {
+            list.Add(new SearchResult(ResultKind.App, app.Name, L.T("kind.app"), App: app));
+        }
+        var windows = App.Windows.Windows
+            .Select(w => (W: w, Score: Math.Max(Score(Ui.Fold(w.Title ?? ""), q), Score(Ui.Fold(w.App.Name), q) - 10)))
+            .Where(x => x.Score > 0)
+            .OrderByDescending(x => x.Score)
+            .Take(4);
+        foreach (var (w, _) in windows)
+        {
+            list.Add(new SearchResult(ResultKind.Window, string.IsNullOrWhiteSpace(w.Title) ? w.App.Name : w.Title, L.T("kind.window", w.App.Name), App: w.App, Window: w));
+        }
+        var pages = SettingsCatalog.Pages
+            .Select(pg => (P: pg, Score: Math.Max(Score(Ui.Fold(SettingsCatalog.Name(pg)), q),
+                Math.Max(Score(Ui.Fold(pg.En), q) - 5, KeywordScore(pg.Keywords, q)))))
+            .Where(x => x.Score > 0)
+            .OrderByDescending(x => x.Score)
+            .Take(4);
+        foreach (var (pg, _) in pages)
+        {
+            list.Add(new SearchResult(ResultKind.Setting, SettingsCatalog.Name(pg), L.T("kind.setting"), Uri: pg.Uri));
+        }
+        if (q.Length >= 2)
+        {
+            var files = FileIndex.Items
+                .Select(f => (F: f, Score: Score(f.Folded, q) + (f.Recent ? 15 : 0)))
+                .Where(x => x.Score > 15 || (x.Score > 0 && !x.F.Recent))
+                .OrderByDescending(x => x.Score)
+                .Take(8);
+            foreach (var (f, _) in files)
+            {
+                list.Add(new SearchResult(ResultKind.File, f.Name, ShortFolder(f.Path), Path: f.Path));
+            }
+        }
+        list.Add(new SearchResult(ResultKind.Web, L.T("search.web", raw), "Bing"));
+        _list = list;
+    }
+
+    private static int KeywordScore(string keywords, string q)
+    {
+        if (q.Length < 3 || keywords.Length == 0) return 0;
+        return Ui.Fold(keywords).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(k => k.StartsWith(q, StringComparison.Ordinal)) ? 50 : 0;
+    }
+
+    private static string ShortFolder(string path)
+    {
+        string dir = Path.GetDirectoryName(path) ?? "";
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (dir.StartsWith(home, StringComparison.OrdinalIgnoreCase)) dir = "~" + dir[home.Length..];
+        return dir;
+    }
+
+    internal static int Score(string name, string q)
     {
         if (q.Length == 0) return 1;
         if (name.StartsWith(q, StringComparison.Ordinal)) return 100;
@@ -89,7 +176,13 @@ internal sealed class LauncherView : PopupView
     }
 
     private int Rows => (int)Math.Ceiling(_results.Count / Cols);
-    private float ContentHeight => Rows * CellH;
+    private float ContentHeight => ListMode ? _list.Count * RowH : Rows * CellH;
+
+    private RectF RowRect(int i)
+    {
+        var gr = GridRect;
+        return new RectF(gr.X + 6, gr.Y + 4 + i * RowH - _scroll.Value, gr.W - 12, RowH - 4);
+    }
     private float MaxScroll => MathF.Max(0, ContentHeight - GridRect.H + 8);
 
     private RectF CellRect(int i)
@@ -141,6 +234,10 @@ internal sealed class LauncherView : PopupView
         {
             dc.Text("…", gr, 20, dc.InkColor(0.5f), HAlign.Center);
         }
+        else if (ListMode)
+        {
+            DrawList(dc, gr);
+        }
         else if (_results.Count == 0)
         {
             dc.Text(L.T("no.results"), new RectF(gr.X, gr.Y + 30, gr.W, 30), 14, dc.InkColor(0.6f), HAlign.Center);
@@ -151,7 +248,7 @@ internal sealed class LauncherView : PopupView
         // Grid
         dc.PushClip(gr);
         int px = (int)(MathF.Ceiling(48 * Panel.Scale / 16f) * 16);
-        for (int i = 0; i < _results.Count; i++)
+        for (int i = 0; i < (ListMode ? 0 : _results.Count); i++)
         {
             var c = CellRect(i);
             if (c.Bottom < gr.Y || c.Y > gr.Bottom) continue;
@@ -196,6 +293,85 @@ internal sealed class LauncherView : PopupView
         dc.Glyph(Glyphs.Power, pow, 16, dc.InkColor(0.9f));
     }
 
+    private void DrawList(DrawContext dc, RectF gr)
+    {
+        dc.PushClip(gr);
+        int px = (int)(MathF.Ceiling(32 * Panel.Scale / 16f) * 16);
+        for (int i = 0; i < _list.Count; i++)
+        {
+            var r = RowRect(i);
+            if (r.Bottom < gr.Y || r.Y > gr.Bottom) continue;
+            var res = _list[i];
+            bool hover = Hover(r) && gr.Contains(Mouse);
+            bool selected = i == _selected;
+            if (selected) dc.FillRound(r, 14, dc.InkColor(0.13f));
+            else if (hover) dc.FillRound(r, 14, dc.InkColor(_pressedCell == i ? 0.16f : 0.08f));
+            if (selected) dc.StrokeRound(r.Inflate(-0.5f), 14, Ui.WithAlpha(Ui.Accent, 0.9f), 1.5f);
+
+            var iconBox = new RectF(r.X + 12, r.CenterY - 15, 30, 30);
+            IconImage? icon = res.Kind switch
+            {
+                ResultKind.App or ResultKind.Window => App.Icons.Get(res.App!.IconSource, px),
+                ResultKind.File => App.Icons.Get(res.Path!, px),
+                _ => null,
+            };
+            if (icon is not null) dc.Image(icon, iconBox);
+            else
+            {
+                dc.FillRound(iconBox, 9, res.Kind == ResultKind.Calc ? Ui.WithAlpha(Ui.Accent, 0.9f) : dc.InkColor(0.10f));
+                string glyph = res.Kind switch
+                {
+                    ResultKind.Setting => Glyphs.Settings,
+                    ResultKind.Web => Glyphs.Globe,
+                    _ => "",
+                };
+                if (res.Kind == ResultKind.Calc) dc.Text("=", iconBox, 17, new Color4(1, 1, 1, 1), HAlign.Center, FontWeight.SemiBold);
+                else if (glyph.Length > 0) dc.Glyph(glyph, iconBox, 15, dc.InkColor(0.9f));
+            }
+            float tx = r.X + 54;
+            if (res.Kind == ResultKind.Calc)
+            {
+                dc.Text(res.Title, new RectF(tx, r.Y, r.W - 70, r.H), 19, dc.InkColor(0.97f), HAlign.Left, FontWeight.SemiBold);
+                dc.Text(res.Sub, new RectF(r.X, r.Y, r.W - 16, r.H), 11.5f, dc.InkColor(0.55f), HAlign.Right);
+                continue;
+            }
+            dc.Text(res.Title, new RectF(tx, r.Y + 6, r.W - 70, 22), 13.5f, dc.InkColor(0.95f));
+            dc.Text(res.Sub, new RectF(tx, r.Y + 25, r.W - 70, 18), 11.5f, dc.InkColor(0.55f));
+        }
+        dc.PopClip();
+    }
+
+    private void Execute(SearchResult res)
+    {
+        switch (res.Kind)
+        {
+            case ResultKind.Calc:
+            {
+                string value = res.Title[2..];
+                if (Calculator.CopyText(value)) App.ShowToast(L.T("copied", value));
+                break;
+            }
+            case ResultKind.App:
+                LaunchApp(res.App!);
+                break;
+            case ResultKind.Window:
+                App.ClosePopups();
+                res.Window!.Activate();
+                break;
+            case ResultKind.Setting:
+                App.ClosePopups();
+                SystemStatus.OpenUri(res.Uri!);
+                break;
+            case ResultKind.File:
+                App.ClosePopups();
+                ShellFiles.Open(res.Path!);
+                break;
+            case ResultKind.Web:
+                SearchWeb();
+                break;
+        }
+    }
+
     private static string? _userName;
     private static string UserName => _userName ??= SystemStatus.UserDisplayName();
 
@@ -214,6 +390,11 @@ internal sealed class LauncherView : PopupView
     private int CellAt(Vector2 p)
     {
         if (!GridRect.Contains(p)) return -1;
+        if (ListMode)
+        {
+            for (int i = 0; i < _list.Count; i++) if (RowRect(i).Contains(p)) return i;
+            return -1;
+        }
         for (int i = 0; i < _results.Count; i++)
         {
             if (CellRect(i).Inflate(-4, -3).Contains(p)) return i;
@@ -244,6 +425,14 @@ internal sealed class LauncherView : PopupView
         _pressedButton = null;
         Invalidate();
 
+        if (sameCell && ListMode)
+        {
+            var res = _list[cell];
+            if (button == MouseButton.Left) Execute(res);
+            else if (button == MouseButton.Right && res.App is not null && res.Kind == ResultKind.App) ShowAppMenu(res.App, p);
+            else if (button == MouseButton.Right && res.Path is not null) ShowFileMenu(res.Path, p);
+            return;
+        }
         if (sameCell)
         {
             var app = _results[cell];
@@ -261,7 +450,7 @@ internal sealed class LauncherView : PopupView
             }
             return;
         }
-        if (_results.Count == 0 && _query.Length > 0 && WebRect.Contains(p) && button == MouseButton.Left)
+        if (!ListMode && _results.Count == 0 && _query.Length > 0 && WebRect.Contains(p) && button == MouseButton.Left)
         {
             SearchWeb();
         }
@@ -269,13 +458,14 @@ internal sealed class LauncherView : PopupView
 
     public override void OnMouseWheel(Vector2 p, float notches)
     {
-        _scroll.Target = Math.Clamp(_scroll.Target - notches * CellH * 0.9f, 0, MaxScroll);
+        _scroll.Target = Math.Clamp(_scroll.Target - notches * (ListMode ? RowH * 2 : CellH * 0.9f), 0, MaxScroll);
         Invalidate();
     }
 
     public override void OnKeyDown(int vk)
     {
-        int cols = (int)Cols;
+        int cols = ListMode ? 1 : (int)Cols;
+        if (ListMode && vk is Native.VK_LEFT or Native.VK_RIGHT) return;
         switch (vk)
         {
             case Native.VK_ESCAPE:
@@ -283,7 +473,8 @@ internal sealed class LauncherView : PopupView
                 else App.ClosePopups();
                 return;
             case Native.VK_RETURN:
-                if (_selected >= 0 && _selected < _results.Count) LaunchApp(_results[_selected]);
+                if (ListMode) { if (_selected >= 0 && _selected < _list.Count) Execute(_list[_selected]); }
+                else if (_selected >= 0 && _selected < _results.Count) LaunchApp(_results[_selected]);
                 else if (_results.Count == 0 && _query.Length > 0) SearchWeb();
                 return;
             case Native.VK_BACK:
@@ -307,7 +498,7 @@ internal sealed class LauncherView : PopupView
             case Native.VK_NEXT: Move(cols * 4); return;
             case Native.VK_PRIOR: Move(-cols * 4); return;
             case Native.VK_HOME: if (Native.GetKeyState(Native.VK_CONTROL) < 0) Select(0); return;
-            case Native.VK_END: if (Native.GetKeyState(Native.VK_CONTROL) < 0) Select(_results.Count - 1); return;
+            case Native.VK_END: if (Native.GetKeyState(Native.VK_CONTROL) < 0) Select(Count - 1); return;
             case Native.VK_TAB: Move(Native.GetKeyState(Native.VK_SHIFT) < 0 ? -1 : 1); return;
         }
     }
@@ -327,24 +518,27 @@ internal sealed class LauncherView : PopupView
         Invalidate();
     }
 
+    private int Count => ListMode ? _list.Count : _results.Count;
+
     private void Move(int delta)
     {
-        if (_results.Count == 0) return;
+        if (Count == 0) return;
         _keyboardNav = true;
-        int next = _selected < 0 ? 0 : Math.Clamp(_selected + delta, 0, _results.Count - 1);
+        int next = _selected < 0 ? 0 : Math.Clamp(_selected + delta, 0, Count - 1);
         Select(next);
     }
 
     private void Select(int i)
     {
-        if (_results.Count == 0) return;
+        if (Count == 0) return;
         _keyboardNav = true;
-        _selected = Math.Clamp(i, 0, _results.Count - 1);
+        _selected = Math.Clamp(i, 0, Count - 1);
         // Keep the selection in view.
         var gr = GridRect;
-        float top = (_selected / (int)Cols) * CellH;
+        float h = ListMode ? RowH : CellH;
+        float top = ListMode ? _selected * RowH : (_selected / (int)Cols) * CellH;
         if (top < _scroll.Target) _scroll.Target = top;
-        else if (top + CellH > _scroll.Target + gr.H - 8) _scroll.Target = top + CellH - gr.H + 8;
+        else if (top + h > _scroll.Target + gr.H - 8) _scroll.Target = top + h - gr.H + 8;
         _scroll.Target = Math.Clamp(_scroll.Target, 0, MaxScroll);
         Invalidate();
     }
@@ -369,7 +563,7 @@ internal sealed class LauncherView : PopupView
             new(L.T("open"), Glyphs.Open, () => LaunchApp(app)),
             App.IsPinned(app) ? new(L.T("unpin"), Glyphs.Unpin, () => App.Unpin(app)) : new(L.T("pin"), Glyphs.Pin, () => App.Pin(app)),
         };
-        if (app.FilePath is not null)
+        if (app.FilePath is not null && app.FilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             items.Add(new(L.T("run.admin"), Glyphs.Shield, () => { App.ClosePopups(); app.Launch(admin: true); }));
         }
@@ -377,6 +571,16 @@ internal sealed class LauncherView : PopupView
         {
             items.Add(new(L.T("open.location"), Glyphs.Folder, () => { App.ClosePopups(); app.OpenFileLocation(); }));
         }
+        App.ShowMenuAt(items, Panel.ToScreen(p));
+    }
+
+    private void ShowFileMenu(string path, Vector2 p)
+    {
+        var items = new List<MenuItem>
+        {
+            new(L.T("open"), Glyphs.Open, () => { App.ClosePopups(); ShellFiles.Open(path); }),
+            new(L.T("show.in.folder"), Glyphs.Folder, () => { App.ClosePopups(); ShellFiles.ShowInFolder(path); }),
+        };
         App.ShowMenuAt(items, Panel.ToScreen(p));
     }
 
