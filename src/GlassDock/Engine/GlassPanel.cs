@@ -36,7 +36,7 @@ internal sealed class GlassFx
     {
         if (RippleAge < 0) return false;
         RippleAge += dt;
-        if (RippleAge > 1.4f) RippleAge = -1;
+        if (RippleAge > 1.6f) RippleAge = -1;
         return RippleAge >= 0;
     }
 }
