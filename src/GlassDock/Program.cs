@@ -19,8 +19,24 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length >= 1 && args[0] == "--uninstall")
+        {
+            Installer.Uninstall(quiet: args.Contains("--quiet"));
+            return 0;
+        }
+        // Started by an update or the installer: let the old process finish first.
+        if (args.Length >= 2 && args[0] == "--wait-for" && int.TryParse(args[1], out int oldPid))
+        {
+            try { System.Diagnostics.Process.GetProcessById(oldPid).WaitForExit(15000); } catch { /* already gone */ }
+        }
+
         using var singleInstance = new Mutex(true, @"Local\GlassDock.SingleInstance", out bool isFirst);
         if (!isFirst) return 0;
+
+        // A downloaded update takes over here, before anything starts.
+        Updater.Cleanup();
+        if (Updater.ApplyPending()) return 0;
+        Installer.RefreshRegistration();
 
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {

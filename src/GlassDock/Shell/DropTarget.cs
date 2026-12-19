@@ -23,19 +23,16 @@ internal interface IDropHandler
     uint Drop(DropPayload payload, Native.POINT screen, uint keys);
 }
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct POINTL
-{
-    public int X, Y;
-}
 
 [ComImport, Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IOleDropTarget
 {
-    [PreserveSig] int DragEnter([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, uint keys, POINTL pt, ref uint effect);
-    [PreserveSig] int DragOver(uint keys, POINTL pt, ref uint effect);
+    // The point (a POINTL passed by value) is taken as one 64-bit number: passing the
+    // struct itself through COM interop can corrupt the call and crash the process.
+    [PreserveSig] int DragEnter([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, uint keys, long pt, ref uint effect);
+    [PreserveSig] int DragOver(uint keys, long pt, ref uint effect);
     [PreserveSig] int DragLeave();
-    [PreserveSig] int Drop([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, uint keys, POINTL pt, ref uint effect);
+    [PreserveSig] int Drop([MarshalAs(UnmanagedType.Interface)] ComTypes.IDataObject data, uint keys, long pt, ref uint effect);
 }
 
 [ComImport, Guid("4657278B-411B-11D2-839A-00C04FD918D0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -106,9 +103,9 @@ internal sealed class DropTarget : IOleDropTarget
         try { RevokeDragDrop(hwnd); } catch { }
     }
 
-    int IOleDropTarget.DragEnter(ComTypes.IDataObject data, uint keys, POINTL pt, ref uint effect)
+    int IOleDropTarget.DragEnter(ComTypes.IDataObject data, uint keys, long pt, ref uint effect)
     {
-        var p = new Native.POINT(pt.X, pt.Y);
+        var p = ToPoint(pt);
         uint allowed = effect;
         try
         {
@@ -120,13 +117,13 @@ internal sealed class DropTarget : IOleDropTarget
             Log.Write($"Drag enter failed: {ex.Message}");
             effect = DROPEFFECT_NONE;
         }
-        _helper?.DragEnter(_hwnd, data, ref p, effect);
+        try { _helper?.DragEnter(_hwnd, data, ref p, effect); } catch { }
         return 0;
     }
 
-    int IOleDropTarget.DragOver(uint keys, POINTL pt, ref uint effect)
+    int IOleDropTarget.DragOver(uint keys, long pt, ref uint effect)
     {
-        var p = new Native.POINT(pt.X, pt.Y);
+        var p = ToPoint(pt);
         uint allowed = effect;
         try
         {
@@ -137,21 +134,21 @@ internal sealed class DropTarget : IOleDropTarget
             Log.Write($"Drag over failed: {ex.Message}");
             effect = DROPEFFECT_NONE;
         }
-        _helper?.DragOver(ref p, effect);
+        try { _helper?.DragOver(ref p, effect); } catch { }
         return 0;
     }
 
     int IOleDropTarget.DragLeave()
     {
-        _helper?.DragLeave();
+        try { _helper?.DragLeave(); } catch { }
         _payload = null;
         try { _handler.DragLeave(); } catch (Exception ex) { Log.Write($"Drag leave failed: {ex.Message}"); }
         return 0;
     }
 
-    int IOleDropTarget.Drop(ComTypes.IDataObject data, uint keys, POINTL pt, ref uint effect)
+    int IOleDropTarget.Drop(ComTypes.IDataObject data, uint keys, long pt, ref uint effect)
     {
-        var p = new Native.POINT(pt.X, pt.Y);
+        var p = ToPoint(pt);
         uint allowed = effect;
         try
         {
@@ -163,10 +160,12 @@ internal sealed class DropTarget : IOleDropTarget
             Log.Write($"Drop failed: {ex}");
             effect = DROPEFFECT_NONE;
         }
-        _helper?.Drop(data, ref p, effect);
+        try { _helper?.Drop(data, ref p, effect); } catch { }
         _payload = null;
         return 0;
     }
+
+    private static Native.POINT ToPoint(long pt) => new((int)(pt & 0xFFFFFFFF), (int)(pt >> 32));
 
     /// <summary>Uses the wanted effect if the source allows it, else whatever it does allow.</summary>
     private static uint Pick(uint wanted, uint allowed)

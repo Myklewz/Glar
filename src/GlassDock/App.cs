@@ -44,7 +44,7 @@ internal sealed class App : IDisposable
     private GlassPanel _dock = null!;
     private DockView _dockView = null!;
     private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
-        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!;
+        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!;
     private readonly List<GlassPanel> _stack = new(); // open popups, bottom to top
 
     public static GlassPanel TrayPopup => Current._tray_;
@@ -62,6 +62,8 @@ internal sealed class App : IDisposable
     private long _trimAt;
     private DropTarget? _dropTarget;
     private bool _previewByHover;
+    private long _welcomeAt, _nextUpdateCheck;
+    private bool _updateToastShown;
     private long _previewLeaveAt;
     private const uint WM_CHECK_FOCUS = Native.WM_APP + 32;
     private const int HotkeyScreenshot = 1;
@@ -136,6 +138,9 @@ internal sealed class App : IDisposable
         SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
 
         _dock.Show(animate: true);
+        long now0 = Environment.TickCount64;
+        if (!_settings.WelcomeShown) _welcomeAt = now0 + 1200;
+        _nextUpdateCheck = now0 + 60_000;
         Log.Write("Running");
         Loop();
         Shutdown();
@@ -181,6 +186,7 @@ internal sealed class App : IDisposable
         _calendar = Add(new CalendarView(), "Calendar", false);
         _preview = Add(new PreviewView(), "Windows", false);
         _folderStack = Add(new StackView(), "Folder", false);
+        _welcome = Add(new WelcomeView(), "Welcome", true);
         _settingsPanel = Add(new SettingsView(), "Settings", true);
         _menu = Add(new MenuView(), "Menu", false);
         _tooltip = Add(new TooltipView(), "Tooltip", false);
@@ -342,6 +348,22 @@ internal sealed class App : IDisposable
             if (_nextStats != 0) Log.Write($"Stats: {_renders / 60.0:0.0} panel redraws/s, {GC.GetTotalMemory(false) / 1048576} MB managed, {Environment.WorkingSet / 1048576} MB working set{(_fullscreen ? ", fullscreen" : "")}");
             _renders = 0;
             _nextStats = t + 60000;
+        }
+        if (_welcomeAt != 0 && t >= _welcomeAt && !_fullscreen && _stack.Count == 0)
+        {
+            _welcomeAt = 0;
+            Open(_welcome, Placement.Center, default, child: false);
+            _welcome.Activate();
+        }
+        if (t >= _nextUpdateCheck && !_fullscreen)
+        {
+            _nextUpdateCheck = t + 6 * 3600_000L;
+            if (!Updater.IsDevBuild) Updater.CheckAsync();
+        }
+        if (Updater.State == Updater.UpdateState.Ready && !_updateToastShown && !_fullscreen)
+        {
+            _updateToastShown = true;
+            Toast(L.T("update.ready", Updater.ReadyVersion ?? ""));
         }
         if (_trimAt != 0 && t >= _trimAt)
         {
@@ -1061,6 +1083,35 @@ internal sealed class App : IDisposable
         {
             Log.Write($"Could not show the screenshot: {ex.Message}");
         }
+    }
+
+    public static void FinishWelcome()
+    {
+        Settings.WelcomeShown = true;
+        SaveSettings();
+        ClosePopups();
+    }
+
+    /// <summary>Installs for this user, turns on start with Windows, and hands over to the installed copy.</summary>
+    public static void InstallAndRestart()
+    {
+        if (!Installer.Install())
+        {
+            Current.Toast(L.T("install.failed"));
+            return;
+        }
+        Settings.WelcomeShown = true;
+        Settings.StartWithWindows = true;
+        SaveSettings();
+        Installer.RelaunchInstalled();
+        Quit();
+    }
+
+    /// <summary>Swaps in the downloaded update and restarts.</summary>
+    public static void RestartToUpdate()
+    {
+        if (Updater.ApplyPending()) Quit();
+        else Current.Toast(L.T("update.failed"));
     }
 
     public static void Quit()

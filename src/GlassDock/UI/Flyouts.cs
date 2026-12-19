@@ -659,6 +659,7 @@ internal sealed class SettingsView : PopupView
         new("glass", RowKind.Choice, L.T("glass.style")),
         new("refraction", RowKind.Slider, L.T("refraction")),
         new("advanced", RowKind.Button, L.T("advanced.look")),
+        new("updates", RowKind.Button, L.T("updates"), UpdateHint()),
     ];
 
     public override float CornerRadius => 26;
@@ -677,6 +678,18 @@ internal sealed class SettingsView : PopupView
             _ => new RectF(r.Right - 8 - 44, r.Y + 6, 44, r.H - 12),
         };
     }
+
+    private static string UpdateHint() => Updater.State switch
+    {
+        Updater.UpdateState.Checking => L.T("update.checking"),
+        Updater.UpdateState.Downloading => L.T("update.downloading"),
+        Updater.UpdateState.Ready => L.T("update.restart", Updater.ReadyVersion ?? ""),
+        Updater.UpdateState.UpToDate => L.T("update.latest", Installer.VersionText),
+        Updater.UpdateState.Failed => L.T("update.error"),
+        _ => L.T("update.check", Installer.VersionText),
+    };
+
+    private Updater.UpdateState _shownUpdateState;
 
     private static bool ToggleValue(string key) => key switch
     {
@@ -699,6 +712,11 @@ internal sealed class SettingsView : PopupView
     public override bool Update(float dt)
     {
         bool moving = false;
+        if (Updater.State != _shownUpdateState)
+        {
+            _shownUpdateState = Updater.State;
+            Invalidate();
+        }
         foreach (var row in Rows.Where(r => r.Kind == RowKind.Toggle))
         {
             if (!_anim.TryGetValue(row.Key, out var a)) a = new Smooth(ToggleValue(row.Key) ? 1 : 0, 16);
@@ -839,6 +857,11 @@ internal sealed class SettingsView : PopupView
             case "winkey": s.WinKeyOpensLauncher = !s.WinKeyOpensLauncher; break;
             case "tray": s.HostTrayIcons = !s.HostTrayIcons; break;
             case "capture": s.VisibleInCapture = !s.VisibleInCapture; break;
+            case "updates":
+                if (Updater.State == Updater.UpdateState.Ready) App.RestartToUpdate();
+                else Updater.CheckAsync();
+                Invalidate();
+                return;
             case "advanced":
                 App.SaveLook();
                 SystemStatus.Run("notepad.exe", $"\"{GlassLook.FilePath}\"");

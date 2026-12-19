@@ -8,22 +8,34 @@ thing.
 - **Dock**: a floating strip of clear glass at the bottom of the screen. It
   holds the launcher button, your pinned and open apps, and the tray. Icons under
   the mouse swell in a wave, and they always stay inside the glass.
-  - Over a maximised window the dock gets out of the way. Push the mouse against
-    the bottom of the screen to bring it back. Over normal windows it always
-    shows.
+  - Over a maximised window the dock gets out of the way (or always, or never:
+    your choice in Settings). Push the mouse against the bottom of the screen
+    to bring it back.
   - A dot marks apps that are running. The active app gets a bar, and an app
     that wants attention pulses amber.
-  - Click an app to open, switch to or minimise it. If it has several windows,
-    you get live previews.
+  - Rest the mouse on a running app to see live previews of its windows. Slide
+    along the dock and they follow.
+  - Click an app to open, switch to or minimise it.
   - Middle-click opens a new window.
-  - Right-click shows its windows, *Pin/Unpin*, *Run as administrator*, *Open
-    file location* and *Close*.
+  - Right-click shows its windows, its **recent files** (from Windows' jump
+    lists, opened in that app), *Pin/Unpin*, *Run as administrator*, *Open file
+    location* and *Close*.
+  - **Folder stacks**: pin a folder (right-click the dock → *Add Downloads
+    stack*, or drop any folder on it). Clicking it opens a glass grid of its
+    newest files with thumbnails; click to open, drag them out into any app,
+    or drop files onto the stack to move or copy them in.
   - Drag a pinned icon to reorder it. Drag it up off the dock to unpin it.
 - **Launcher**: press the **Windows key** or click the grid button.
-  - It shows every app from Start in a glass grid. Type to search: names,
-    words, initials ("vsc" → Visual Studio Code), with or without accents.
-  - Arrows and Enter to start an app. If nothing matches, Enter searches the
-    web.
+  - It shows every app from Start in a glass grid. Type and it becomes a
+    ranked list:
+    - a calculator answer ("12*8", "15% of 80", "2^10"); Enter copies it;
+    - apps, by name, word or initials ("vsc" → Visual Studio Code);
+    - open windows, by title;
+    - Windows settings pages ("wifi", "dark mode", "uninstall");
+    - your recent files and what's in Desktop, Documents, Downloads, Pictures,
+      Music and Videos;
+    - a web search.
+  - Arrows and Enter open the selected result.
   - Right-click an app to pin it, run it as admin or open its folder.
   - The bottom bar has your account, Settings and Power (*Lock*, *Sleep*,
     *Sign out*, *Restart*, *Shut down*).
@@ -103,10 +115,19 @@ It only redraws when the screen behind the glass changes or something moves.
 
 Requires Windows 10 version 2004 (May 2020) or newer, or Windows 11.
 
-- **Download:** open the repo's **Actions** tab on GitHub, then the latest
-  **Glass Dock build** run, and download **GlassDock-win-x64**. Unzip it and run
-  `GlassDock.exe`. The exe isn't signed, so SmartScreen may warn you: click
-  **More info → Run anyway**.
+- **Download:** get `GlassDock.exe` from the repo's **Releases** page and run
+  it. The exe isn't signed, so SmartScreen may warn you: click **More info →
+  Run anyway**.
+- **Install:** the welcome screen offers *Install*. It installs for your user
+  only (no admin rights): the program goes to
+  `%LOCALAPPDATA%\Programs\Glass Dock`, it gets a Start menu entry, starts with
+  Windows, and appears in *Settings › Apps › Installed apps*, where you can
+  uninstall it. Uninstalling brings the Windows taskbar back.
+- **Updates:** installed or not, Glass Dock checks the Releases page a minute
+  after it starts and every six hours, downloads a newer version in the
+  background and switches to it the next time it starts (or right away from
+  *Settings › Updates*). Test builds from the **Actions** tab don't update
+  themselves.
 - **Build it yourself:** install the .NET 8 SDK, then:
   ```
   cd src/GlassDock
@@ -131,6 +152,11 @@ refracted in this mode).
 Press **Ctrl+Alt+S**, or right-click the dock and choose *Take screenshot*. That
 saves the whole monitor, with the glass drawn in, to `Pictures\Glass Dock\`.
 
+## Releases
+
+Push a tag like `v1.2.0` and the build workflow publishes that version as a
+GitHub release with `GlassDock.exe` attached; installed copies update to it.
+
 ## Settings
 
 Right-click the dock and choose **Settings** (or use the gear in the launcher):
@@ -141,8 +167,10 @@ Right-click the dock and choose **Settings** (or use the gear in the launcher):
 - Windows key opens the launcher
 - collect background app icons
 - show in screen capture and streams
-- icon size
-- glass frost and refraction
+- icon size and magnification
+- when the dock hides: never, over maximised windows, or always
+- glass style: clear, frosted or milky, and refraction
+- updates: the current version, and checking or restarting for a new one
 
 Everything is saved in `%APPDATA%\GlassDock\`:
 

@@ -90,6 +90,8 @@ internal sealed class AppSettings
     /// <summary>App ids (AppsFolder parsing names, or "exe:" + path) pinned to the dock, in order.</summary>
     public List<string> Pinned { get; set; } = [];
     public bool PinsInitialized { get; set; }
+    /// <summary>The first-run welcome has been seen.</summary>
+    public bool WelcomeShown { get; set; }
 
     public static string FilePath => Path.Combine(AppPaths.Folder, "settings.json");
 

@@ -1,8 +1,16 @@
 name: Glass Dock build
 
+# Every push builds a test exe (an artifact; it doesn't update itself).
+# Pushing a tag like v1.2.0 builds that version and publishes it as a GitHub
+# release, which installed copies pick up through auto-update.
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -30,6 +38,15 @@ jobs:
           & $fxc.FullName /nologo /T ps_4_0 /E PSMain /O3 /Fo NUL $src
           if ($LASTEXITCODE -ne 0) { throw "Pixel shader failed to compile" }
 
+      - name: Work out the version
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $v = $env:GITHUB_REF_NAME.TrimStart("v")
+            "VERSION_ARGS=-p:Version=$v" >> $env:GITHUB_ENV
+          } else {
+            "VERSION_ARGS=-p:VersionSuffix=dev" >> $env:GITHUB_ENV
+          }
+
       - name: Publish single-file exe
         run: >
           dotnet publish src/GlassDock/GlassDock.csproj
@@ -38,9 +55,19 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -p:EnableCompressionInSingleFile=true
           -p:DebugType=none
+          $env:VERSION_ARGS
           -o out
 
       - uses: actions/upload-artifact@v4
         with:
           name: GlassDock-win-x64
           path: out/GlassDock.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create $env:GITHUB_REF_NAME out/GlassDock.exe
+          --title "Glass Dock $($env:GITHUB_REF_NAME.TrimStart('v'))"
+          --generate-notes
