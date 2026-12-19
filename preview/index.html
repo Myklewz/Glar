@@ -346,7 +346,9 @@ float4 GlassPixel(float2 pixel)
     col = lerp(col, float3(1.0, 1.0, 1.0), rippleGlow * 0.18);
 
     // ---- Light from the mouse: the rim facing the pointer lights up nearby ----
-    float near = CursorAmount * exp(-dot(cp, cp) / (9.0 * cr * cr));
+    // Only the rim right next to the pointer: a wider reach lights the far edge too,
+    // which reads as a stray reflection.
+    float near = CursorAmount * exp(-dot(cp, cp) / (1.2 * cr * cr));
     float toward = saturate(dot(outward, cp / max(length(cp), 0.001)));
     float rimBand = 1.0 - smoothstep(1.5 * Scale, 0.45 * Bevel, inset);
     col += float3(1.0, 1.0, 1.0) * (near * toward * toward * rimBand * 0.32);
