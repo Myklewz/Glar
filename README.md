@@ -40,7 +40,7 @@ thing.
   - The bottom bar has your account, Settings and Power (*Lock*, *Sleep*,
     *Sign out*, *Restart*, *Shut down*).
 - **Background apps** (the ^ button): the tray icons of Steam, Discord, NVIDIA
-  and the rest.
+  and the rest, as a grid of glass tiles; the header names the one under the mouse.
   - Click one to open it.
   - Right-click for *Open*, the app's own menu, or *Quit*.
 - **Tray**:
@@ -60,6 +60,17 @@ thing.
   dock in order, Shift+click or middle-click opens a new window, and
   Ctrl+Shift+click runs an app as administrator.
 - **Launch feedback**: an app's icon keeps hopping until its window appears.
+- **Minimise into the dock**: windows shrink into their app's icon and grow
+  back out of it, with Windows' own animation.
+- **Now playing**: the player's icon wears the album art and a progress bar,
+  and its previews start with play/pause, next and previous.
+- **Scroll** over an app to flip through its windows.
+- **Living glass**: the glass swells into a lens under the mouse, its rim
+  catches the light near the pointer, a click sends a ripple through it, and
+  each icon tints the glass with its own colour. Off in Settings if you prefer
+  it still.
+- **Multiple monitors**: push the mouse against the bottom of another screen
+  and the dock moves there.
 - **The Windows key** opens the launcher reliably. Start doesn't pop up, and
   Win+E, Win+D and the other shortcuts still work.
 - **Fullscreen apps and games are left alone.** When any app goes fullscreen on

@@ -8,17 +8,24 @@ namespace GlassDock;
 
 // ====================================================================== background apps
 
-/// <summary>"Background apps": the tray icons Explorer would show, as a glass list.</summary>
+/// <summary>"Background apps": the tray icons Explorer would show, as a grid of glass tiles.</summary>
 internal sealed class TrayView : PopupView
 {
-    private const float Wd = 310, HeaderH = 50, RowH = 42, Pad = 10;
+    private const float Cols = 4, TileW = 78, TileH = 82, Gap = 8, Pad = 14, HeaderH = 52;
     private int _pressed = -1;
 
-    private List<TrayIcon> Icons => App.Tray?.Snapshot().Take(14).ToList() ?? new();
+    private List<TrayIcon> Icons => App.Tray?.Snapshot().Take(16).ToList() ?? new();
 
-    public override Vector2 Measure() => new(Wd, HeaderH + Math.Max(1, Icons.Count) * RowH + Pad + 4);
+    private static float Wd => Cols * TileW + (Cols - 1) * Gap + 2 * Pad;
+    private static int RowsFor(int n) => Math.Max(1, (int)Math.Ceiling(n / Cols));
 
-    private RectF Row(int i) => new(G.X + Pad, G.Y + HeaderH + i * RowH, G.W - 2 * Pad, RowH - 2);
+    public override Vector2 Measure() => new(Wd, HeaderH + RowsFor(Icons.Count) * (TileH + Gap) - Gap + Pad);
+
+    private RectF Row(int i)
+    {
+        int row = i / (int)Cols, col = i % (int)Cols;
+        return new RectF(G.X + Pad + col * (TileW + Gap), G.Y + HeaderH + row * (TileH + Gap), TileW, TileH);
+    }
 
     private int _version = -1;
     public override bool Update(float dt)
@@ -30,23 +37,42 @@ internal sealed class TrayView : PopupView
 
     public override void Draw(DrawContext dc)
     {
-        dc.Text(L.T("bg.apps"), new RectF(G.X + 20, G.Y + 6, G.W - 40, HeaderH - 8), 14, dc.InkColor(0.95f), weight: FontWeight.SemiBold);
         var icons = Icons;
+        int hover = MouseInside ? Hit(Mouse) : -1;
+        float hx = G.X + Pad + 4;
+        dc.Text(L.T("bg.apps"), new RectF(hx, G.Y + 10, G.W * 0.5f, 22), 15, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
+        if (icons.Count > 0)
+        {
+            // A count badge, or the full name of the tile under the mouse (names on tiles are short).
+            string right = hover >= 0 && hover < icons.Count ? icons[hover].Name : icons.Count.ToString(CultureInfo.CurrentCulture);
+            dc.Text(right, new RectF(G.X + G.W * 0.42f, G.Y + 10, G.W * 0.58f - Pad - 4, 22), 12, dc.InkColor(0.6f), HAlign.Right);
+        }
         if (icons.Count == 0)
         {
-            dc.Text(L.T("bg.none"), Row(0), 13, dc.InkColor(0.55f), HAlign.Center);
+            dc.Text(L.T("bg.none"), new RectF(G.X + Pad, G.Y + HeaderH, G.W - 2 * Pad, TileH), 13, dc.InkColor(0.55f), HAlign.Center);
             return;
         }
         for (int i = 0; i < icons.Count; i++)
         {
             var r = Row(i);
-            Ui.HoverFill(dc, r, 12, Hover(r), _pressed == i);
+            bool over = i == hover;
+            dc.FillRound(r, 18, dc.InkColor(over ? (_pressed == i ? 0.16f : 0.12f) : 0.055f));
+            if (over) dc.StrokeRound(r.Inflate(-0.5f), 18, dc.InkColor(0.12f), 1f);
             var ic = icons[i];
-            var iconRect = RectF.FromCenter(r.X + 22, r.CenterY, 22, 22);
+            var iconRect = RectF.FromCenter(r.CenterX, r.Y + 31, 30, 30);
             if (ic.Icon is not null) dc.Image(ic.Icon, iconRect);
-            else dc.FillRound(iconRect, 6, dc.InkColor(0.15f));
-            dc.Text(ic.Name, new RectF(r.X + 44, r.Y, r.W - 52, r.H), 13, dc.InkColor(0.92f));
+            else dc.FillRound(iconRect, 8, dc.InkColor(0.15f));
+            dc.Text(ShortName(ic.Name), new RectF(r.X + 6, r.Bottom - 28, r.W - 12, 20), 11.5f, dc.InkColor(0.86f), HAlign.Center);
         }
+    }
+
+    /// <summary>Tray tooltips can be sentences ("Discord is using your microphone"): the first words fit a tile.</summary>
+    private static string ShortName(string name)
+    {
+        string n = name.Split('\n')[0].Trim();
+        int colon = n.IndexOf(':');
+        if (colon > 2) n = n[..colon];
+        return n;
     }
 
     private int Hit(Vector2 p)
