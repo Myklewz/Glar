@@ -59,11 +59,42 @@ internal sealed class TrayView : PopupView
             dc.FillRound(r, 18, dc.InkColor(over ? (_pressed == i ? 0.16f : 0.12f) : 0.055f));
             if (over) dc.StrokeRound(r.Inflate(-0.5f), 18, dc.InkColor(0.12f), 1f);
             var ic = icons[i];
-            var iconRect = RectF.FromCenter(r.CenterX, r.Y + 31, 30, 30);
-            if (ic.Icon is not null) dc.Image(ic.Icon, iconRect);
-            else dc.FillRound(iconRect, 8, dc.InkColor(0.15f));
+            var big = AppIcon(ic);
+            if (big is not null)
+            {
+                dc.Image(big, RectF.FromCenter(r.CenterX, r.Y + 31, 32, 32));
+            }
+            else
+            {
+                // A system icon (speakers, microphone…): drawn at its own pixel size on a soft disc,
+                // never stretched, so it stays sharp.
+                var disc = RectF.FromCenter(r.CenterX, r.Y + 31, 34, 34);
+                dc.FillRound(disc, 17, dc.InkColor(0.10f));
+                float px = ic.Icon is null ? 20 : MathF.Min(24, ic.Icon.Width / Panel.Scale);
+                if (ic.Icon is not null) dc.Image(ic.Icon, RectF.FromCenter(r.CenterX, r.Y + 31, px, px));
+            }
             dc.Text(ShortName(ic.Name), new RectF(r.X + 6, r.Bottom - 28, r.W - 12, 20), 11.5f, dc.InkColor(0.86f), HAlign.Center);
         }
+    }
+
+    private readonly Dictionary<uint, string?> _exeByPid = new();
+
+    /// <summary>
+    /// The app's own full-size icon, from its program file: tray icons are 16-pixel images
+    /// that blur when enlarged. Null for Windows' own icons, which keep the tray image.
+    /// </summary>
+    private IconImage? AppIcon(TrayIcon ic)
+    {
+        if (!_exeByPid.TryGetValue(ic.ProcessId, out var exe))
+        {
+            exe = Native.GetProcessPath(ic.ProcessId);
+            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (exe is not null && exe.StartsWith(win, StringComparison.OrdinalIgnoreCase)) exe = null;
+            _exeByPid[ic.ProcessId] = exe;
+        }
+        if (exe is null) return null;
+        int px = (int)(MathF.Ceiling(32 * Panel.Scale / 16f) * 16);
+        return App.Icons.Get(exe, px);
     }
 
     /// <summary>Tray tooltips can be sentences ("Discord is using your microphone"): the first words fit a tile.</summary>

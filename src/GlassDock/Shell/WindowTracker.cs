@@ -106,7 +106,7 @@ internal sealed class WindowTracker
                     changed = true;
                 }
                 // Re-match windows that appeared before the app list finished loading.
-                if (w.App.IsExe && _catalog.Loaded)
+                if (_catalog.Loaded && (w.App.IsExe || IsExplorer(w.ExePath)))
                 {
                     var better = _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), w.ExePath?.ToLowerInvariant());
                     if (!ReferenceEquals(better, w.App)) { w.App = better; changed = true; }
@@ -170,4 +170,8 @@ internal sealed class WindowTracker
     }
 
     public IEnumerable<TrackedWindow> WindowsOf(AppEntry app) => Windows.Where(w => ReferenceEquals(w.App, app) || w.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsExplorer(string? exe) => exe is not null
+        && exe.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)
+        && exe.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase);
 }

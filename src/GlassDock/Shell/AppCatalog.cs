@@ -160,6 +160,9 @@ internal sealed class AppCatalog
     /// <summary>Finds the app a window belongs to, by its AppUserModelID or its program path.</summary>
     public AppEntry ForWindow(string? appId, string? exePath)
     {
+        // File Explorer first: Windows lists it under more than one id, and its windows
+        // must land on whichever of them is pinned.
+        if (exePath is not null && Loaded && IsExplorerExe(exePath) && SystemApp(exePath.ToLowerInvariant()) is { } ex) return ex;
         if (appId is not null && _byId.TryGetValue(appId, out var a)) return a;
         if (exePath is not null && _byPath.TryGetValue(exePath, out a)) return a;
         if (exePath is not null && Loaded)
@@ -188,14 +191,28 @@ internal sealed class AppCatalog
     /// <summary>Windows programs that Start lists under a shell name rather than their path.</summary>
     private AppEntry? SystemApp(string exe)
     {
-        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows).ToLowerInvariant();
-        if (exe == Path.Combine(win, "explorer.exe"))
+        if (!IsExplorerExe(exe)) return null;
+        // The pinned one, if File Explorer is pinned under any of its ids.
+        foreach (var id in App.Settings.Pinned)
         {
-            if (_byId.TryGetValue("Microsoft.Windows.Explorer", out var e)) return e;
-            return _apps.FirstOrDefault(x => x.TargetPath is not null && x.TargetPath.EndsWith(@"\explorer.exe", StringComparison.Ordinal));
+            var p = FindById(id);
+            if (p is not null && IsExplorer(p)) return p;
         }
-        return null;
+        if (_byId.TryGetValue("Microsoft.Windows.Explorer", out var e)) return e;
+        return _apps.FirstOrDefault(IsExplorer);
     }
+
+    private static bool IsExplorerExe(string path) =>
+        path.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), StringComparison.OrdinalIgnoreCase);
+
+    private static readonly string[] ExplorerNames = ["File Explorer", "Explorateur de fichiers", "Explorador de archivos", "Explorador de Arquivos", "Datei-Explorer", "Explorer"];
+
+    /// <summary>Any of the entries Windows uses for File Explorer.</summary>
+    private static bool IsExplorer(AppEntry a) =>
+        a.Id.Equals("Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase)
+        || (a.TargetPath is not null && IsExplorerExe(a.TargetPath))
+        || (a.IsExe && IsExplorerExe(a.Id[4..]))
+        || ExplorerNames.Any(n => a.Name.Equals(n, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// A program inside an app's install folder belongs to that app, if the names agree.

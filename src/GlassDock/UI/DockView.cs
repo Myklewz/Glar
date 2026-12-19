@@ -310,7 +310,7 @@ internal sealed class DockView : PanelView, IDropHandler
         }
         float glassY = WindowHeight - BottomMargin - GlassH;
         var glass = new RectF(MathF.Round((winW - total) / 2), glassY, MathF.Round(total), GlassH);
-        Panel.SetGlass(glass, MathF.Round(GlassH * 0.42f));
+        Panel.SetGlass(glass, MathF.Round(GlassH * 0.27f)); // a squarer, more architectural shape than a pill
     }
 
     // ------------------------------------------------------------------ drawing
