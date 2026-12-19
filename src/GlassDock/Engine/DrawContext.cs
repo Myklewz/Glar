@@ -61,7 +61,7 @@ internal sealed class DrawContext : IDisposable
     private readonly IDWriteFactory _dwrite;
     private readonly ID2D1SolidColorBrush _brush;
     private readonly Dictionary<(float, FontWeight, bool, HAlign, bool), (IDWriteTextFormat Format, IDWriteInlineObject Trim)> _formats = new();
-    private readonly string _textFamily;
+    private readonly string _textFamily, _smallFamily, _displayFamily;
     private readonly string _iconFamily;
     private int _generation = 1;
     private readonly List<IconImage> _liveIcons = new();
@@ -76,7 +76,11 @@ internal sealed class DrawContext : IDisposable
         _ctx = ctx;
         _dwrite = dwrite;
         _brush = ctx.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
+        // Segoe UI Variable comes in optical sizes: Small is sturdier at caption sizes,
+        // Display is tighter and crisper for headings.
         _textFamily = FirstInstalled("Segoe UI Variable Text", "Segoe UI");
+        _smallFamily = FirstInstalled("Segoe UI Variable Small", _textFamily);
+        _displayFamily = FirstInstalled("Segoe UI Variable Display", _textFamily);
         _iconFamily = FirstInstalled("Segoe Fluent Icons", "Segoe MDL2 Assets");
     }
 
@@ -147,7 +151,9 @@ internal sealed class DrawContext : IDisposable
         {
             return f;
         }
-        var format = _dwrite.CreateTextFormat(icon ? _iconFamily : _textFamily, (IDWriteFontCollection?)null!, weight, FontStyle.Normal, FontStretch.Normal, size, L.Culture.Name);
+        string family = icon ? _iconFamily : size < 12.5f ? _smallFamily : size >= 19f ? _displayFamily : _textFamily;
+        var format = _dwrite.CreateTextFormat(family, (IDWriteFontCollection?)null!, weight, FontStyle.Normal, FontStretch.Normal, size, L.Culture.Name);
+        if (!icon) SetWeightAxis(format, weight);
         format.TextAlignment = align switch
         {
             HAlign.Center => TextAlignment.Center,
@@ -163,11 +169,43 @@ internal sealed class DrawContext : IDisposable
         return f;
     }
 
+    /// <summary>
+    /// Text on glass looks thin at the standard weights, so each weight is drawn a touch
+    /// heavier through the variable font's weight axis (Regular 400 becomes 460, and so on).
+    /// </summary>
+    private static void SetWeightAxis(IDWriteTextFormat format, FontWeight weight)
+    {
+        float w = weight switch
+        {
+            FontWeight.Normal => 460,
+            FontWeight.SemiLight => 400,
+            FontWeight.Medium => 540,
+            FontWeight.SemiBold => 630,
+            FontWeight.Bold => 720,
+            _ => (float)weight,
+        };
+        try
+        {
+            using var f3 = format.QueryInterfaceOrNull<IDWriteTextFormat3>();
+            f3?.SetFontAxisValues([new FontAxisValue { AxisTag = FontAxisTag.Weight, Value = w }], 1);
+        }
+        catch
+        {
+            // Older Windows: the plain weight is used.
+        }
+    }
+
     public void Text(string text, RectF r, float size, Color4 c, HAlign align = HAlign.Left,
         FontWeight weight = FontWeight.Normal, bool wrap = false)
     {
         if (string.IsNullOrEmpty(text)) return;
         var (format, _) = Format(size, weight, false, align, wrap);
+        // A soft contact shadow lifts light text off the glass (and a faint light edge sets
+        // dark text into it), which keeps it crisp over busy backgrounds.
+        float luma = 0.2126f * c.R + 0.7152f * c.G + 0.0722f * c.B;
+        var shade = luma > 0.5f ? new Color4(0, 0, 0, 0.30f * c.A) : new Color4(1, 1, 1, 0.22f * c.A);
+        float off = luma > 0.5f ? 0.9f : 0.7f;
+        _ctx.DrawText(text, format, new RectF(r.X, r.Y + off, r.W, r.H).Raw, Brush(shade), DrawTextOptions.Clip);
         _ctx.DrawText(text, format, r.Raw, Brush(c), DrawTextOptions.Clip);
     }
 

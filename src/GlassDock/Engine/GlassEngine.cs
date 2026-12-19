@@ -116,6 +116,18 @@ internal sealed class GlassEngine : IDisposable
         _d2d = _d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
         _d2d.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
         _dwrite = DWrite.DWriteCreateFactory<IDWriteFactory>(Vortice.DirectWrite.FactoryType.Shared);
+        try
+        {
+            // Greyscale text on a see-through surface comes out pale and thin with the default
+            // settings: raise the contrast so stems are solid, as on an opaque window.
+            using var f1 = _dwrite.QueryInterface<IDWriteFactory1>();
+            using var rp = f1.CreateCustomRenderingParams(1.9f, 0.6f, 1.8f, 0f, PixelGeometry.Flat, RenderingMode.NaturalSymmetric);
+            _d2d.TextRenderingParams = rp;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Text tuning unavailable: {ex.Message}");
+        }
         Draw = new DrawContext(_d2d, _dwrite);
 
         foreach (var p in _panels) p.Dirty = true;
