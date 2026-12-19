@@ -143,7 +143,11 @@ internal sealed partial class GlassEngine : IDisposable
 
         foreach (var p in _panels) p.Dirty = true;
         _readyAt = Environment.TickCount64;
-        if (_genieEnabled) WatchOtherScreens();
+        if (_genieEnabled)
+        {
+            WatchOtherScreens();
+            WarmGenie();
+        }
         _fallbackLogged = false;
         Log.Write($"Engine ready: {_device.FeatureLevel}, monitor {_capture.Bounds.Left},{_capture.Bounds.Top} {_capture.Bounds.Right - _capture.Bounds.Left}x{_capture.Bounds.Bottom - _capture.Bounds.Top}");
     }

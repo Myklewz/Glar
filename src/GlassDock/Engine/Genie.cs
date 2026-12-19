@@ -79,6 +79,11 @@ internal sealed partial class GlassEngine
     // needs its picture too, and then flies across to the dock.
     private readonly List<DesktopCapture> _otherScreens = new();
 
+    // Window pictures kept in memory while the graphics are rebuilt (the screen slept, the
+    // PC was locked, a monitor changed). Without this, every minimised window lost its
+    // genie after a while of not using the PC.
+    private readonly List<(nint Hwnd, byte[] Pixels, int W, int H, Format Format, Native.RECT Rect)> _keptSnaps = new();
+
     /// <summary>On: the capture keeps the frame before the latest, so a window's last picture is at hand.</summary>
     public bool GenieEnabled
     {
@@ -92,11 +97,95 @@ internal sealed partial class GlassEngine
                 DropGenieSnapshots();
                 DropOtherScreens();
             }
-            else if (Ready && _otherScreens.Count == 0) WatchOtherScreens();
+            else if (Ready)
+            {
+                if (_otherScreens.Count == 0) WatchOtherScreens();
+                WarmGenie();
+            }
         }
     }
 
     public bool GenieBusy => _genie is not null;
+
+    /// <summary>
+    /// Compiles the genie's shader and makes its window ahead of time. Doing it on the first
+    /// minimise took long enough that the window was gone before the animation started.
+    /// Also brings back the window pictures kept through a graphics rebuild.
+    /// </summary>
+    private void WarmGenie()
+    {
+        if (!_genieEnabled || _device is null) return;
+        try
+        {
+            EnsureGenieResources();
+            RestoreKeptSnapshots();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Genie warm-up failed: {ex.Message}");
+        }
+    }
+
+    private void KeepSnapshots()
+    {
+        _keptSnaps.Clear();
+        if (_device is null || _context is null) return;
+        foreach (nint hwnd in _snapOrder)
+        {
+            if (!_snaps.TryGetValue(hwnd, out var s) || !Native.IsWindow(hwnd)) continue;
+            try
+            {
+                var d = s.Texture.Description;
+                if (d.Format != Format.B8G8R8A8_UNorm) continue; // HDR pictures aren't kept
+                using var staging = _device.CreateTexture2D(new Texture2DDescription
+                {
+                    Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
+                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging,
+                    CPUAccessFlags = CpuAccessFlags.Read,
+                });
+                _context.CopySubresourceRegion(staging, 0, 0, 0, 0, s.Texture, 0);
+                var map = _context.Map(staging, 0, MapMode.Read);
+                int w = (int)d.Width, h = (int)d.Height, row = w * 4;
+                var px = new byte[row * h];
+                unsafe
+                {
+                    for (int y = 0; y < h; y++)
+                        Marshal.Copy((nint)((byte*)map.DataPointer + (long)y * map.RowPitch), px, y * row, row);
+                }
+                _context.Unmap(staging, 0);
+                _keptSnaps.Add((hwnd, px, w, h, d.Format, s.Rect));
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Genie: could not keep a window picture: {ex.Message}");
+            }
+        }
+    }
+
+    private void RestoreKeptSnapshots()
+    {
+        if (_keptSnaps.Count == 0 || _device is null) return;
+        foreach (var k in _keptSnaps)
+        {
+            if (!Native.IsWindow(k.Hwnd) || !Native.IsIconic(k.Hwnd) || _snaps.ContainsKey(k.Hwnd)) continue;
+            var tex = _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)k.W, Height = (uint)k.H, MipLevels = 0, ArraySize = 1, Format = k.Format,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, MiscFlags = ResourceOptionFlags.GenerateMips,
+            });
+            unsafe
+            {
+                fixed (byte* p = k.Pixels)
+                    _context!.UpdateSubresource(tex, 0, null, (nint)p, (uint)(k.W * 4), 0);
+            }
+            var srv = _device.CreateShaderResourceView(tex);
+            _context!.GenerateMips(srv);
+            _snaps[k.Hwnd] = new GenieSnapshot { Texture = tex, Srv = srv, Rect = k.Rect };
+            _snapOrder.Add(k.Hwnd);
+        }
+        _keptSnaps.Clear();
+    }
 
     /// <summary>Starts capturing every other monitor on the same graphics card (others can't share our device).</summary>
     private void WatchOtherScreens()
@@ -199,7 +288,7 @@ internal sealed partial class GlassEngine
             _snaps[hwnd] = new GenieSnapshot { Texture = tex, Srv = srv, Rect = new Native.RECT(l + o.Left, t + o.Top, r + o.Left, b + o.Top) };
             _snapOrder.Add(hwnd);
             // A few pictures at most: each one is a full window.
-            while (_snapOrder.Count > 3)
+            while (_snapOrder.Count > 5)
             {
                 nint oldest = _snapOrder[0];
                 _snapOrder.RemoveAt(0);
@@ -475,6 +564,7 @@ internal sealed partial class GlassEngine
     private void ReleaseGenie()
     {
         var run = _genie;
+        if (_genieEnabled) KeepSnapshots();
         DropGenieSnapshots(); // skips the running one…
         _genie = null;
         run?.Snap.Dispose();  // …which goes here
