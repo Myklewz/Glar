@@ -136,7 +136,7 @@ internal sealed class GlassEngine : IDisposable
 
     private (IDXGIAdapter1, IDXGIOutput1) FindPrimaryOutput()
     {
-        var mon = Native.PrimaryMonitor().rcMonitor;
+        var mon = TargetMonitor.Right > TargetMonitor.Left ? TargetMonitor : Native.PrimaryMonitor().rcMonitor;
         var adapters = new List<IDXGIAdapter1>();
         var outputs = new List<(IDXGIAdapter1 Adapter, IDXGIOutput Output)>();
         for (uint a = 0; _factory!.EnumAdapters1(a, out IDXGIAdapter1? adapter).Success; a++)
@@ -245,6 +245,9 @@ internal sealed class GlassEngine : IDisposable
     /// Did the screen change behind this panel since the last <see cref="ClearCaptureChanges"/>?
     /// The margin covers how far the glass reaches sideways (refraction and frost).
     /// </summary>
+    /// <summary>The monitor the glass captures (the one the dock is on). Takes effect on the next Initialize.</summary>
+    public Native.RECT TargetMonitor { get; set; }
+
     public bool CaptureTouches(GlassPanel p)
     {
         if (StreamingMode || _capture is null) return true;

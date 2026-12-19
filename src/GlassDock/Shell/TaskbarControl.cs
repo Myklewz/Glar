@@ -9,8 +9,7 @@ namespace GlassDock;
 /// itself gives windows the whole screen; Glass Dock never changes the work
 /// area. (Changing it directly made Explorer fight back, which resized every
 /// maximised window over and over.) On top of that, only the main monitor's
-/// taskbar window is hidden, so it doesn't slide up under the dock. Taskbars on
-/// other monitors are left alone; they just auto-hide.
+/// taskbar windows are hidden (on every monitor), so they don't slide up under the dock.
 ///
 /// The taskbar's original setting is saved in taskbar-state.txt before it is
 /// changed. Quitting restores it. So does the watchdog process
@@ -92,6 +91,10 @@ internal static class TaskbarControl
             Log.Write($"Taskbar auto-hide failed: {ex.Message}");
         }
         if (Native.IsWindowVisible(tb)) Native.ShowWindow(tb, Native.SW_HIDE);
+        // Taskbars on other monitors too, now that the dock can move there: an auto-hidden
+        // one would slide up under it at the bottom edge.
+        foreach (var t in FindTaskbars())
+            if (t != tb && Native.IsWindowVisible(t)) Native.ShowWindow(t, Native.SW_HIDE);
     }
 
     /// <summary>Shows the taskbar again and puts its auto-hide setting back.</summary>

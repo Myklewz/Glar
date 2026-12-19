@@ -485,6 +485,12 @@ internal static unsafe class Native
         return mi;
     }
 
+    public static bool TryGetMonitorInfo(nint monitor, out MONITORINFO info)
+    {
+        info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfoW(monitor, ref info);
+    }
+
     public static MONITORINFO PrimaryMonitor() => GetMonitorInfo(MonitorFromPoint(new POINT(0, 0), MONITOR_DEFAULTTOPRIMARY));
 
     /// <summary>Sends a harmless zero-length mouse move. Windows then treats this process as

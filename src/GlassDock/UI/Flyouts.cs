@@ -637,7 +637,7 @@ internal sealed class PreviewView : PopupView
 
 internal sealed class SettingsView : PopupView
 {
-    private const float Wd = 520, Pad = 24, RowH = 45, TitleH = 64;
+    private const float Wd = 520, Pad = 24, RowH = 42, TitleH = 64;
     private enum RowKind { Language, Toggle, Slider, Button, Choice }
     private sealed record Row(string Key, RowKind Kind, string Label, string? Hint = null);
 
@@ -658,6 +658,7 @@ internal sealed class SettingsView : PopupView
         new("autohide", RowKind.Choice, L.T("autohide")),
         new("glass", RowKind.Choice, L.T("glass.style")),
         new("living", RowKind.Toggle, L.T("living"), L.T("living.hint")),
+        new("monitor", RowKind.Choice, L.T("monitor")),
         new("refraction", RowKind.Slider, L.T("refraction")),
         new("advanced", RowKind.Button, L.T("advanced.look")),
         new("updates", RowKind.Button, L.T("updates"), UpdateHint()),
@@ -849,6 +850,7 @@ internal sealed class SettingsView : PopupView
             }
             case "autohide":
             case "glass":
+            case "monitor":
             {
                 var ctl = ControlRect(i, row.Kind);
                 CycleChoice(row.Key, p.X < ctl.CenterX && ctl.Contains(p) ? -1 : 1);
@@ -895,6 +897,7 @@ internal sealed class SettingsView : PopupView
     private static string ChoiceText(string key) => key switch
     {
         "autohide" => L.T("autohide." + App.Settings.AutoHide),
+        "monitor" => L.T("monitor." + App.Settings.DockMonitor),
         "glass" => CurrentStyle() is int i and >= 0 ? L.T(GlassStyles[i].Key) : L.T("glass.custom"),
         _ => "",
     };
@@ -910,6 +913,10 @@ internal sealed class SettingsView : PopupView
                 App.Settings.AutoHide = AutoHideModes[(idx + dir + AutoHideModes.Length) % AutoHideModes.Length];
                 break;
             }
+            case "monitor":
+                App.Settings.DockMonitor = App.Settings.DockMonitor == "follow" ? "primary" : "follow";
+                App.DockMonitorChanged();
+                break;
             case "glass":
             {
                 int idx = CurrentStyle();

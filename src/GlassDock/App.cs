@@ -83,6 +83,8 @@ internal sealed class App : IDisposable
     private long _lastCaptureRender, _nextStats;
     private int _renders;
     private long _nextGpuTrim;
+    private nint _monitorHandle;
+    private long _switchAt;
     private long _popupOpenedAt;
 
     public App()
@@ -198,9 +200,18 @@ internal sealed class App : IDisposable
 
     private void UpdateMonitor()
     {
-        var mi = Native.PrimaryMonitor();
+        nint primary = Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY);
+        nint hmon = _monitorHandle;
+        Native.MONITORINFO mi = default;
+        // The monitor the dock was moved to, if it is still there; otherwise the main one.
+        if (hmon == 0 || _settings.DockMonitor != "follow" || !Native.TryGetMonitorInfo(hmon, out mi))
+        {
+            hmon = primary;
+            mi = Native.GetMonitorInfo(primary);
+        }
+        _monitorHandle = hmon;
         _monitor = mi.rcMonitor;
-        nint hmon = Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY);
+        Engine.TargetMonitor = _monitor;
         float scale = 1;
         try
         {
@@ -401,6 +412,7 @@ internal sealed class App : IDisposable
             _nextTrayKeep = t + 2000;
             // (The tray thread keeps itself on top and prunes dead icons.)
         }
+        CheckMonitorSwitch(t);
         if (t >= _nextGpuTrim)
         {
             _nextGpuTrim = t + 3000;
@@ -679,6 +691,32 @@ internal sealed class App : IDisposable
         _windows.Refresh();
         _pinsVersion++;
         MarkAllDirty();
+    }
+
+    /// <summary>
+    /// The dock follows you between monitors: push the mouse against the bottom edge of
+    /// another screen for a moment and it moves there, the way the Mac dock does.
+    /// </summary>
+    private void CheckMonitorSwitch(long t)
+    {
+        if (_settings.DockMonitor != "follow" || _fullscreen) { _switchAt = 0; return; }
+        Native.GetCursorPos(out var pt);
+        nint hmon = Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST);
+        if (hmon == 0 || hmon == _monitorHandle || !Native.TryGetMonitorInfo(hmon, out var mi)
+            || pt.Y < mi.rcMonitor.Bottom - (int)Math.Ceiling(2 * Scale))
+        {
+            _switchAt = 0;
+            return;
+        }
+        if (_switchAt == 0) _switchAt = t + 300;
+        else if (t >= _switchAt)
+        {
+            _switchAt = 0;
+            _monitorHandle = hmon;
+            Log.Write($"Dock moved to the monitor at {mi.rcMonitor.Left},{mi.rcMonitor.Top}");
+            OnDisplayChanged();
+            _revealed = true; // it arrives showing, even over a maximised window
+        }
     }
 
     private void OnDisplayChanged()
@@ -1068,6 +1106,17 @@ internal sealed class App : IDisposable
     {
         Current.LayoutDock();
         MarkAllDirty();
+    }
+
+    /// <summary>Back to the main monitor when following is switched off.</summary>
+    public static void DockMonitorChanged()
+    {
+        var app = Current;
+        if (app._settings.DockMonitor != "follow" && app._monitorHandle != Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY))
+        {
+            app._monitorHandle = 0;
+            app.OnDisplayChanged();
+        }
     }
 
     public static void MarkAllDirty()
