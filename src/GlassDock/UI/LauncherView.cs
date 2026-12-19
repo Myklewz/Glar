@@ -545,8 +545,10 @@ internal sealed class LauncherView : PopupView
 
     private void LaunchApp(AppEntry app)
     {
+        // Ctrl+Shift+click or Ctrl+Shift+Enter runs it as administrator, as in Start.
+        bool admin = Native.GetKeyState(Native.VK_CONTROL) < 0 && Native.GetKeyState(Native.VK_SHIFT) < 0;
         App.ClosePopups();
-        app.Launch();
+        app.Launch(admin);
         App.BounceApp(app);
     }
 

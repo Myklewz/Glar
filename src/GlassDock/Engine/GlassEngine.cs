@@ -82,10 +82,21 @@ internal sealed partial class GlassEngine : IDisposable
 
     public DrawContext? Draw { get; private set; }
     public bool Ready => _device is not null;
-    public bool HasImage => StreamingMode ? _wallpaperImage is not null : _capture?.HasImage == true;
+    public bool HasImage => UseWallpaper ? _wallpaperImage is not null : _capture?.HasImage == true;
 
     /// <summary>What the glass bends: the live screen, or the wallpaper in streaming mode.</summary>
-    private ID3D11Texture2D? Source => StreamingMode ? EnsureWallpaper() : _capture?.Desktop;
+    private ID3D11Texture2D? Source => UseWallpaper ? EnsureWallpaper() : _capture?.Desktop;
+
+    private long _readyAt;
+    private bool _fallbackLogged;
+
+    /// <summary>
+    /// Bend the wallpaper instead of the screen: in streaming mode, and whenever the screen
+    /// can't be captured (some monitors, often a second screen on another graphics chip,
+    /// refuse it). Without this the dock would draw nothing there and simply vanish.
+    /// </summary>
+    private bool UseWallpaper => StreamingMode
+        || (_capture is not null && !_capture.HasImage && Environment.TickCount64 - _readyAt > 1200);
 
     public void Register(GlassPanel panel) => _panels.Add(panel);
 
@@ -131,6 +142,8 @@ internal sealed partial class GlassEngine : IDisposable
         Draw = new DrawContext(_d2d, _dwrite);
 
         foreach (var p in _panels) p.Dirty = true;
+        _readyAt = Environment.TickCount64;
+        _fallbackLogged = false;
         Log.Write($"Engine ready: {_device.FeatureLevel}, monitor {_capture.Bounds.Left},{_capture.Bounds.Top} {_capture.Bounds.Right - _capture.Bounds.Left}x{_capture.Bounds.Bottom - _capture.Bounds.Top}");
     }
 
@@ -155,7 +168,15 @@ internal sealed partial class GlassEngine : IDisposable
                 var r = x.Output.Description.DesktopCoordinates;
                 return r.Left == mon.Left && r.Top == mon.Top;
             });
-            if (best.Output is null) best = outputs[0];
+            if (best.Output is null)
+            {
+                Log.Write($"No graphics output at {mon.Left},{mon.Top}; outputs: " + string.Join(", ", outputs.Select(x =>
+                {
+                    var r = x.Output.Description.DesktopCoordinates;
+                    return $"{r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top}";
+                })));
+                best = outputs[0];
+            }
             return (best.Adapter.QueryInterface<IDXGIAdapter1>(), best.Output.QueryInterface<IDXGIOutput1>());
         }
         finally
@@ -239,7 +260,22 @@ internal sealed partial class GlassEngine : IDisposable
             _wallpaperChanged = false;
             return changed;
         }
-        return _capture is not null && _capture.Update(0) == CaptureResult.NewImage;
+        if (_capture is null) return false;
+        if (_capture.Update(0) == CaptureResult.NewImage) return true;
+        if (UseWallpaper)
+        {
+            // The screen still can't be captured: show the glass over the wallpaper meanwhile.
+            if (!_fallbackLogged)
+            {
+                _fallbackLogged = true;
+                Log.Write("No screen image from this monitor yet: the glass bends the wallpaper until it comes");
+                foreach (var p in _panels) p.Dirty = true;
+            }
+            bool changed = _wallpaperChanged;
+            _wallpaperChanged = false;
+            return changed;
+        }
+        return false;
     }
 
     /// <summary>
@@ -251,7 +287,7 @@ internal sealed partial class GlassEngine : IDisposable
 
     public bool CaptureTouches(GlassPanel p)
     {
-        if (StreamingMode || _capture is null) return true;
+        if (UseWallpaper || _capture is null) return true;
         var b = p.Bounds;
         var o = _capture.Bounds;
         int m = (int)(96 * p.Scale);
@@ -275,7 +311,7 @@ internal sealed partial class GlassEngine : IDisposable
         _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
         _wallpaper?.Dispose(); _wallpaper = null;
         _wallpaperChanged = true;
-        if (StreamingMode) foreach (var p in _panels) p.Dirty = true;
+        if (UseWallpaper) foreach (var p in _panels) p.Dirty = true;
     }
 
     /// <summary>Uploads the wallpaper to the GPU with a full mip chain (for frost).</summary>

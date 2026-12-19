@@ -265,6 +265,7 @@ internal sealed class App : IDisposable
                 Log.Write($"Frame failed, rebuilding the GPU state: {ex}");
                 Engine.Reset();
                 _nextEngineRetry = Environment.TickCount64 + 1000;
+                EngineFailedOnMonitor();
             }
 
             if (animating) Native.DwmFlush();
@@ -285,8 +286,10 @@ internal sealed class App : IDisposable
             {
                 Log.Write($"GPU not ready yet: {ex.Message}");
                 _nextEngineRetry = Environment.TickCount64 + 2000;
+                EngineFailedOnMonitor();
                 return false;
             }
+            _engineFailures = 0;
         }
 
         // A new screen image redraws the glass, at most about 60 times a second (high
@@ -701,6 +704,22 @@ internal sealed class App : IDisposable
     /// The dock follows you between monitors: push the mouse against the bottom edge of
     /// another screen for a moment and it moves there, the way the Mac dock does.
     /// </summary>
+    private int _engineFailures;
+
+    /// <summary>
+    /// The glass keeps failing on the monitor the dock moved to: rather than stay
+    /// invisible there, go back to the main monitor.
+    /// </summary>
+    private void EngineFailedOnMonitor()
+    {
+        nint primary = Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY);
+        if (++_engineFailures < 3 || _monitorHandle == primary) return;
+        _engineFailures = 0;
+        Log.Write("The dock can't draw on this monitor: back to the main one");
+        _monitorHandle = primary;
+        OnDisplayChanged();
+    }
+
     private void CheckMonitorSwitch(long t)
     {
         if (_settings.DockMonitor != "follow" || _fullscreen) { _switchAt = 0; return; }
