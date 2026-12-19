@@ -161,6 +161,18 @@ internal sealed class GlassEngine : IDisposable
         ReadOnlyMemory<byte> ps = Compiler.Compile(source, "PSMain", "Glass.hlsl", "ps_4_0", ShaderFlags.OptimizationLevel3);
         _vs = _device!.CreateVertexShader(vs.Span);
         _ps = _device.CreatePixelShader(ps.Span);
+        _sampler = _device.CreateSamplerState(new SamplerDescription
+        {
+            Filter = Filter.MinMagMipLinear,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
+            MaxAnisotropy = 1,
+            ComparisonFunc = ComparisonFunction.Never,
+            MaxLOD = float.MaxValue,
+        });
+        _constants = _device.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<GlassConstants>(), BindFlags.ConstantBuffer, ResourceUsage.Default));
+        _lumaStaging = CreateStaging(LumaGrid, LumaGrid);
     }
 
     /// <summary>Throws everything away after a GPU error; the next frame rebuilds it.</summary>
