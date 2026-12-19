@@ -469,6 +469,8 @@ internal sealed class PreviewView : PopupView
     private int _pressed = -1;
     private bool _thumbsVisible;
 
+    public AppEntry? CurrentApp => _app;
+
     public void SetApp(AppEntry app)
     {
         _app = app;

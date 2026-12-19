@@ -46,6 +46,12 @@ internal static class L
     {
         ["en"] = new()
         {
+            ["add.downloads"] = "Add Downloads stack",
+            ["stack.empty"] = "This folder is empty",
+            ["stack.open.folder"] = "Open in File Explorer",
+            ["show.in.folder"] = "Show in folder",
+            ["drop.move"] = "Move to {0}",
+            ["drop.copy"] = "Copy to {0}",
             ["drop.open"] = "Open with {0}",
             ["lang.auto"] = "Automatic",
             ["search"] = "Search apps",
@@ -111,6 +117,12 @@ internal static class L
         },
         ["fr"] = new()
         {
+            ["add.downloads"] = "Ajouter la pile Téléchargements",
+            ["stack.empty"] = "Ce dossier est vide",
+            ["stack.open.folder"] = "Ouvrir dans l’Explorateur",
+            ["show.in.folder"] = "Afficher dans le dossier",
+            ["drop.move"] = "Déplacer vers {0}",
+            ["drop.copy"] = "Copier vers {0}",
             ["drop.open"] = "Ouvrir avec {0}",
             ["lang.auto"] = "Automatique",
             ["search"] = "Rechercher une app",
@@ -176,6 +188,12 @@ internal static class L
         },
         ["es"] = new()
         {
+            ["add.downloads"] = "Añadir pila de Descargas",
+            ["stack.empty"] = "Esta carpeta está vacía",
+            ["stack.open.folder"] = "Abrir en el Explorador",
+            ["show.in.folder"] = "Mostrar en la carpeta",
+            ["drop.move"] = "Mover a {0}",
+            ["drop.copy"] = "Copiar a {0}",
             ["drop.open"] = "Abrir con {0}",
             ["lang.auto"] = "Automático",
             ["search"] = "Buscar apps",
@@ -241,6 +259,12 @@ internal static class L
         },
         ["pt"] = new()
         {
+            ["add.downloads"] = "Adicionar pilha de Downloads",
+            ["stack.empty"] = "Esta pasta está vazia",
+            ["stack.open.folder"] = "Abrir no Explorador",
+            ["show.in.folder"] = "Mostrar na pasta",
+            ["drop.move"] = "Mover para {0}",
+            ["drop.copy"] = "Copiar para {0}",
             ["drop.open"] = "Abrir com {0}",
             ["lang.auto"] = "Automático",
             ["search"] = "Buscar um app",
@@ -306,6 +330,12 @@ internal static class L
         },
         ["de"] = new()
         {
+            ["add.downloads"] = "Downloads-Stapel hinzufügen",
+            ["stack.empty"] = "Dieser Ordner ist leer",
+            ["stack.open.folder"] = "Im Explorer öffnen",
+            ["show.in.folder"] = "Im Ordner anzeigen",
+            ["drop.move"] = "Nach {0} verschieben",
+            ["drop.copy"] = "Nach {0} kopieren",
             ["drop.open"] = "Mit {0} öffnen",
             ["lang.auto"] = "Automatisch",
             ["search"] = "Apps durchsuchen",

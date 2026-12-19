@@ -63,6 +63,9 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public override bool Frosted => false;
 
+    /// <summary>The app under the mouse, if any (for hover previews).</summary>
+    public AppEntry? HoveredApp => _hover is { Kind: Kind.App, Removing: false } h ? h.App : null;
+
     // ------------------------------------------------------------------ metrics (DIP)
 
     private static float S => (float)App.Settings.IconSizeDip;
@@ -201,7 +204,7 @@ internal sealed class DockView : PanelView, IDropHandler
             moving |= it.Shift.Step(dt);
             it.HoverGlow.Target = it == _hover && _drag is null && _drop is null && !Magnifies(it) ? 1 : 0;
             moving |= it.HoverGlow.Step(dt);
-            it.DropGlow.Target = it == _dropItem && _drop is not null && it.App is not null && OpenWith.CanOpen(it.App, _drop) ? 1 : 0;
+            it.DropGlow.Target = it == _dropItem && _drop is not null && it.App is not null && CanAccept(it.App, _drop) ? 1 : 0;
             moving |= it.DropGlow.Step(dt);
             if (it.LaunchUntil != 0)
             {
@@ -619,6 +622,7 @@ internal sealed class DockView : PanelView, IDropHandler
                     it.App.Launch(admin: true); // like the taskbar: Ctrl+Shift+click runs as administrator
                     it.Bounce.Velocity = -330;
                 }
+                else if (it.App!.IsFolder && button == MouseButton.Left) App.ShowStack(it.App, ax);
                 else if (button == MouseButton.Middle || shift) Launch(it); // a new window
                 else ClickApp(it, ax);
                 break;
@@ -677,8 +681,14 @@ internal sealed class DockView : PanelView, IDropHandler
 
     private void ClickApp(Item it, int anchorX)
     {
-        App.ClosePopups();
         var wins = App.Windows.WindowsOf(it.App!).ToList();
+        _tipTimer = -0.9f; // don't pop the previews straight back up after a click
+        if (wins.Count > 1)
+        {
+            App.ShowPreviews(it.App!, anchorX); // keeps hover previews open, toggles otherwise
+            return;
+        }
+        App.ClosePopups();
         if (wins.Count == 0)
         {
             Launch(it);
@@ -688,10 +698,6 @@ internal sealed class DockView : PanelView, IDropHandler
             var w = wins[0];
             if (w.Handle == App.Windows.Foreground && !Native.IsIconic(w.Handle)) w.Minimize();
             else w.Activate();
-        }
-        else
-        {
-            App.ShowPreviews(it.App!, anchorX);
         }
     }
 
@@ -739,6 +745,13 @@ internal sealed class DockView : PanelView, IDropHandler
             MenuItem.Sep,
             new(L.T("quit.dock"), Glyphs.Exit, () => App.Quit(), Danger: true),
         };
+        // Offer the Downloads stack until it's on the dock.
+        string? downloads = KnownFolders.Downloads;
+        if (downloads is not null && App.Catalog.Loaded)
+        {
+            var entry = App.Catalog.ForExe(downloads);
+            if (!App.IsPinned(entry)) items.Insert(0, new MenuItem(L.T("add.downloads"), Glyphs.Folder, () => App.Pin(entry)));
+        }
         App.ShowMenuAboveDock(items, Panel.ToScreen(p).X);
     }
 
@@ -746,10 +759,15 @@ internal sealed class DockView : PanelView, IDropHandler
 
     private static bool IsPinnable(DropPayload p) => p.Paths.Count > 0;
 
+    private bool _dropMove;
+
+    private static bool CanAccept(AppEntry app, DropPayload p) => app.IsFolder ? p.Paths.Count > 0 : OpenWith.CanOpen(app, p);
+
     public uint DragEnter(DropPayload payload, Native.POINT screen, uint keys)
     {
         _drop = payload;
         _dropItem = null;
+        _dropMove = false;
         App.ClosePopups();
         return DragOver(screen, keys);
     }
@@ -772,6 +790,13 @@ internal sealed class DockView : PanelView, IDropHandler
         _insertX = InsertionX(p.X);
         Invalidate();
 
+        if (hit is { Kind: Kind.App, App: { IsFolder: true } folder })
+        {
+            if (_drop.Paths.Count == 0) return DropTarget.DROPEFFECT_NONE;
+            bool move = ShellFiles.ShouldMove(_drop.Paths, folder.Id[4..], keys);
+            if (move != _dropMove) { _dropMove = move; ShowDropTip(); }
+            return move ? DropTarget.DROPEFFECT_MOVE : DropTarget.DROPEFFECT_COPY;
+        }
         if (hit is { Kind: Kind.App, App: { } app })
         {
             // Hold over a running app and its window comes forward, so you can drop right into it.
@@ -804,6 +829,14 @@ internal sealed class DockView : PanelView, IDropHandler
         EndDrop();
         if (effect == DropTarget.DROPEFFECT_NONE) return effect;
 
+        if (target is { Kind: Kind.App, App: { IsFolder: true } folder })
+        {
+            // Into the folder, with Windows' own progress, conflict prompts and undo.
+            bool move = effect == DropTarget.DROPEFFECT_MOVE;
+            ShellFiles.CopyOrMove(payload.Paths, folder.Id[4..], move);
+            target.Bounce.Velocity = -260;
+            return effect;
+        }
         if (target is { Kind: Kind.App, App: { } app })
         {
             if (OpenWith.Open(app, payload))
@@ -897,7 +930,12 @@ internal sealed class DockView : PanelView, IDropHandler
         var it = _dropItem;
         string? text = null;
         float x;
-        if (it is { Kind: Kind.App, App: { } app })
+        if (it is { Kind: Kind.App, App: { IsFolder: true } folder } && _drop.Paths.Count > 0)
+        {
+            text = L.T(_dropMove ? "drop.move" : "drop.copy", folder.Name);
+            x = it.CenterX;
+        }
+        else if (it is { Kind: Kind.App, App: { } app })
         {
             if (!OpenWith.CanOpen(app, _drop)) { App.HideTooltip(); _tipItem = null; return; }
             text = L.T("drop.open", app.Name);
@@ -923,6 +961,19 @@ internal sealed class DockView : PanelView, IDropHandler
     private void UpdateTooltip(float dt)
     {
         if (_drop is not null) return; // the drop code shows its own tips
+        // Resting on a running app shows its windows instead of a tooltip.
+        if (_hover is { Kind: Kind.App, App: { } hoverApp } && _drag is null && _pressed is null
+            && App.Windows.WindowsOf(hoverApp).Any() && (!App.AnyPopupOpen || App.HoverPreviewOpen))
+        {
+            _tipTimer += dt;
+            if (_tipTimer > (App.HoverPreviewOpen ? 0.12f : 0.5f))
+            {
+                if (_tipItem is not null) App.HideTooltip();
+                _tipItem = null;
+                App.HoverPreview(hoverApp, AnchorX(_hover));
+            }
+            return;
+        }
         if (_hover is null || _drag is not null || _pressed is not null || App.AnyPopupOpen)
         {
             if (_tipItem is not null && !App.AnyPopupOpen) App.HideTooltip();

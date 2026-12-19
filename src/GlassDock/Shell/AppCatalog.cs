@@ -14,6 +14,8 @@ internal sealed class AppEntry
     public string? TargetPath { get; init; }
 
     public bool IsExe => Id.StartsWith("exe:", StringComparison.Ordinal);
+    /// <summary>A pinned folder, shown as a stack.</summary>
+    public bool IsFolder => IsExe && Directory.Exists(Id[4..]);
     public string IconSource => IsExe ? Id[4..] : @"shell:AppsFolder\" + Id;
 
     public void Launch(bool admin = false)

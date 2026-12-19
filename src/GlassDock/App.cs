@@ -44,7 +44,7 @@ internal sealed class App : IDisposable
     private GlassPanel _dock = null!;
     private DockView _dockView = null!;
     private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
-        _calendar = null!, _preview = null!, _settingsPanel = null!;
+        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!;
     private readonly List<GlassPanel> _stack = new(); // open popups, bottom to top
 
     public static GlassPanel TrayPopup => Current._tray_;
@@ -61,6 +61,8 @@ internal sealed class App : IDisposable
     private volatile WallpaperImage? _loadedWallpaper;
     private long _trimAt;
     private DropTarget? _dropTarget;
+    private bool _previewByHover;
+    private long _previewLeaveAt;
     private const uint WM_CHECK_FOCUS = Native.WM_APP + 32;
     private const int HotkeyScreenshot = 1;
 
@@ -178,6 +180,7 @@ internal sealed class App : IDisposable
         _network = Add(new NetworkView(), "Network", false);
         _calendar = Add(new CalendarView(), "Calendar", false);
         _preview = Add(new PreviewView(), "Windows", false);
+        _folderStack = Add(new StackView(), "Folder", false);
         _settingsPanel = Add(new SettingsView(), "Settings", true);
         _menu = Add(new MenuView(), "Menu", false);
         _tooltip = Add(new TooltipView(), "Tooltip", false);
@@ -331,6 +334,7 @@ internal sealed class App : IDisposable
     {
         long t = Environment.TickCount64;
         UpdateDockVisibility(t);
+        CheckHoverPreview(t);
 
         if (t >= _nextStats)
         {
@@ -792,11 +796,79 @@ internal sealed class App : IDisposable
         var app = Current;
         if (app._stack.Contains(app._preview))
         {
+            // A click on the app whose previews opened on hover keeps them open (no flicker).
+            if (app._previewByHover && ((PreviewView)app._preview.View).CurrentApp == entry)
+            {
+                app._previewByHover = false;
+                return;
+            }
             ClosePopups();
             return;
         }
+        app._previewByHover = false;
         ((PreviewView)app._preview.View).SetApp(entry);
         app.Open(app._preview, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+    }
+
+    /// <summary>Opens a pinned folder's stack above the dock, or closes it if it's already open.</summary>
+    public static void ShowStack(AppEntry folder, int anchorX)
+    {
+        var app = Current;
+        var view = (StackView)app._folderStack.View;
+        if (app._stack.Contains(app._folderStack) && view.Folder == folder)
+        {
+            ClosePopups();
+            return;
+        }
+        view.SetFolder(folder);
+        app.Open(app._folderStack, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+    }
+
+    /// <summary>
+    /// Window previews from resting the mouse on a dock app, like the Windows 11 taskbar.
+    /// Moving to another app switches them in place; leaving both the dock app and the
+    /// previews closes them after a moment.
+    /// </summary>
+    public static void HoverPreview(AppEntry entry, int anchorX)
+    {
+        var app = Current;
+        var view = (PreviewView)app._preview.View;
+        if (app._stack.Contains(app._preview))
+        {
+            if (!app._previewByHover || view.CurrentApp == entry) return;
+            view.SetApp(entry);
+            view.Anchor = new Native.POINT(anchorX, 0);
+            app.Place(app._preview, view);
+            app._preview.Dirty = true;
+            app._previewLeaveAt = 0;
+            return;
+        }
+        if (app._stack.Count > 0 || !app._dock.IsShown) return; // another popup is open: leave it
+        view.SetApp(entry);
+        app.Open(app._preview, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+        app._previewByHover = true;
+        app._previewLeaveAt = 0;
+    }
+
+    public static bool HoverPreviewOpen => Current._previewByHover && Current._stack.Contains(Current._preview);
+
+    private void CheckHoverPreview(long t)
+    {
+        if (!_previewByHover) return;
+        if (!_stack.Contains(_preview)) { _previewByHover = false; return; }
+        Native.GetCursorPos(out var pt);
+        var b = _preview.Bounds;
+        var view = (PreviewView)_preview.View;
+        bool inside = (pt.X >= b.Left && pt.X < b.Right && pt.Y >= b.Top && pt.Y < b.Bottom)
+                      || (view.CurrentApp is not null && _dockView.HoveredApp == view.CurrentApp);
+        if (inside) { _previewLeaveAt = 0; return; }
+        if (_previewLeaveAt == 0) { _previewLeaveAt = t + 380; return; }
+        if (t >= _previewLeaveAt)
+        {
+            _previewByHover = false;
+            _previewLeaveAt = 0;
+            CloseAllExcept(null);
+        }
     }
 
     public static void ShowMenuAboveDock(List<MenuItem> items, int anchorX)

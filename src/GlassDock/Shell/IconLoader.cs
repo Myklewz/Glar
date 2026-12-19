@@ -61,11 +61,14 @@ internal sealed class IconLoader : IDisposable
 
     private static IconImage? Load(string source, int size)
     {
-        var item = ShellInterop.CreateItem(source);
+        // "thumb:" + path asks for the file's thumbnail (a photo's picture), else its icon.
+        bool thumb = source.StartsWith("thumb:", StringComparison.Ordinal);
+        var item = ShellInterop.CreateItem(thumb ? source[6..] : source);
         try
         {
             if (item is not IShellItemImageFactory factory) return null;
-            int hr = factory.GetImage(new Native.SIZE(size, size), ShellInterop.SIIGBF_ICONONLY | ShellInterop.SIIGBF_BIGGERSIZEOK, out nint hbmp);
+            int flags = thumb ? ShellInterop.SIIGBF_BIGGERSIZEOK : ShellInterop.SIIGBF_ICONONLY | ShellInterop.SIIGBF_BIGGERSIZEOK;
+            int hr = factory.GetImage(new Native.SIZE(size, size), flags, out nint hbmp);
             if (hr != 0 || hbmp == 0) return null;
             try
             {
