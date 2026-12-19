@@ -752,7 +752,7 @@ internal sealed class PreviewView : PopupView
         if (button == MouseButton.Left)
         {
             App.ClosePopups();
-            w.Activate();
+            if (!(Native.IsIconic(w.Handle) && App.GenieRestore(w))) w.Activate();
         }
     }
 }
@@ -761,9 +761,11 @@ internal sealed class PreviewView : PopupView
 
 internal sealed class SettingsView : PopupView
 {
-    private const float Wd = 520, Pad = 24, RowH = 42, TitleH = 64;
+    // Two columns, General and Look, so it fits on any screen.
+    private const float ColW = 470, ColGap = 28, Pad = 24, RowH = 44, TitleH = 64, SectionH = 30;
+    private const float Wd = 2 * ColW + ColGap + 2 * Pad;
     private enum RowKind { Language, Toggle, Slider, Button, Choice }
-    private sealed record Row(string Key, RowKind Kind, string Label, string? Hint = null);
+    private sealed record Row(string Key, RowKind Kind, string Label, string? Hint = null, int Col = 0);
 
     private readonly Dictionary<string, Smooth> _anim = new();
     private string? _pressed;
@@ -777,21 +779,34 @@ internal sealed class SettingsView : PopupView
         new("winkey", RowKind.Toggle, L.T("win.key")),
         new("tray", RowKind.Toggle, L.T("host.tray"), L.T("restart.needed")),
         new("capture", RowKind.Toggle, L.T("capture.visible"), L.T("capture.hint")),
-        new("icons", RowKind.Slider, L.T("icon.size")),
-        new("magnify", RowKind.Slider, L.T("magnify")),
-        new("autohide", RowKind.Choice, L.T("autohide")),
-        new("glass", RowKind.Choice, L.T("glass.style")),
-        new("living", RowKind.Toggle, L.T("living"), L.T("living.hint")),
         new("monitor", RowKind.Choice, L.T("monitor")),
-        new("refraction", RowKind.Slider, L.T("refraction")),
-        new("advanced", RowKind.Button, L.T("advanced.look")),
+        new("autohide", RowKind.Choice, L.T("autohide")),
         new("updates", RowKind.Button, L.T("updates"), UpdateHint()),
+        new("icons", RowKind.Slider, L.T("icon.size"), Col: 1),
+        new("magnify", RowKind.Slider, L.T("magnify"), Col: 1),
+        new("glass", RowKind.Choice, L.T("glass.style"), Col: 1),
+        new("living", RowKind.Toggle, L.T("living"), L.T("living.hint"), Col: 1),
+        new("genie", RowKind.Toggle, L.T("genie"), L.T("genie.hint"), Col: 1),
+        new("refraction", RowKind.Slider, L.T("refraction"), Col: 1),
+        new("advanced", RowKind.Button, L.T("advanced.look"), Col: 1),
     ];
 
     public override float CornerRadius => 26;
-    public override Vector2 Measure() => new(Wd, TitleH + Rows.Count * RowH + 56);
+    public override Vector2 Measure()
+    {
+        var rows = Rows;
+        int most = Math.Max(rows.Count(r => r.Col == 0), rows.Count(r => r.Col == 1));
+        return new(Wd, TitleH + SectionH + most * RowH + 56);
+    }
 
-    private RectF RowRect(int i) => new(G.X + Pad - 8, G.Y + TitleH + i * RowH, G.W - 2 * Pad + 16, RowH - 4);
+    private RectF RowRect(int i)
+    {
+        var rows = Rows;
+        int col = rows[i].Col;
+        int idx = rows.Take(i).Count(r => r.Col == col);
+        float x = G.X + Pad + col * (ColW + ColGap);
+        return new(x - 8, G.Y + TitleH + SectionH + idx * RowH, ColW + 16, RowH - 4);
+    }
     private RectF CloseRect => new(G.Right - Pad - 28, G.Y + 18, 34, 32);
     private RectF ControlRect(int i, RowKind kind)
     {
@@ -825,6 +840,7 @@ internal sealed class SettingsView : PopupView
         "tray" => App.Settings.HostTrayIcons,
         "capture" => App.Settings.VisibleInCapture,
         "living" => App.Settings.LivingGlass,
+        "genie" => App.Settings.GenieMinimize,
         _ => false,
     };
 
@@ -861,11 +877,17 @@ internal sealed class SettingsView : PopupView
         dc.Glyph(Glyphs.Close, CloseRect, 11, dc.InkColor(0.85f));
 
         var rows = Rows;
+        for (int col = 0; col < 2; col++)
+        {
+            float x = G.X + Pad + col * (ColW + ColGap);
+            dc.Text(L.T(col == 0 ? "settings.general" : "settings.look").ToUpperInvariant(), new RectF(x + 2, G.Y + TitleH - 2, ColW, SectionH - 6),
+                11, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
+        }
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
             var r = RowRect(i);
-            if (i > 0) Ui.Divider(dc, r.X + 8, r.Right - 8, r.Y - 2);
+            if (i > 0 && rows[i - 1].Col == row.Col) Ui.Divider(dc, r.X + 8, r.Right - 8, r.Y - 2);
             bool clickable = row.Kind is RowKind.Toggle or RowKind.Button;
             if (clickable) Ui.HoverFill(dc, r, 12, Hover(r), _pressed == row.Key);
             float labelW = row.Kind == RowKind.Slider ? r.W - 230 : r.W - 200;
@@ -986,6 +1008,7 @@ internal sealed class SettingsView : PopupView
             case "tray": s.HostTrayIcons = !s.HostTrayIcons; break;
             case "capture": s.VisibleInCapture = !s.VisibleInCapture; break;
             case "living": s.LivingGlass = !s.LivingGlass; App.MarkAllDirty(); break;
+            case "genie": s.GenieMinimize = !s.GenieMinimize; break;
             case "updates":
                 if (Updater.State == Updater.UpdateState.Ready) App.RestartToUpdate();
                 else Updater.CheckAsync();

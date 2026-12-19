@@ -37,6 +37,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Vertex shader failed to compile" }
           & $fxc.FullName /nologo /T ps_4_0 /E PSMain /O3 /Fo NUL $src
           if ($LASTEXITCODE -ne 0) { throw "Pixel shader failed to compile" }
+          $genie = "src/GlassDock/Shaders/Genie.hlsl"
+          & $fxc.FullName /nologo /T vs_4_0 /E VSMain /O3 /Fo NUL $genie
+          if ($LASTEXITCODE -ne 0) { throw "Genie vertex shader failed to compile" }
+          & $fxc.FullName /nologo /T ps_4_0 /E PSMain /O3 /Fo NUL $genie
+          if ($LASTEXITCODE -ne 0) { throw "Genie pixel shader failed to compile" }
 
       - name: Work out the version
         run: |

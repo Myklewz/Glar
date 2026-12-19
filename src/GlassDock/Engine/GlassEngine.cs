@@ -28,7 +28,7 @@ namespace GlassDock;
 ///   4. DirectComposition shows the result, and fades and zooms it for open
 ///      and close animations.
 /// </summary>
-internal sealed class GlassEngine : IDisposable
+internal sealed partial class GlassEngine : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct GlassConstants // must match the cbuffer in Glass.hlsl
@@ -103,7 +103,7 @@ internal sealed class GlassEngine : IDisposable
             _device = device;
             _context = context;
         }
-        _capture = new DesktopCapture(_device, _context, output);
+        _capture = new DesktopCapture(_device, _context, output) { KeepPrevious = _genieEnabled };
 
         CreateShaders();
 
@@ -198,6 +198,7 @@ internal sealed class GlassEngine : IDisposable
     /// <summary>Throws everything away after a GPU error; the next frame rebuilds it.</summary>
     public void Reset()
     {
+        ReleaseGenie();
         foreach (var p in _panels) ReleasePanel(p);
         _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
         _wallpaper?.Dispose(); _wallpaper = null;

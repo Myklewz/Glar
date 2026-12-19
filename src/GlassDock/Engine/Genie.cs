@@ -1,0 +1,331 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Vortice;
+using Vortice.D3DCompiler;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+
+namespace GlassDock;
+
+/// <summary>
+/// The genie: a minimised window pours into its dock icon, and grows back out of it.
+///
+/// When a window starts to minimise, its picture is copied out of the screen capture the
+/// glass already runs (the frame just before it disappeared). A click-through overlay
+/// then draws that picture warped along a funnel: the bottom edge pinches toward the
+/// icon first, then the whole window slides down into it. Restoring from the dock plays
+/// the same thing backwards, and only then brings the real window back.
+/// </summary>
+internal sealed partial class GlassEngine
+{
+    private static string GenieSource
+    {
+        get
+        {
+            using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Genie.hlsl")
+                ?? throw new InvalidOperationException("Genie.hlsl is missing from the build.");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GenieConstants
+    {
+        public Vector4 Src, Dst;
+        public Vector2 SnapSize;
+        public float T, Alpha;
+    }
+
+    private sealed class GenieSnapshot : IDisposable
+    {
+        public required ID3D11Texture2D Texture;
+        public required ID3D11ShaderResourceView Srv;
+        public Native.RECT Rect; // screen px
+        public void Dispose() { Srv.Dispose(); Texture.Dispose(); }
+    }
+
+    private sealed class GenieRun
+    {
+        public required GenieSnapshot Snap;
+        public Native.RECT Icon;
+        public bool Restore;
+        public float Time, Duration;
+        public Action? Done;
+    }
+
+    private readonly Dictionary<nint, GenieSnapshot> _snaps = new();
+    private readonly List<nint> _snapOrder = new();
+    private GenieRun? _genie;
+    private nint _genieWindow;
+    private IDXGISwapChain1? _genieSwap;
+    private IDCompositionTarget? _genieTarget;
+    private IDCompositionVisual? _genieVisual;
+    private ID3D11VertexShader? _genieVs;
+    private ID3D11PixelShader? _geniePs;
+    private ID3D11Buffer? _genieConstants;
+    private int _genieW, _genieH;
+    private Native.RECT _genieRect;
+    private long _genieHideAt;
+    private bool _genieEnabled;
+
+    /// <summary>On: the capture keeps the frame before the latest, so a window's last picture is at hand.</summary>
+    public bool GenieEnabled
+    {
+        get => _genieEnabled;
+        set
+        {
+            _genieEnabled = value;
+            if (_capture is not null) _capture.KeepPrevious = value;
+            if (!value) DropGenieSnapshots();
+        }
+    }
+
+    public bool GenieBusy => _genie is not null;
+
+    /// <summary>Copies the window's picture from the last frame that still showed it.</summary>
+    public bool GenieCapture(nint hwnd, Native.RECT rect, uint eventTime)
+    {
+        if (!Ready || !_genieEnabled || StreamingMode || _capture is null) return false;
+        try
+        {
+            _capture.KeepPrevious = true;
+            var frame = _capture.FrameBefore(eventTime);
+            if (frame is null) return false;
+            var o = _capture.Bounds;
+            var fd = frame.Description;
+            int l = Math.Clamp(rect.Left - o.Left, 0, (int)fd.Width), t = Math.Clamp(rect.Top - o.Top, 0, (int)fd.Height);
+            int r = Math.Clamp(rect.Right - o.Left, 0, (int)fd.Width), b = Math.Clamp(rect.Bottom - o.Top, 0, (int)fd.Height);
+            if (r - l < 16 || b - t < 16) return false;
+
+            var tex = _device!.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)(r - l),
+                Height = (uint)(b - t),
+                MipLevels = 0,
+                ArraySize = 1,
+                Format = fd.Format,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+                MiscFlags = ResourceOptionFlags.GenerateMips,
+            });
+            _context!.CopySubresourceRegion(tex, 0, 0, 0, 0, frame, 0, new Box(l, t, 0, r, b, 1));
+            var srv = _device.CreateShaderResourceView(tex);
+            _context.GenerateMips(srv);
+
+            if (_snaps.Remove(hwnd, out var old) && !IsRunning(old)) old.Dispose();
+            _snapOrder.Remove(hwnd);
+            _snaps[hwnd] = new GenieSnapshot { Texture = tex, Srv = srv, Rect = new Native.RECT(l + o.Left, t + o.Top, r + o.Left, b + o.Top) };
+            _snapOrder.Add(hwnd);
+            // A few pictures at most: each one is a full window.
+            while (_snapOrder.Count > 3)
+            {
+                nint oldest = _snapOrder[0];
+                _snapOrder.RemoveAt(0);
+                if (_snaps.Remove(oldest, out var s) && !IsRunning(s)) s.Dispose();
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Genie capture failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private bool IsRunning(GenieSnapshot s) => _genie is not null && ReferenceEquals(_genie.Snap, s);
+
+    public bool GenieHasSnapshot(nint hwnd) => _snaps.ContainsKey(hwnd);
+
+    /// <summary>The window came back some other way (Alt+Tab, the taskbar…): its picture is stale.</summary>
+    public void GenieForget(nint hwnd)
+    {
+        if (_snaps.Remove(hwnd, out var s) && !IsRunning(s)) s.Dispose();
+        _snapOrder.Remove(hwnd);
+    }
+
+    /// <summary>Plays the genie into the icon (or, with restore, out of it, calling done at the end).</summary>
+    public bool GenieStart(nint hwnd, Native.RECT icon, bool restore, Action? done)
+    {
+        if (!Ready || !_snaps.TryGetValue(hwnd, out var snap)) return false;
+        if (_genie is not null) FinishGenie(); // one at a time: the previous one ends at once
+        _genie = new GenieRun { Snap = snap, Icon = icon, Restore = restore, Duration = restore ? 0.42f : 0.5f, Done = done };
+        if (restore)
+        {
+            // Its picture goes with it: the next minimise takes a fresh one.
+            _snaps.Remove(hwnd);
+            _snapOrder.Remove(hwnd);
+        }
+        var s = snap.Rect;
+        _genieRect = new Native.RECT(Math.Min(s.Left, icon.Left) - 4, Math.Min(s.Top, icon.Top) - 4,
+            Math.Max(s.Right, icon.Right) + 4, Math.Max(s.Bottom, icon.Bottom) + 4);
+        _genieHideAt = 0;
+        return true;
+    }
+
+    /// <summary>Advances and draws the genie. True while it runs.</summary>
+    public bool GenieStep(float dt)
+    {
+        if (_genieHideAt != 0 && Environment.TickCount64 >= _genieHideAt)
+        {
+            _genieHideAt = 0;
+            if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
+        }
+        var run = _genie;
+        if (run is null) return _genieHideAt != 0;
+        try
+        {
+            run.Time += dt;
+            float k = Math.Clamp(run.Time / run.Duration, 0, 1);
+            float t = run.Restore ? 1 - k : k;
+            DrawGenie(run, t);
+            if (k >= 1) FinishGenie();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Genie failed: {ex.Message}");
+            FinishGenie();
+            if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
+        }
+        return true;
+    }
+
+    private void FinishGenie()
+    {
+        var run = _genie;
+        _genie = null;
+        if (run is null) return;
+        if (!_snaps.ContainsValue(run.Snap)) run.Snap.Dispose();
+        // The overlay stays a moment on its last frame, so the real window can appear under it
+        // (restore) without a blank frame in between.
+        _genieHideAt = Environment.TickCount64 + (run.Restore ? 70 : 0);
+        if (!run.Restore) { if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0); _genieHideAt = 0; }
+        try { run.Done?.Invoke(); } catch (Exception ex) { Log.Write($"Genie finish: {ex.Message}"); }
+    }
+
+    private void DrawGenie(GenieRun run, float t)
+    {
+        EnsureGenieResources();
+        var gr = _genieRect;
+        int w = Math.Max(1, gr.Right - gr.Left), h = Math.Max(1, gr.Bottom - gr.Top);
+        if (_genieSwap is null || w > _genieW || h > _genieH)
+        {
+            ReleaseGenieSurface();
+            _genieW = Math.Max(w, _genieW);
+            _genieH = Math.Max(h, _genieH);
+            _genieSwap = _factory!.CreateSwapChainForComposition(_device!, new SwapChainDescription1
+            {
+                Width = (uint)_genieW,
+                Height = (uint)_genieH,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                BufferUsage = Usage.RenderTargetOutput,
+                BufferCount = 2,
+                Scaling = Scaling.Stretch,
+                SwapEffect = SwapEffect.FlipSequential,
+                AlphaMode = Vortice.DXGI.AlphaMode.Premultiplied,
+            });
+            _dcomp!.CreateTargetForHwnd(_genieWindow, true, out _genieTarget).CheckError();
+            _dcomp.CreateVisual(out _genieVisual).CheckError();
+            _genieVisual.SetContent(_genieSwap).CheckError();
+            _genieTarget.SetRoot(_genieVisual).CheckError();
+            _dcomp.Commit();
+        }
+        // The overlay covers just the window and the icon, above everything (the dock included).
+        Native.SetWindowPos(_genieWindow, Native.HWND_TOPMOST, gr.Left, gr.Top, _genieW, _genieH,
+            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+
+        float ox = gr.Left, oy = gr.Top;
+        var s = run.Snap.Rect;
+        var ic = run.Icon;
+        var c = new GenieConstants
+        {
+            Src = new Vector4(s.Left - ox, s.Top - oy, s.Right - ox, s.Bottom - oy),
+            Dst = new Vector4(ic.Left - ox, ic.Top - oy, ic.Right - ox, ic.Bottom - oy),
+            SnapSize = new Vector2(s.Right - s.Left, s.Bottom - s.Top),
+            T = t,
+            Alpha = 1 - SmoothStep(0.82f, 1f, t),
+        };
+
+        using var back = _genieSwap.GetBuffer<ID3D11Texture2D>(0);
+        using var rtv = _device!.CreateRenderTargetView(back);
+        var ctx = _context!;
+        ctx.ClearRenderTargetView(rtv, new Color4(0, 0, 0, 0));
+        ctx.OMSetRenderTargets(rtv);
+        ctx.OMSetBlendState(null);
+        ctx.RSSetViewport(new Viewport(0, 0, _genieW, _genieH));
+        ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        ctx.IASetInputLayout(null);
+        ctx.VSSetShader(_genieVs);
+        ctx.PSSetShader(_geniePs);
+        ctx.UpdateSubresource(in c, _genieConstants!);
+        ctx.PSSetConstantBuffer(0, _genieConstants!);
+        ctx.PSSetShaderResource(0, run.Snap.Srv);
+        ctx.PSSetSampler(0, _sampler!);
+        ctx.Draw(3, 0);
+        ctx.PSSetShaderResource(0, null!);
+        ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
+        _genieSwap.Present(0, PresentFlags.None);
+    }
+
+    private static float SmoothStep(float a, float b, float x)
+    {
+        float k = Math.Clamp((x - a) / (b - a), 0, 1);
+        return k * k * (3 - 2 * k);
+    }
+
+    private void EnsureGenieResources()
+    {
+        if (_genieVs is null)
+        {
+            _genieVs = _device!.CreateVertexShader(Compiler.Compile(GenieSource, "VSMain", "Genie.hlsl", "vs_4_0", ShaderFlags.OptimizationLevel3).Span);
+            _geniePs = _device.CreatePixelShader(Compiler.Compile(GenieSource, "PSMain", "Genie.hlsl", "ps_4_0", ShaderFlags.OptimizationLevel3).Span);
+            _genieConstants = _device.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<GenieConstants>(), BindFlags.ConstantBuffer, ResourceUsage.Default));
+        }
+        if (_genieWindow == 0)
+        {
+            nint instance = Native.GetModuleHandleW(null);
+            _genieWindow = Native.CreateWindowExW(
+                Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_NOREDIRECTIONBITMAP
+                | Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT,
+                "GlassDock.Visual", "Glass Dock Genie", Native.WS_POPUP, 0, 0, 1, 1, 0, 0, instance, 0);
+            if (_genieWindow == 0) throw new InvalidOperationException("Could not create the genie window.");
+            Native.SetLayeredWindowAttributes(_genieWindow, 0, 255, Native.LWA_ALPHA);
+            Native.SetWindowDisplayAffinity(_genieWindow, Native.WDA_EXCLUDEFROMCAPTURE);
+        }
+    }
+
+    private void ReleaseGenieSurface()
+    {
+        _genieVisual?.Dispose(); _genieVisual = null;
+        _genieTarget?.Dispose(); _genieTarget = null;
+        _genieSwap?.Dispose(); _genieSwap = null;
+        _genieW = _genieH = 0;
+    }
+
+    private void DropGenieSnapshots()
+    {
+        foreach (var s in _snaps.Values) if (!IsRunning(s)) s.Dispose();
+        _snaps.Clear();
+        _snapOrder.Clear();
+    }
+
+    /// <summary>Called from Reset: everything GPU-side goes; the window stays.</summary>
+    private void ReleaseGenie()
+    {
+        var run = _genie;
+        DropGenieSnapshots(); // skips the running one…
+        _genie = null;
+        run?.Snap.Dispose();  // …which goes here
+        ReleaseGenieSurface();
+        _genieVs?.Dispose(); _genieVs = null;
+        _geniePs?.Dispose(); _geniePs = null;
+        _genieConstants?.Dispose(); _genieConstants = null;
+        if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
+        _genieHideAt = 0;
+    }
+}

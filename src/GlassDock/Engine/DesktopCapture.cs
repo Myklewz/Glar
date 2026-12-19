@@ -34,6 +34,22 @@ internal sealed class DesktopCapture : IDisposable
 
     public bool HasImage { get; private set; }
 
+    /// <summary>Keep the frame before the latest too (the genie needs a window's last picture).</summary>
+    public bool KeepPrevious;
+    public ID3D11Texture2D? Previous { get; private set; }
+    /// <summary>TickCount64 when the latest frame was copied.</summary>
+    public long LatestTick { get; private set; }
+
+    /// <summary>
+    /// The newest frame taken before <paramref name="eventTime"/> (GetTickCount ms): a window
+    /// that just minimised is still in it.
+    /// </summary>
+    public ID3D11Texture2D? FrameBefore(uint eventTime)
+    {
+        if (Previous is not null && (int)((uint)LatestTick - eventTime) >= 0) return Previous;
+        return Desktop;
+    }
+
     // What changed on screen since the panels last looked (output-local px). The dock
     // only needs a new frame when something changes behind it, not anywhere on screen.
     private readonly List<RawRect> _dirty = new();
@@ -200,7 +216,23 @@ internal sealed class DesktopCapture : IDisposable
             _retryDelay = 125;
             using var frame = resource.QueryInterface<ID3D11Texture2D>();
             EnsureDesktopTexture(frame.Description);
+            if (KeepPrevious)
+            {
+                var fd = frame.Description;
+                if (Previous is null || Previous.Description.Width != fd.Width || Previous.Description.Height != fd.Height || Previous.Description.Format != fd.Format)
+                {
+                    Previous?.Dispose();
+                    Previous = CreateFrameTexture(fd);
+                }
+                (Desktop, Previous) = (Previous, Desktop);
+            }
+            else if (Previous is not null)
+            {
+                Previous.Dispose();
+                Previous = null;
+            }
             _context.CopyResource(Desktop!, frame);
+            LatestTick = Environment.TickCount64;
             HasImage = true;
             CollectChanges(info);
             return CaptureResult.NewImage;
@@ -224,7 +256,12 @@ internal sealed class DesktopCapture : IDisposable
             Desktop.Dispose();
         }
 
-        Desktop = _device.CreateTexture2D(new Texture2DDescription
+        Desktop = CreateFrameTexture(frameDesc);
+    }
+
+    private ID3D11Texture2D CreateFrameTexture(Texture2DDescription frameDesc)
+    {
+        return _device.CreateTexture2D(new Texture2DDescription
         {
             Width = frameDesc.Width,
             Height = frameDesc.Height,
@@ -245,6 +282,8 @@ internal sealed class DesktopCapture : IDisposable
         _duplication = null;
         Desktop?.Dispose();
         Desktop = null;
+        Previous?.Dispose();
+        Previous = null;
         _output.Dispose();
     }
 }

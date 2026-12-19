@@ -111,6 +111,8 @@ internal sealed class AppSettings
     /// <summary>App ids (AppsFolder parsing names, or "exe:" + path) pinned to the dock, in order.</summary>
     public List<string> Pinned { get; set; } = [];
     public bool PinsInitialized { get; set; }
+    /// <summary>Minimised windows pour into their dock icon (Windows' own minimise animation is off meanwhile).</summary>
+    public bool GenieMinimize { get; set; } = true;
     /// <summary>"follow": push the mouse to the bottom of another monitor and the dock moves there. "primary": main monitor only.</summary>
     public string DockMonitor { get; set; } = "follow";
     /// <summary>The glass reacts: a lens and light under the mouse, ripples on click, icon colours in the glass.</summary>

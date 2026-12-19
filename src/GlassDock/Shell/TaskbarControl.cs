@@ -100,6 +100,8 @@ internal static class TaskbarControl
     /// <summary>Shows the taskbar again and puts its auto-hide setting back.</summary>
     public static void Restore()
     {
+        // Every way out (quit, crash watchdog, --restore-taskbar, uninstall) passes here.
+        MinimizeAnimation.Restore();
         foreach (var t in FindTaskbars()) Native.ShowWindow(t, Native.SW_SHOWNOACTIVATE);
         nint tb = PrimaryTaskbar();
         if (tb == 0) return;

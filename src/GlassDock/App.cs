@@ -117,11 +117,13 @@ internal sealed class App : IDisposable
         _windows.Refresh();
         _status.Start();
 
-        if (_settings.ReplaceTaskbar)
-        {
-            TaskbarControl.StartWatchdog();
-            TaskbarControl.Enforce();
-        }
+        if (_settings.ReplaceTaskbar || _settings.GenieMinimize) TaskbarControl.StartWatchdog();
+        if (_settings.ReplaceTaskbar) TaskbarControl.Enforce();
+        ApplyGenie();
+        // Minimise events, for the genie. Out of context: delivered through this thread's messages.
+        _winEventProc = OnWinEvent;
+        _winEventHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZESTART + 1, 0, _winEventProc, 0, 0,
+            Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
         if (_settings.HostTrayIcons)
         {
             try
@@ -324,6 +326,7 @@ internal sealed class App : IDisposable
             Engine.UpdateComposition(p);
         }
         if (screenChanged) Engine.ClearCaptureChanges();
+        animating |= Engine.GenieStep(dt);
         Engine.Commit();
 
         return animating;
@@ -718,6 +721,99 @@ internal sealed class App : IDisposable
             OnDisplayChanged();
             _revealed = true; // it arrives showing, even over a maximised window
         }
+    }
+
+    // ------------------------------------------------------------------ genie
+
+    private Native.WinEventProc? _winEventProc;
+    private nint _winEventHook;
+    private nint _genieRestoring;
+
+    private void ApplyGenie()
+    {
+        bool on = _settings.GenieMinimize;
+        Engine.GenieEnabled = on;
+        if (on) MinimizeAnimation.Disable();
+        else MinimizeAnimation.Restore();
+    }
+
+    private void OnWinEvent(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || hwnd == 0) return;
+        try
+        {
+            if (ev == Native.EVENT_SYSTEM_MINIMIZESTART) OnMinimizeStart(hwnd, time);
+            else if (hwnd != _genieRestoring) Engine.GenieForget(hwnd); // restored some other way
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Minimise event: {ex.Message}");
+        }
+    }
+
+    /// <summary>A window is minimising: catch its picture and pour it into its dock icon.</summary>
+    private void OnMinimizeStart(nint hwnd, uint time)
+    {
+        if (!_settings.GenieMinimize || _fullscreen || !Engine.Ready) return;
+        var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
+        var app = w?.App ?? _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), Native.GetProcessPath(GetPid(hwnd))?.ToLowerInvariant());
+        if (!WindowRestoreRect(hwnd, out var rect)) return;
+        if (!Engine.GenieCapture(hwnd, rect, time)) return;
+        var icon = GenieTarget(app);
+        Engine.GenieStart(hwnd, icon, restore: false, () => _dockView.Receive(app));
+    }
+
+    private static uint GetPid(nint hwnd)
+    {
+        Native.GetWindowThreadProcessId(hwnd, out uint pid);
+        return pid;
+    }
+
+    /// <summary>The app's icon on the dock, or the middle of the dock if it isn't there.</summary>
+    private Native.RECT GenieTarget(AppEntry app)
+    {
+        if (_dockView.IconScreenRect(app, out var r)) return r;
+        int cx = (_dock.Bounds.Left + _dock.Bounds.Right) / 2, s = (int)(40 * Scale);
+        int bottom = _monitor.Bottom - (int)(12 * Scale);
+        return new Native.RECT(cx - s / 2, bottom - s, cx + s / 2, bottom);
+    }
+
+    /// <summary>Where the window sits when shown (its maximised or normal rectangle), without the invisible resize border.</summary>
+    private bool WindowRestoreRect(nint hwnd, out Native.RECT rect)
+    {
+        rect = default;
+        var wp = new Native.WINDOWPLACEMENT { length = (uint)Marshal.SizeOf<Native.WINDOWPLACEMENT>() };
+        if (!Native.GetWindowPlacement(hwnd, ref wp)) return false;
+        if ((wp.flags & Native.WPF_RESTORETOMAXIMIZED) != 0)
+        {
+            var mi = Native.GetMonitorInfo(Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONEAREST));
+            rect = mi.rcWork;
+        }
+        else
+        {
+            var r = wp.rcNormalPosition;
+            int b = (int)Math.Round(7 * Scale); // Windows 10/11's invisible resize border
+            rect = new Native.RECT(r.Left + b, r.Top, r.Right - b, r.Bottom - b);
+        }
+        return rect.Right - rect.Left > 40 && rect.Bottom - rect.Top > 40;
+    }
+
+    /// <summary>
+    /// Brings a minimised window back out of its icon with the genie (true), or returns
+    /// false so the caller restores it the plain way.
+    /// </summary>
+    public static bool GenieRestore(TrackedWindow w)
+    {
+        var app = Current;
+        if (!app._settings.GenieMinimize || app._fullscreen || !app.Engine.GenieHasSnapshot(w.Handle)) return false;
+        app._genieRestoring = w.Handle;
+        bool ok = app.Engine.GenieStart(w.Handle, app.GenieTarget(w.App), restore: true, () =>
+        {
+            w.Activate();
+            app._genieRestoring = 0;
+        });
+        if (!ok) app._genieRestoring = 0;
+        return ok;
     }
 
     private const int HSHELL_GETMINRECT = 5;
@@ -1141,6 +1237,7 @@ internal sealed class App : IDisposable
         else TaskbarControl.Restore();
         if (app._hooks is not null) app._hooks.InterceptWinKey = s.WinKeyOpensLauncher && !app._fullscreen;
         if (s.VisibleInCapture != app.Engine.StreamingMode) app.ApplyCaptureMode();
+        app.ApplyGenie();
         app.LayoutDock();
         MarkAllDirty();
         if (before != L.Current) Log.Write($"Language: {L.Current}");
@@ -1239,6 +1336,8 @@ internal sealed class App : IDisposable
         _hooks?.Dispose();
         _tray?.Dispose();
         if (_settings.ReplaceTaskbar) TaskbarControl.Restore();
+        if (_winEventHook != 0) Native.UnhookWinEvent(_winEventHook);
+        MinimizeAnimation.Restore();
         Native.UnregisterHotKey(_hwnd, HotkeyScreenshot);
         Native.DeregisterShellHookWindow(_hwnd);
     }
