@@ -12,6 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Glar.ico</ApplicationIcon>
     <AssemblyName>Glar</AssemblyName>
     <RootNamespace>Glar</RootNamespace>
     <VersionPrefix>1.1.0</VersionPrefix>
