@@ -115,7 +115,6 @@ Installing is per user and needs no administrator rights. Glar goes to `%LOCALAP
 Windows, and appears in *Settings › Apps › Installed apps*, where it can be uninstalled. It keeps itself up to date
 from the releases page. Uninstalling restores the Windows taskbar and minimise animation exactly as they were.
 
-If you used Glar under its old name, Glass Dock, your settings and installation are carried over on the first start.
 
 ## Shortcuts
 

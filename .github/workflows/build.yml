@@ -72,8 +72,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        # Copies from before the rename (Glass Dock) look for GlassDock.exe: the same program
-        # is attached under that name too, so they update themselves into Glar.
-        run: |
-          Copy-Item out/Glar.exe out/GlassDock.exe
-          gh release create $env:GITHUB_REF_NAME out/Glar.exe out/GlassDock.exe --title "Glar $($env:GITHUB_REF_NAME.TrimStart('v'))" --generate-notes
+        run: gh release create $env:GITHUB_REF_NAME out/Glar.exe --title "Glar $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file .github/release-notes.md
