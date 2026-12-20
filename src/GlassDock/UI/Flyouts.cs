@@ -761,64 +761,112 @@ internal sealed class PreviewView : PopupView
 
 internal sealed class SettingsView : PopupView
 {
-    // Two columns, General and Look, so it fits on any screen.
-    private const float ColW = 470, ColGap = 28, Pad = 24, RowH = 44, TitleH = 64, SectionH = 30;
+    // Two columns, General and Look. Each starts with on/off tiles (like the Background
+    // apps tiles), then a card with the pickers and sliders.
+    private const float ColW = 470, ColGap = 26, Pad = 24, TitleH = 60, SectionH = 28;
+    private const float TileGap = 10, TileH = 96, CardPad = 6, RowInline = 52, RowStacked = 78, RowSlider = 66, FooterH = 44;
     private const float Wd = 2 * ColW + ColGap + 2 * Pad;
-    private enum RowKind { Language, Toggle, Slider, Button, Choice }
-    private sealed record Row(string Key, RowKind Kind, string Label, string? Hint = null, int Col = 0);
+    private static float TileW => (ColW - 2 * TileGap) / 3;
+
+    private enum Kind { Toggle, Action, Language, Segments, Slider }
+    private sealed record Elem(string Key, Kind Kind, RectF Rect, string Label, string? Glyph = null, string? Hint = null, string[]? Options = null);
 
     private readonly Dictionary<string, Smooth> _anim = new();
     private string? _pressed;
     private string? _dragging;
 
-    private static List<Row> Rows =>
-    [
-        new("language", RowKind.Language, L.T("language")),
-        new("startup", RowKind.Toggle, L.T("start.with.windows")),
-        new("taskbar", RowKind.Toggle, L.T("replace.taskbar")),
-        new("winkey", RowKind.Toggle, L.T("win.key")),
-        new("tray", RowKind.Toggle, L.T("host.tray"), L.T("restart.needed")),
-        new("capture", RowKind.Toggle, L.T("capture.visible"), L.T("capture.hint")),
-        new("monitor", RowKind.Choice, L.T("monitor")),
-        new("autohide", RowKind.Choice, L.T("autohide")),
-        new("updates", RowKind.Button, L.T("updates"), UpdateHint()),
-        new("icons", RowKind.Slider, L.T("icon.size"), Col: 1),
-        new("magnify", RowKind.Slider, L.T("magnify"), Col: 1),
-        new("glass", RowKind.Choice, L.T("glass.style"), Col: 1),
-        new("living", RowKind.Toggle, L.T("living"), L.T("living.hint"), Col: 1),
-        new("genie", RowKind.Toggle, L.T("genie"), L.T("genie.hint"), Col: 1),
-        new("refraction", RowKind.Slider, L.T("refraction"), Col: 1),
-        new("advanced", RowKind.Button, L.T("advanced.look"), Col: 1),
-    ];
+    private static string[] Tiles(int col) => col == 0
+        ? ["startup", "taskbar", "winkey", "tray", "capture", "updates"]
+        : ["living", "genie", "advanced"];
+
+    private static string[] CardRows(int col) => col == 0
+        ? ["language", "monitor", "autohide"]
+        : ["glass", "icons", "magnify", "refraction"];
+
+    private static (string Label, string Glyph, string? Hint, Kind Kind) TileInfo(string key) => key switch
+    {
+        "startup" => (L.T("start.with.windows"), Glyphs.Power, null, Kind.Toggle),
+        "taskbar" => (L.T("replace.taskbar"), Glyphs.Apps, null, Kind.Toggle),
+        "winkey" => (L.T("win.key"), Glyphs.Search, null, Kind.Toggle),
+        "tray" => (L.T("host.tray"), Glyphs.More, L.T("restart.needed"), Kind.Toggle),
+        "capture" => (L.T("capture.visible"), Glyphs.Camera, L.T("capture.hint"), Kind.Toggle),
+        "updates" => (L.T("updates"), Glyphs.Restart, UpdateHint(), Kind.Action),
+        "living" => (L.T("living"), Glyphs.Color, L.T("living.hint"), Kind.Toggle),
+        "genie" => (L.T("genie"), Glyphs.Genie, L.T("genie.hint"), Kind.Toggle),
+        _ => (L.T("advanced.look").TrimEnd('…', '.'), Glyphs.Settings, null, Kind.Action),
+    };
+
+    private static float RowHeight(string key) => key switch
+    {
+        "language" => RowInline,
+        "monitor" or "autohide" or "glass" => RowStacked,
+        _ => RowSlider,
+    };
+
+    private static float ColumnHeight(int col)
+    {
+        int tileRows = (int)Math.Ceiling(Tiles(col).Length / 3.0);
+        return SectionH + tileRows * (TileH + TileGap) + 2 * CardPad + CardRows(col).Sum(RowHeight);
+    }
 
     public override float CornerRadius => 26;
-    public override Vector2 Measure()
+    public override Vector2 Measure() => new(Wd, TitleH + Math.Max(ColumnHeight(0), ColumnHeight(1)) + FooterH + 8);
+
+    private RectF CloseRect => new(G.Right - Pad - 30, G.Y + 16, 34, 32);
+
+    /// <summary>Where everything is, worked out from the glass rectangle.</summary>
+    private List<Elem> Layout()
     {
-        var rows = Rows;
-        int most = Math.Max(rows.Count(r => r.Col == 0), rows.Count(r => r.Col == 1));
-        return new(Wd, TitleH + SectionH + most * RowH + 56);
+        var list = new List<Elem>();
+        for (int col = 0; col < 2; col++)
+        {
+            float x = G.X + Pad + col * (ColW + ColGap);
+            float y = G.Y + TitleH + SectionH;
+            var tiles = Tiles(col);
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                var (label, glyph, hint, kind) = TileInfo(tiles[i]);
+                var r = new RectF(x + (i % 3) * (TileW + TileGap), y + (i / 3) * (TileH + TileGap), TileW, TileH);
+                list.Add(new Elem(tiles[i], kind, r, label, glyph, hint));
+            }
+            y += (int)Math.Ceiling(tiles.Length / 3.0) * (TileH + TileGap) + CardPad;
+            foreach (var key in CardRows(col))
+            {
+                float h = RowHeight(key);
+                var r = new RectF(x, y, ColW, h);
+                list.Add(key switch
+                {
+                    "language" => new Elem(key, Kind.Language, r, L.T("language"), Glyphs.Globe),
+                    "monitor" => new Elem(key, Kind.Segments, r, L.T("monitor"), Glyphs.Monitor, Options: ["monitor.follow", "monitor.primary"]),
+                    "autohide" => new Elem(key, Kind.Segments, r, L.T("autohide"), Glyphs.Apps, Options: AutoHideModes.Select(m => "autohide." + m).ToArray()),
+                    "glass" => new Elem(key, Kind.Segments, r, L.T("glass.style"), Glyphs.Color, Options: GlassStyles.Select(g => g.Key).ToArray()),
+                    "icons" => new Elem(key, Kind.Slider, r, L.T("icon.size")),
+                    "magnify" => new Elem(key, Kind.Slider, r, L.T("magnify")),
+                    _ => new Elem(key, Kind.Slider, r, L.T("refraction")),
+                });
+                y += h;
+            }
+        }
+        return list;
     }
 
-    private RectF RowRect(int i)
+    private static RectF CardRect(List<Elem> els, int col)
     {
-        var rows = Rows;
-        int col = rows[i].Col;
-        int idx = rows.Take(i).Count(r => r.Col == col);
-        float x = G.X + Pad + col * (ColW + ColGap);
-        return new(x - 8, G.Y + TitleH + SectionH + idx * RowH, ColW + 16, RowH - 4);
+        var rows = els.Where(e => e.Kind is Kind.Language or Kind.Segments or Kind.Slider && CardRows(col).Contains(e.Key)).ToList();
+        float top = rows.Min(e => e.Rect.Y) - CardPad, bottom = rows.Max(e => e.Rect.Bottom) + CardPad;
+        return new RectF(rows[0].Rect.X, top, ColW, bottom - top);
     }
-    private RectF CloseRect => new(G.Right - Pad - 28, G.Y + 18, 34, 32);
-    private RectF ControlRect(int i, RowKind kind)
+
+    // Pieces of a card row.
+    private static RectF SegmentsRect(RectF r) => new(r.X + 12, r.Y + 34, r.W - 24, 34);
+    private static RectF SegmentRect(RectF r, int i, int n)
     {
-        var r = RowRect(i);
-        return kind switch
-        {
-            RowKind.Toggle => new RectF(r.Right - 12 - 46, r.CenterY - 12, 46, 24),
-            RowKind.Slider => new RectF(r.Right - 16 - 190, r.Y, 190, r.H),
-            RowKind.Language or RowKind.Choice => new RectF(r.Right - 8 - 190, r.Y + 6, 190, r.H - 12),
-            _ => new RectF(r.Right - 8 - 44, r.Y + 6, 44, r.H - 12),
-        };
+        var s = SegmentsRect(r).Inflate(-3);
+        float w = s.W / n;
+        return new RectF(s.X + i * w, s.Y, w, s.H);
     }
+    private static RectF SliderTrack(RectF r) => new(r.X + 22, r.Y + 34, r.W - 44, 24);
+    private static RectF LanguageRect(RectF r) => new(r.Right - 12 - 200, r.Y + 9, 200, r.H - 18);
 
     private static string UpdateHint() => Updater.State switch
     {
@@ -852,6 +900,22 @@ internal sealed class SettingsView : PopupView
         _ => 0,
     };
 
+    private static string SliderText(string key) => key switch
+    {
+        "icons" => $"{App.Settings.IconSizeDip:0}",
+        "magnify" => $"{App.Settings.MagnifyPercent:0} %",
+        "refraction" => $"{App.Look.Refraction:0.0}",
+        _ => "",
+    };
+
+    private static int SegmentValue(string key) => key switch
+    {
+        "monitor" => App.Settings.DockMonitor == "follow" ? 0 : 1,
+        "autohide" => Math.Max(0, Array.IndexOf(AutoHideModes, App.Settings.AutoHide)),
+        "glass" => CurrentStyle(),
+        _ => -1,
+    };
+
     public override bool Update(float dt)
     {
         bool moving = false;
@@ -860,109 +924,168 @@ internal sealed class SettingsView : PopupView
             _shownUpdateState = Updater.State;
             Invalidate();
         }
-        foreach (var row in Rows.Where(r => r.Kind == RowKind.Toggle))
+        foreach (var key in Tiles(0).Concat(Tiles(1)))
         {
-            if (!_anim.TryGetValue(row.Key, out var a)) a = new Smooth(ToggleValue(row.Key) ? 1 : 0, 16);
-            a.Target = ToggleValue(row.Key) ? 1 : 0;
+            if (!_anim.TryGetValue(key, out var a)) a = new Smooth(ToggleValue(key) ? 1 : 0, 14);
+            a.Target = ToggleValue(key) ? 1 : 0;
             moving |= a.Step(dt);
-            _anim[row.Key] = a;
+            _anim[key] = a;
+        }
+        foreach (var key in new[] { "monitor", "autohide", "glass" })
+        {
+            float target = Math.Max(0, SegmentValue(key));
+            string k = "seg." + key;
+            if (!_anim.TryGetValue(k, out var a)) a = new Smooth(target, 18);
+            a.Target = target;
+            moving |= a.Step(dt);
+            _anim[k] = a;
         }
         return moving;
     }
 
+    private float Anim(string key) => _anim.TryGetValue(key, out var a) ? a.Value : 0;
+
     public override void Draw(DrawContext dc)
     {
-        dc.Text(L.T("glass.settings"), new RectF(G.X + Pad, G.Y + 14, G.W - 2 * Pad - 40, 40), 18, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
+        dc.Text(L.T("glass.settings"), new RectF(G.X + Pad + 2, G.Y + 12, G.W - 2 * Pad - 40, 40), 20, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
         Ui.HoverFill(dc, CloseRect, 10, Hover(CloseRect), _pressed == "close");
         dc.Glyph(Glyphs.Close, CloseRect, 11, dc.InkColor(0.85f));
 
-        var rows = Rows;
+        var els = Layout();
+        string? hint = null;
         for (int col = 0; col < 2; col++)
         {
             float x = G.X + Pad + col * (ColW + ColGap);
-            dc.Text(L.T(col == 0 ? "settings.general" : "settings.look").ToUpperInvariant(), new RectF(x + 2, G.Y + TitleH - 2, ColW, SectionH - 6),
+            dc.Text(L.T(col == 0 ? "settings.general" : "settings.look").ToUpperInvariant(), new RectF(x + 4, G.Y + TitleH - 2, ColW, SectionH - 6),
                 11, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
+            var card = CardRect(els, col);
+            dc.FillRound(card, 18, dc.InkColor(0.055f));
+            dc.StrokeRound(card.Inflate(-0.5f), 18, dc.InkColor(0.07f), 1f);
         }
-        for (int i = 0; i < rows.Count; i++)
+
+        foreach (var e in els)
         {
-            var row = rows[i];
-            var r = RowRect(i);
-            if (i > 0 && rows[i - 1].Col == row.Col) Ui.Divider(dc, r.X + 8, r.Right - 8, r.Y - 2);
-            bool clickable = row.Kind is RowKind.Toggle or RowKind.Button;
-            if (clickable) Ui.HoverFill(dc, r, 12, Hover(r), _pressed == row.Key);
-            float labelW = row.Kind == RowKind.Slider ? r.W - 230 : r.W - 200;
-            if (row.Hint is not null)
+            bool hover = Hover(e.Rect);
+            switch (e.Kind)
             {
-                dc.Text(row.Label, new RectF(r.X + 10, r.Y + 3, labelW, 24), 13.5f, dc.InkColor(0.93f));
-                dc.Text(row.Hint, new RectF(r.X + 10, r.Y + 24, labelW + 120, 18), 11, dc.InkColor(0.5f));
-            }
-            else
-            {
-                dc.Text(row.Label, new RectF(r.X + 10, r.Y, labelW, r.H), 13.5f, dc.InkColor(0.93f));
-            }
-            var ctl = ControlRect(i, row.Kind);
-            switch (row.Kind)
-            {
-                case RowKind.Toggle:
-                    Ui.Toggle(dc, ctl, ToggleValue(row.Key), _anim.TryGetValue(row.Key, out var a) ? a.Value : 0);
+                case Kind.Toggle:
+                case Kind.Action:
+                    DrawTile(dc, e, hover);
+                    if (hover) hint = e.Hint ?? e.Label;
                     break;
-                case RowKind.Slider:
-                    Ui.Slider(dc, ctl.Inflate(-10, 0), SliderValue(row.Key), Hover(ctl) || _dragging == row.Key);
-                    break;
-                case RowKind.Language:
-                case RowKind.Choice:
+                case Kind.Language:
                 {
-                    bool hover = Hover(ctl);
-                    dc.FillRound(ctl, 10, dc.InkColor(hover ? 0.14f : 0.08f));
-                    dc.Glyph(Glyphs.ChevronLeft, new RectF(ctl.X, ctl.Y, 30, ctl.H), 10, dc.InkColor(0.7f));
-                    dc.Glyph(Glyphs.ChevronRight, new RectF(ctl.Right - 30, ctl.Y, 30, ctl.H), 10, dc.InkColor(0.7f));
-                    string value = row.Kind == RowKind.Language ? L.LanguageName(App.Settings.Language) : ChoiceText(row.Key);
-                    dc.Text(value, ctl.Inflate(-30, 0), 13, dc.InkColor(0.95f), HAlign.Center);
+                    DrawRowLabel(dc, e, e.Rect.Y, e.Rect.H);
+                    var ctl = LanguageRect(e.Rect);
+                    bool over = Hover(ctl);
+                    dc.FillRound(ctl, 11, dc.InkColor(over ? 0.13f : 0.075f));
+                    dc.Glyph(Glyphs.ChevronLeft, new RectF(ctl.X, ctl.Y, 30, ctl.H), 9, dc.InkColor(0.7f));
+                    dc.Glyph(Glyphs.ChevronRight, new RectF(ctl.Right - 30, ctl.Y, 30, ctl.H), 9, dc.InkColor(0.7f));
+                    dc.Text(L.LanguageName(App.Settings.Language), ctl.Inflate(-30, 0), 13, dc.InkColor(0.95f), HAlign.Center, FontWeight.SemiBold);
                     break;
                 }
-                case RowKind.Button:
-                    dc.Glyph(Glyphs.Open, ctl, 14, dc.InkColor(0.8f));
+                case Kind.Segments:
+                    DrawRowLabel(dc, e, e.Rect.Y + 4, 28);
+                    DrawSegments(dc, e);
                     break;
+                case Kind.Slider:
+                {
+                    DrawRowLabel(dc, e, e.Rect.Y + 4, 28);
+                    dc.Text(SliderText(e.Key), new RectF(e.Rect.Right - 112, e.Rect.Y + 4, 96, 28), 12, dc.InkColor(0.55f), HAlign.Right);
+                    var track = SliderTrack(e.Rect);
+                    Ui.Slider(dc, track, SliderValue(e.Key), Hover(track.Inflate(0, 6)) || _dragging == e.Key);
+                    break;
+                }
             }
         }
+
+        // Card rows are split by hairlines.
+        for (int i = 1; i < els.Count; i++)
+        {
+            var a = els[i - 1];
+            var b = els[i];
+            bool rows = a.Kind is Kind.Language or Kind.Segments or Kind.Slider && b.Kind is Kind.Language or Kind.Segments or Kind.Slider;
+            if (rows && Math.Abs(a.Rect.X - b.Rect.X) < 1) Ui.Divider(dc, b.Rect.X + 16, b.Rect.Right - 16, b.Rect.Y);
+        }
+
+        // The footer explains the tile under the mouse; otherwise the version.
         var ver = typeof(App).Assembly.GetName().Version;
-        dc.Text($"Glass Dock {ver?.Major}.{ver?.Minor}.{ver?.Build}  ·  Ctrl+Alt+S = {L.T("screenshot")}",
-            new RectF(G.X + Pad, G.Bottom - 44, G.W - 2 * Pad, 30), 11, dc.InkColor(0.45f), HAlign.Center);
+        string footer = hint ?? $"Glass Dock {ver?.Major}.{ver?.Minor}.{ver?.Build}  ·  Ctrl+Alt+S = {L.T("screenshot")}";
+        dc.Text(footer, new RectF(G.X + Pad, G.Bottom - FooterH - 2, G.W - 2 * Pad, FooterH - 8), 11.5f, dc.InkColor(hint is null ? 0.45f : 0.7f), HAlign.Center);
     }
 
-    private (Row Row, int Index)? HitRow(Vector2 p)
+    private static void DrawRowLabel(DrawContext dc, Elem e, float y, float h)
     {
-        var rows = Rows;
-        for (int i = 0; i < rows.Count; i++) if (RowRect(i).Contains(p)) return (rows[i], i);
-        return null;
+        dc.Text(e.Label, new RectF(e.Rect.X + 18, y, e.Rect.W * 0.6f, h), 13.5f, dc.InkColor(0.93f), weight: FontWeight.SemiBold);
     }
+
+    private void DrawTile(DrawContext dc, Elem e, bool hover)
+    {
+        var r = e.Rect;
+        bool pressed = _pressed == e.Key && hover;
+        float on = e.Kind == Kind.Toggle ? Anim(e.Key) : 0;
+        dc.FillRound(r, 18, dc.InkColor(pressed ? 0.16f : hover ? 0.11f : 0.055f));
+        if (on > 0.01f) dc.FillRound(r, 18, Ui.WithAlpha(Ui.Accent, 0.16f * on));
+        dc.StrokeRound(r.Inflate(-0.5f), 18, hover ? dc.InkColor(0.14f) : Ui.WithAlpha(Ui.Accent, 0.35f * on), 1f);
+
+        // The icon disc fills with the accent colour when the tile is on.
+        var disc = new RectF(r.X + 12, r.Y + 12, 34, 34);
+        dc.FillRound(disc, 17, dc.InkColor(0.10f * (1 - on)));
+        if (on > 0.01f) dc.FillRound(disc, 17, Ui.WithAlpha(Ui.Accent, on));
+        var ink = on > 0.5f ? new Color4(1, 1, 1, 1) : dc.InkColor(0.85f);
+        dc.Glyph(e.Glyph ?? Glyphs.Settings, disc, 15, ink);
+        if (e.Kind == Kind.Action) dc.Glyph(Glyphs.Open, new RectF(r.Right - 34, r.Y + 12, 22, 22), 11, dc.InkColor(0.45f));
+
+        dc.Text(e.Label, new RectF(r.X + 12, r.Y + 52, r.W - 20, 38), 12.5f, dc.InkColor(0.93f), weight: FontWeight.SemiBold, wrap: true);
+    }
+
+    private void DrawSegments(DrawContext dc, Elem e)
+    {
+        var opts = e.Options!;
+        var bar = SegmentsRect(e.Rect);
+        dc.FillRound(bar, 12, dc.InkColor(0.07f));
+        int cur = SegmentValue(e.Key);
+        if (cur >= 0)
+        {
+            // The selection slides between the options.
+            float pos = Anim("seg." + e.Key);
+            var a = SegmentRect(e.Rect, 0, opts.Length);
+            var sel = a with { X = a.X + pos * a.W };
+            dc.FillRound(sel, 9, dc.InkColor(0.16f));
+            dc.StrokeRound(sel.Inflate(-0.5f), 9, dc.InkColor(0.12f), 1f);
+        }
+        for (int i = 0; i < opts.Length; i++)
+        {
+            var sr = SegmentRect(e.Rect, i, opts.Length);
+            if (i != cur && Hover(sr)) dc.FillRound(sr, 9, dc.InkColor(0.06f));
+            dc.Text(L.T(opts[i]), sr.Inflate(-6, 0), 12, dc.InkColor(i == cur ? 0.96f : 0.62f), HAlign.Center,
+                i == cur ? FontWeight.SemiBold : FontWeight.Normal);
+        }
+    }
+
+    private Elem? HitElem(Vector2 p) => Layout().FirstOrDefault(e => e.Rect.Contains(p));
 
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
         if (button != MouseButton.Left) return;
         if (CloseRect.Contains(p)) { _pressed = "close"; Invalidate(); return; }
-        var hit = HitRow(p);
-        if (hit is null) return;
-        var (row, i) = hit.Value;
-        if (row.Kind == RowKind.Slider && ControlRect(i, row.Kind).Contains(p))
+        var e = HitElem(p);
+        if (e is null) return;
+        if (e.Kind == Kind.Slider && SliderTrack(e.Rect).Inflate(8, 8).Contains(p))
         {
-            _dragging = row.Key;
+            _dragging = e.Key;
             Panel.CaptureMouse();
-            SetSlider(row.Key, i, p);
+            SetSlider(e, p);
             return;
         }
-        _pressed = row.Key;
+        _pressed = e.Key;
         Invalidate();
     }
 
     public override void OnMouseMove(Vector2 p)
     {
         base.OnMouseMove(p);
-        if (_dragging is not null)
-        {
-            int i = Rows.FindIndex(r => r.Key == _dragging);
-            SetSlider(_dragging, i, p);
-        }
+        if (_dragging is not null && Layout().FirstOrDefault(x => x.Key == _dragging) is { } e) SetSlider(e, p);
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
@@ -979,15 +1102,14 @@ internal sealed class SettingsView : PopupView
         _pressed = null;
         Invalidate();
         if (pressed == "close" && CloseRect.Contains(p)) { App.ClosePopups(); return; }
-        var hit = HitRow(p);
-        if (hit is null || hit.Value.Row.Key != pressed) return;
-        var (row, i) = hit.Value;
+        var e = HitElem(p);
+        if (e is null || e.Key != pressed) return;
         var s = App.Settings;
-        switch (row.Key)
+        switch (e.Key)
         {
             case "language":
             {
-                var ctl = ControlRect(i, row.Kind);
+                var ctl = LanguageRect(e.Rect);
                 int idx = Array.FindIndex(L.Languages, l => l.Code == s.Language);
                 int dir = p.X < ctl.CenterX && ctl.Contains(p) ? -1 : 1;
                 idx = (idx + dir + L.Languages.Length) % L.Languages.Length;
@@ -998,8 +1120,9 @@ internal sealed class SettingsView : PopupView
             case "glass":
             case "monitor":
             {
-                var ctl = ControlRect(i, row.Kind);
-                CycleChoice(row.Key, p.X < ctl.CenterX && ctl.Contains(p) ? -1 : 1);
+                int n = e.Options!.Length;
+                for (int i = 0; i < n; i++)
+                    if (SegmentRect(e.Rect, i, n).Contains(p)) SelectSegment(e.Key, i);
                 break;
             }
             case "startup": s.StartWithWindows = !s.StartWithWindows; break;
@@ -1017,6 +1140,8 @@ internal sealed class SettingsView : PopupView
             case "advanced":
                 App.SaveLook();
                 SystemStatus.Run("notepad.exe", $"\"{GlassLook.FilePath}\"");
+                return;
+            default:
                 return;
         }
         App.ApplySettings();
@@ -1041,34 +1166,24 @@ internal sealed class SettingsView : PopupView
         return -1; // tuned by hand
     }
 
-    private static string ChoiceText(string key) => key switch
-    {
-        "autohide" => L.T("autohide." + App.Settings.AutoHide),
-        "monitor" => L.T("monitor." + App.Settings.DockMonitor),
-        "glass" => CurrentStyle() is int i and >= 0 ? L.T(GlassStyles[i].Key) : L.T("glass.custom"),
-        _ => "",
-    };
-
-    private static void CycleChoice(string key, int dir)
+    private static void SelectSegment(string key, int i)
     {
         switch (key)
         {
             case "autohide":
-            {
-                int idx = Array.IndexOf(AutoHideModes, App.Settings.AutoHide);
-                if (idx < 0) idx = 1;
-                App.Settings.AutoHide = AutoHideModes[(idx + dir + AutoHideModes.Length) % AutoHideModes.Length];
+                App.Settings.AutoHide = AutoHideModes[i];
                 break;
-            }
             case "monitor":
-                App.Settings.DockMonitor = App.Settings.DockMonitor == "follow" ? "primary" : "follow";
+            {
+                string v = i == 0 ? "follow" : "primary";
+                if (App.Settings.DockMonitor == v) return;
+                App.Settings.DockMonitor = v;
                 App.DockMonitorChanged();
                 break;
+            }
             case "glass":
             {
-                int idx = CurrentStyle();
-                idx = idx < 0 ? 0 : (idx + dir + GlassStyles.Length) % GlassStyles.Length;
-                var st = GlassStyles[idx];
+                var st = GlassStyles[i];
                 App.Look = App.Look with { DockFrost = st.Frost, DockTint = st.Tint };
                 App.SaveLook();
                 App.MarkAllDirty();
@@ -1077,11 +1192,11 @@ internal sealed class SettingsView : PopupView
         }
     }
 
-    private void SetSlider(string key, int i, Vector2 p)
+    private void SetSlider(Elem e, Vector2 p)
     {
-        var track = ControlRect(i, RowKind.Slider).Inflate(-10, 0);
+        var track = SliderTrack(e.Rect);
         float v = Math.Clamp((p.X - track.X) / track.W, 0, 1);
-        switch (key)
+        switch (e.Key)
         {
             case "icons":
                 App.Settings.IconSizeDip = Math.Round(34 + v * 30);

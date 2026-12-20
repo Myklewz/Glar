@@ -331,6 +331,9 @@ internal static class Glyphs
     public const string Document = "\uE8A5";
     public const string User = "\uE77B";
     public const string Apps = "\uE71D";
+    public const string Monitor = "\uE7F4";
+    public const string Color = "\uE790";
+    public const string Genie = "\uE73F";
 
     public static string Battery(int percent, bool charging)
     {
