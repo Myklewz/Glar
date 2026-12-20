@@ -1,6 +1,10 @@
+using System.Runtime.InteropServices;
 using Vortice;
+using Vortice.D3DCompiler;
+using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Vortice.Mathematics;
 
 namespace GlassDock;
 
@@ -142,10 +146,8 @@ internal sealed class DesktopCapture : IDisposable
         _output = output;
         var desc = output.Description;
         Bounds = desc.DesktopCoordinates;
-        if (desc.Rotation is not (ModeRotation.Identity or ModeRotation.Unspecified))
-        {
-            Log.Write($"Monitor is rotated ({desc.Rotation}). Rotated monitors are not supported yet, so the glass will look wrong.");
-        }
+        _rotation = desc.Rotation is ModeRotation.Rotate90 or ModeRotation.Rotate180 or ModeRotation.Rotate270 ? desc.Rotation : ModeRotation.Identity;
+        if (_rotation != ModeRotation.Identity) Log.Write($"Monitor at {Bounds.Left},{Bounds.Top} is rotated ({_rotation}): its image is turned upright");
         TryStart();
     }
 
@@ -215,10 +217,10 @@ internal sealed class DesktopCapture : IDisposable
 
             _retryDelay = 125;
             using var frame = resource.QueryInterface<ID3D11Texture2D>();
-            EnsureDesktopTexture(frame.Description);
+            var fd = Upright(frame.Description);
+            EnsureDesktopTexture(fd);
             if (KeepPrevious)
             {
-                var fd = frame.Description;
                 if (Previous is null || Previous.Description.Width != fd.Width || Previous.Description.Height != fd.Height || Previous.Description.Format != fd.Format)
                 {
                     Previous?.Dispose();
@@ -231,10 +233,18 @@ internal sealed class DesktopCapture : IDisposable
                 Previous.Dispose();
                 Previous = null;
             }
-            _context.CopyResource(Desktop!, frame);
+            if (_rotation == ModeRotation.Identity)
+            {
+                _context.CopyResource(Desktop!, frame);
+                CollectChanges(info);
+            }
+            else
+            {
+                TurnUpright(frame);
+                _allDirty = true; // the change rectangles are sideways too: just say everything changed
+            }
             LatestTick = Environment.TickCount64;
             HasImage = true;
-            CollectChanges(info);
             return CaptureResult.NewImage;
         }
         finally
@@ -259,6 +269,88 @@ internal sealed class DesktopCapture : IDisposable
         Desktop = CreateFrameTexture(frameDesc);
     }
 
+    // ------------------------------------------------------------------ rotated monitors
+
+    // A portrait (rotated) monitor hands over its image the way the panel scans it, i.e.
+    // sideways. It is turned upright here, on the graphics card, so everything else can
+    // treat it like any other screen.
+    private readonly ModeRotation _rotation;
+    private ID3D11Texture2D? _raw;
+    private ID3D11ShaderResourceView? _rawSrv;
+    private ID3D11VertexShader? _turnVs;
+    private ID3D11PixelShader? _turnPs;
+    private ID3D11Buffer? _turnConstants;
+    private ID3D11SamplerState? _turnSampler;
+
+    private const string TurnShader = @"
+cbuffer C : register(b0) { float4 Rot; };
+Texture2D Src : register(t0);
+SamplerState Smp : register(s0);
+void VSMain(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD0)
+{
+    uv = float2((id << 1) & 2, id & 2);
+    pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    float2 s = uv;
+    if (Rot.x == 1) s = float2(uv.y, 1 - uv.x);          // 90
+    else if (Rot.x == 2) s = float2(1 - uv.x, 1 - uv.y); // 180
+    else if (Rot.x == 3) s = float2(1 - uv.y, uv.x);     // 270
+    return Src.SampleLevel(Smp, s, 0);
+}";
+
+    /// <summary>The frame's description as the desktop sees it (width and height swapped when on its side).</summary>
+    private Texture2DDescription Upright(Texture2DDescription d)
+    {
+        if (_rotation is ModeRotation.Rotate90 or ModeRotation.Rotate270) (d.Width, d.Height) = (d.Height, d.Width);
+        return d;
+    }
+
+    private void TurnUpright(ID3D11Texture2D frame)
+    {
+        var fd = frame.Description;
+        if (_raw is null || _raw.Description.Width != fd.Width || _raw.Description.Height != fd.Height || _raw.Description.Format != fd.Format)
+        {
+            _rawSrv?.Dispose();
+            _raw?.Dispose();
+            _raw = _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = fd.Width, Height = fd.Height, MipLevels = 1, ArraySize = 1, Format = fd.Format,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+            });
+            _rawSrv = _device.CreateShaderResourceView(_raw);
+        }
+        if (_turnVs is null)
+        {
+            _turnVs = _device.CreateVertexShader(Compiler.Compile(TurnShader, "VSMain", "Turn.hlsl", "vs_4_0", ShaderFlags.OptimizationLevel3).Span);
+            _turnPs = _device.CreatePixelShader(Compiler.Compile(TurnShader, "PSMain", "Turn.hlsl", "ps_4_0", ShaderFlags.OptimizationLevel3).Span);
+            _turnConstants = _device.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer, ResourceUsage.Default));
+            _turnSampler = _device.CreateSamplerState(new SamplerDescription(Filter.MinMagMipPoint, TextureAddressMode.Clamp, TextureAddressMode.Clamp, TextureAddressMode.Clamp));
+            float r = _rotation switch { ModeRotation.Rotate90 => 1, ModeRotation.Rotate180 => 2, _ => 3 };
+            var rot = new System.Numerics.Vector4(r, 0, 0, 0);
+            _context.UpdateSubresource(in rot, _turnConstants);
+        }
+        _context.CopyResource(_raw, frame);
+
+        var dd = Desktop!.Description;
+        using var rtv = _device.CreateRenderTargetView(Desktop);
+        _context.OMSetRenderTargets(rtv);
+        _context.OMSetBlendState(null);
+        _context.RSSetState(null);
+        _context.RSSetViewport(new Viewport(0, 0, dd.Width, dd.Height));
+        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        _context.IASetInputLayout(null);
+        _context.VSSetShader(_turnVs);
+        _context.PSSetShader(_turnPs);
+        _context.PSSetConstantBuffer(0, _turnConstants!);
+        _context.PSSetShaderResource(0, _rawSrv!);
+        _context.PSSetSampler(0, _turnSampler!);
+        _context.Draw(3, 0);
+        _context.PSSetShaderResource(0, null!);
+        _context.OMSetRenderTargets((ID3D11RenderTargetView)null!);
+    }
+
     private ID3D11Texture2D CreateFrameTexture(Texture2DDescription frameDesc)
     {
         return _device.CreateTexture2D(new Texture2DDescription
@@ -270,7 +362,7 @@ internal sealed class DesktopCapture : IDisposable
             Format = frameDesc.Format,
             SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.None,
+            BindFlags = _rotation == ModeRotation.Identity ? BindFlags.None : BindFlags.RenderTarget,
             CPUAccessFlags = CpuAccessFlags.None,
             MiscFlags = ResourceOptionFlags.None,
         });
@@ -284,6 +376,8 @@ internal sealed class DesktopCapture : IDisposable
         Desktop = null;
         Previous?.Dispose();
         Previous = null;
+        _rawSrv?.Dispose(); _raw?.Dispose();
+        _turnVs?.Dispose(); _turnPs?.Dispose(); _turnConstants?.Dispose(); _turnSampler?.Dispose();
         _output.Dispose();
     }
 }
