@@ -78,7 +78,6 @@ internal sealed class StackView : PopupView
     {
         string title = _folder?.Name ?? "";
         dc.Text(title, new RectF(G.X + Pad + 2, G.Y + 12, G.W - 2 * Pad, 26), 15, dc.InkColor(0.95f), HAlign.Left, FontWeight.SemiBold);
-        Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Y + HeaderH - 6);
 
         if (_files.Count == 0)
         {
@@ -90,7 +89,11 @@ internal sealed class StackView : PopupView
             var c = CellRect(i);
             var f = _files[i];
             bool hover = Hover(c);
-            if (hover || i == _pressed) dc.FillRound(c.Inflate(-3), 14, dc.InkColor(i == _pressed ? 0.16f : 0.09f));
+            if (hover || i == _pressed)
+            {
+                dc.FillRound(c.Inflate(-3), Ui.CardRadius, dc.InkColor(i == _pressed ? 0.16f : 0.11f));
+                dc.StrokeRound(c.Inflate(-3.5f), Ui.CardRadius, dc.InkColor(0.14f), 1f);
+            }
             var box = new RectF(c.X + (c.W - 56) / 2, c.Y + 8, 56, 56);
             var thumb = App.Icons.Get("thumb:" + f.FullName, px) ?? App.Icons.Get(f.FullName, px);
             if (thumb is not null)
@@ -104,7 +107,7 @@ internal sealed class StackView : PopupView
         }
 
         var fb = FooterButton;
-        Ui.Button(dc, fb, Glyphs.Folder, L.T("stack.open.folder"), Hover(fb), radius: 12);
+        Ui.LinkRow(dc, fb, Glyphs.Folder, L.T("stack.open.folder"), Hover(fb), false);
     }
 
     private int Hit(Vector2 p)

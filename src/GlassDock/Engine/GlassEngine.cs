@@ -494,8 +494,8 @@ internal sealed partial class GlassEngine : IDisposable
         var monitor = _capture!.Bounds;
         int monW = monitor.Right - monitor.Left, monH = monitor.Bottom - monitor.Top;
         float s = p.Scale;
-        bool frosted = p.View.Frosted;
-        float frost = (float)(frosted ? look.PanelFrost : look.DockFrost);
+        // Every panel is the same glass as the dock (the glass style picks it for all of them).
+        float frost = (float)look.DockFrost;
         float thickness = (float)(look.ThicknessDip * s);
 
         // Capture a margin around the window: the rim bends in pixels from further away.
@@ -527,7 +527,7 @@ internal sealed partial class GlassEngine : IDisposable
         // itself and show creases running in from the corners.
         float maxBevel = Math.Max(1, Math.Min(Math.Min(gw, gh) / 2 - 1, p.Radius * s));
         float bevel = look.BevelDip < 0 ? maxBevel : Math.Min((float)(look.BevelDip * s), maxBevel);
-        constants = MakeConstants(s, frost, (float)(frosted ? look.PanelTint : look.DockTint),
+        constants = MakeConstants(s, frost, (float)look.DockTint,
             new Vector2(b.Width, b.Height), new Vector2(b.Left - rl, b.Top - rt), new Vector2(rw, rh),
             new Vector2(g.CenterX * s, g.CenterY * s), new Vector2(gw, gh), p.Radius * s, bevel, 1);
         ApplyFx(ref constants, p.View.Fx, s);
@@ -638,7 +638,7 @@ internal sealed partial class GlassEngine : IDisposable
             // The glass leans toward its tint colour (white for milky glass, near black for
             // smoked glass): judge the ink on what you actually see through it.
             var look = App.Look;
-            float tint = (float)(p.View.Frosted ? look.PanelTint : look.DockTint);
+            float tint = (float)look.DockTint;
             var tc = look.TintRgb;
             float tintLuma = 0.2126f * tc.X + 0.7152f * tc.Y + 0.0722f * tc.Z;
             luma = luma + (tintLuma - luma) * tint;

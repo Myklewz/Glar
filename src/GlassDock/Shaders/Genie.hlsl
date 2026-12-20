@@ -6,6 +6,7 @@ cbuffer GenieParams : register(b0)
     float2 SnapSize; // the picture's size in px
     float  T;        // 0 = window, 1 = inside the icon
     float  Alpha;
+    float4 Mouth;    // the opened icon: left, right, the line the window slips behind, strength
 };
 Texture2D Snap : register(t0);
 SamplerState Lin : register(s0);
@@ -45,6 +46,10 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 
     // Soft one-pixel edges.
     float edge = saturate(min(p.x - left, right - p.x) + 0.5) * saturate(min(p.y - top, bot - p.y) + 0.5);
-    float a = Alpha * edge;
+    // Into the icon, not over it: below the mouth of the opened icon the window is behind
+    // its tipped-forward front, so only the part still above the mouth shows.
+    float inColumn = saturate(min(p.x - Mouth.x, Mouth.y - p.x) * 0.25 + 1.0);
+    float behind = saturate((p.y - Mouth.z) * 0.5 + 0.5) * inColumn * Mouth.w;
+    float a = Alpha * edge * (1.0 - behind);
     return float4(c * a, a);
 }

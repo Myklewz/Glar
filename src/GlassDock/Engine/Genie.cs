@@ -38,6 +38,7 @@ internal sealed partial class GlassEngine
         public Vector4 Src, Dst;
         public Vector2 SnapSize;
         public float T, Alpha;
+        public Vector4 Mouth;
     }
 
     private sealed class GenieSnapshot : IDisposable
@@ -470,6 +471,13 @@ internal sealed partial class GlassEngine
             SnapSize = new Vector2(s.Right - s.Left, s.Bottom - s.Top),
             T = t,
             Alpha = 1 - SmoothStep(0.82f, 1f, t),
+            // The icon's front tips forward and its top edge comes down to about a third of the
+            // way: that is the mouth. Widened a little, as the tipped front looks wider.
+            Mouth = new Vector4(
+                ic.Left - ox - (ic.Right - ic.Left) * 0.18f,
+                ic.Right - ox + (ic.Right - ic.Left) * 0.18f,
+                ic.Top - oy + (ic.Bottom - ic.Top) * 0.30f,
+                SmoothStep(0.04f, 0.25f, t)),
         };
 
         using var back = _genieSwap.GetBuffer<ID3D11Texture2D>(0);

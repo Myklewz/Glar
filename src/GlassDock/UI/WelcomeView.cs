@@ -40,13 +40,13 @@ internal sealed class WelcomeView : PopupView
         dc.Text(L.T("welcome.title"), new RectF(G.X + Pad, G.Y + 28, G.W - 2 * Pad, 36), 24, dc.InkColor(0.97f), HAlign.Left, FontWeight.SemiBold);
         dc.Text(L.T("welcome.subtitle"), new RectF(G.X + Pad, G.Y + 66, G.W - 2 * Pad, 24), 13, dc.InkColor(0.6f));
 
+        Ui.Card(dc, new RectF(G.X + Pad - 14, G.Y + TopH - 12, G.W - 2 * Pad + 28, Tips.Length * TipH + 12));
         for (int i = 0; i < Tips.Length; i++)
         {
             var (glyph, title, text) = Tips[i];
             float y = G.Y + TopH + i * TipH;
             var circle = new Vector2(G.X + Pad + 20, y + 22);
-            dc.FillCircle(circle, 20, Ui.WithAlpha(Ui.Accent, 0.9f));
-            dc.Glyph(glyph, new RectF(circle.X - 20, circle.Y - 20, 40, 40), 16, new Color4(1, 1, 1, 1));
+            Ui.Disc(dc, new RectF(circle.X - 20, circle.Y - 20, 40, 40), glyph, 1, 16);
             dc.Text(L.T(title), new RectF(G.X + Pad + 56, y + 2, G.W - 2 * Pad - 56, 22), 14, dc.InkColor(0.95f), HAlign.Left, FontWeight.SemiBold);
             dc.Text(L.T(text), new RectF(G.X + Pad + 56, y + 24, G.W - 2 * Pad - 56, 36), 12, dc.InkColor(0.65f), HAlign.Left, FontWeight.Normal, wrap: true);
         }
@@ -56,7 +56,6 @@ internal sealed class WelcomeView : PopupView
             dc.Text(L.T("welcome.install.note"), new RectF(G.X + Pad, G.Bottom - ButtonsH - NoteH + 2, G.W - 2 * Pad, NoteH - 6),
                 12, dc.InkColor(0.6f), HAlign.Left, FontWeight.Normal, wrap: true);
         }
-        Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Bottom - ButtonsH + 4);
         if (OfferInstall)
         {
             Ui.Button(dc, SecondaryRect, null, L.T("welcome.try"), Hover(SecondaryRect), radius: 12);

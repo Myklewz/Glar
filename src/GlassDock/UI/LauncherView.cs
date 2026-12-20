@@ -212,8 +212,8 @@ internal sealed class LauncherView : PopupView
     {
         // Search box
         var sr = SearchRect;
-        dc.FillRound(sr, 16, dc.InkColor(0.09f));
-        dc.StrokeRound(sr.Inflate(-0.5f), 16, dc.InkColor(_query.Length > 0 ? 0.22f : 0.12f), 1f);
+        dc.FillRound(sr, 16, dc.InkColor(0.07f));
+        dc.StrokeRound(sr.Inflate(-0.5f), 16, _query.Length > 0 ? Ui.WithAlpha(Ui.Accent, 0.55f) : dc.InkColor(0.08f), 1f);
         dc.Glyph(Glyphs.Search, new RectF(sr.X + 6, sr.Y, 40, sr.H), 16, dc.InkColor(0.7f));
         var textRect = new RectF(sr.X + 46, sr.Y, sr.W - 60, sr.H);
         if (_query.Length == 0)
@@ -256,9 +256,14 @@ internal sealed class LauncherView : PopupView
             var cell = c.Inflate(-4, -3);
             bool hover = Hover(cell) && gr.Contains(Mouse);
             bool selected = i == _selected;
-            if (selected) dc.FillRound(cell, 16, dc.InkColor(_keyboardNav || _query.Length > 0 ? 0.14f : 0.10f));
-            else if (hover) dc.FillRound(cell, 16, dc.InkColor(_pressedCell == i ? 0.16f : 0.09f));
-            if (selected && (_keyboardNav || _query.Length > 0)) dc.StrokeRound(cell.Inflate(-0.5f), 16, Ui.WithAlpha(Ui.Accent, 0.9f), 1.5f);
+            // Same look as the tiles: a soft lift on hover, the accent when chosen with the keyboard.
+            bool chosen = selected && (_keyboardNav || _query.Length > 0);
+            if (hover || selected)
+            {
+                dc.FillRound(cell, Ui.CardRadius, dc.InkColor(_pressedCell == i ? 0.16f : hover ? 0.11f : 0.07f));
+                if (chosen) dc.FillRound(cell, Ui.CardRadius, Ui.WithAlpha(Ui.Accent, 0.16f));
+                dc.StrokeRound(cell.Inflate(-0.5f), Ui.CardRadius, chosen ? Ui.WithAlpha(Ui.Accent, 0.6f) : dc.InkColor(0.14f), 1f);
+            }
             var iconRect = RectF.FromCenter(c.CenterX, c.Y + 36, 46, 46);
             var icon = App.Icons.Get(app.IconSource, px);
             if (icon is not null) dc.Image(icon, iconRect, _pressedCell == i ? 0.75f : 1f);
@@ -279,18 +284,15 @@ internal sealed class LauncherView : PopupView
 
         // Bottom bar
         var bar = BarRect;
-        Ui.Divider(dc, bar.X + Side, bar.Right - Side, bar.Y);
+        Ui.Card(dc, new RectF(bar.X + Side - 10, bar.Y + 2, bar.W - 2 * Side + 20, bar.H - 14), 16);
         var ur = UserRect;
         Ui.HoverFill(dc, ur, 12, Hover(ur), _pressedButton == "user");
-        dc.FillCircle(new Vector2(ur.X + 20, ur.CenterY), 15, dc.InkColor(0.14f));
-        dc.Glyph(Glyphs.User, new RectF(ur.X + 5, ur.Y, 30, ur.H), 14, dc.InkColor(0.9f));
+        Ui.Disc(dc, new RectF(ur.X + 4, ur.CenterY - 16, 32, 32), Glyphs.User, 0, 14);
         dc.Text(UserName, new RectF(ur.X + 44, ur.Y, ur.W - 50, ur.H), 13, dc.InkColor(0.92f), weight: FontWeight.SemiBold);
         var set = SettingsRect;
-        Ui.HoverFill(dc, set, 12, Hover(set), _pressedButton == "settings");
-        dc.Glyph(Glyphs.Settings, set, 16, dc.InkColor(0.9f));
+        Ui.RoundButton(dc, set.Inflate(-2), Glyphs.Settings, 15, Hover(set), _pressedButton == "settings");
         var pow = PowerRect;
-        Ui.HoverFill(dc, pow, 12, Hover(pow), _pressedButton == "power");
-        dc.Glyph(Glyphs.Power, pow, 16, dc.InkColor(0.9f));
+        Ui.RoundButton(dc, pow.Inflate(-2), Glyphs.Power, 15, Hover(pow), _pressedButton == "power");
     }
 
     private void DrawList(DrawContext dc, RectF gr)
@@ -304,9 +306,12 @@ internal sealed class LauncherView : PopupView
             var res = _list[i];
             bool hover = Hover(r) && gr.Contains(Mouse);
             bool selected = i == _selected;
-            if (selected) dc.FillRound(r, 14, dc.InkColor(0.13f));
-            else if (hover) dc.FillRound(r, 14, dc.InkColor(_pressedCell == i ? 0.16f : 0.08f));
-            if (selected) dc.StrokeRound(r.Inflate(-0.5f), 14, Ui.WithAlpha(Ui.Accent, 0.9f), 1.5f);
+            if (hover || selected)
+            {
+                dc.FillRound(r, 14, dc.InkColor(_pressedCell == i ? 0.16f : hover ? 0.11f : 0.07f));
+                if (selected) dc.FillRound(r, 14, Ui.WithAlpha(Ui.Accent, 0.16f));
+                dc.StrokeRound(r.Inflate(-0.5f), 14, selected ? Ui.WithAlpha(Ui.Accent, 0.6f) : dc.InkColor(0.14f), 1f);
+            }
 
             var iconBox = new RectF(r.X + 12, r.CenterY - 15, 30, 30);
             IconImage? icon = res.Kind switch

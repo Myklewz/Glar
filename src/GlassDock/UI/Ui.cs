@@ -160,6 +160,69 @@ internal static class Ui
         }
     }
 
+    // ------------------------------------------------------------------ the tile look
+    // Shared by every panel: rounded tiles and cards, icon discs that fill with the accent
+    // colour when something is on, and link rows at the bottom.
+
+    public const float CardRadius = 18;
+
+    /// <summary>A quiet rounded card that groups related controls.</summary>
+    public static void Card(DrawContext dc, RectF r, float radius = CardRadius)
+    {
+        dc.FillRound(r, radius, dc.InkColor(0.055f));
+        dc.StrokeRound(r.Inflate(-0.5f), radius, dc.InkColor(0.07f), 1f);
+    }
+
+    /// <summary>A round icon: filled with the accent colour when on (0…1), a soft disc when off.</summary>
+    public static void Disc(DrawContext dc, RectF r, string glyph, float on, float glyphSize = 15, bool hover = false)
+    {
+        float rad = r.H / 2;
+        dc.FillRound(r, rad, dc.InkColor((hover ? 0.16f : 0.10f) * (1 - on)));
+        if (on > 0.01f) dc.FillRound(r, rad, WithAlpha(Accent, on * (hover ? 1f : 0.94f)));
+        dc.Glyph(glyph, r, glyphSize, on > 0.5f ? new Color4(1, 1, 1, 1) : dc.InkColor(0.85f));
+    }
+
+    /// <summary>
+    /// A tile: icon disc at the top left, a (wrapping) label under it. Action tiles show a
+    /// small arrow, toggles glow in the accent colour when on.
+    /// </summary>
+    public static void Tile(DrawContext dc, RectF r, string glyph, string label, float on, bool hover, bool pressed, bool action = false, string? sub = null)
+    {
+        dc.FillRound(r, CardRadius, dc.InkColor(pressed ? 0.16f : hover ? 0.11f : 0.055f));
+        if (on > 0.01f) dc.FillRound(r, CardRadius, WithAlpha(Accent, 0.16f * on));
+        dc.StrokeRound(r.Inflate(-0.5f), CardRadius, hover ? dc.InkColor(0.14f) : on > 0.01f ? WithAlpha(Accent, 0.35f * on) : dc.InkColor(0.07f), 1f);
+        Disc(dc, new RectF(r.X + 12, r.Y + 12, 34, 34), glyph, on);
+        if (action) dc.Glyph(Glyphs.Open, new RectF(r.Right - 34, r.Y + 12, 22, 22), 11, dc.InkColor(0.45f));
+        if (sub is null)
+        {
+            dc.Text(label, new RectF(r.X + 12, r.Y + 52, r.W - 20, r.H - 56), 12.5f, dc.InkColor(0.93f), weight: FontWeight.SemiBold, wrap: true);
+        }
+        else
+        {
+            dc.Text(label, new RectF(r.X + 12, r.Y + 52, r.W - 20, 20), 12.5f, dc.InkColor(0.93f), weight: FontWeight.SemiBold);
+            dc.Text(sub, new RectF(r.X + 12, r.Y + 71, r.W - 20, 18), 11, dc.InkColor(0.55f));
+        }
+    }
+
+    /// <summary>A full-width row that opens something (a Windows settings page): glyph, text, arrow.</summary>
+    public static void LinkRow(DrawContext dc, RectF r, string glyph, string text, bool hover, bool pressed)
+    {
+        dc.FillRound(r, 14, dc.InkColor(pressed ? 0.15f : hover ? 0.10f : 0.045f));
+        dc.StrokeRound(r.Inflate(-0.5f), 14, dc.InkColor(hover ? 0.13f : 0.06f), 1f);
+        dc.Glyph(glyph, new RectF(r.X + 8, r.Y, 32, r.H), 14, dc.InkColor(0.8f));
+        dc.Text(text, new RectF(r.X + 42, r.Y, r.W - 80, r.H), 13, dc.InkColor(0.9f), weight: FontWeight.SemiBold);
+        dc.Glyph(Glyphs.Open, new RectF(r.Right - 34, r.Y, 24, r.H), 11, dc.InkColor(0.45f));
+    }
+
+    /// <summary>A round button (media controls and the like).</summary>
+    public static void RoundButton(DrawContext dc, RectF r, string glyph, float glyphSize, bool hover, bool pressed, bool accent = false)
+    {
+        float rad = r.H / 2;
+        if (accent) dc.FillRound(r, rad, WithAlpha(Accent, pressed ? 0.8f : hover ? 1f : 0.92f));
+        else dc.FillRound(r, rad, dc.InkColor(pressed ? 0.18f : hover ? 0.13f : 0.07f));
+        dc.Glyph(glyph, r, glyphSize, accent ? new Color4(1, 1, 1, 1) : dc.InkColor(0.92f));
+    }
+
     /// <summary>Lower-case, accent-free, for search.</summary>
     public static string Fold(string s)
     {
