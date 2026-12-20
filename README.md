@@ -14,7 +14,7 @@ A dock for Windows, made of glass that actually bends light.
 
 <br><br>
 
-<img src="docs/hero.png" alt="Glar's dock at the bottom of a desktop, with a window sliding under the glass" width="100%">
+<img src="docs/hero.webp" alt="A window minimising into its icon on Glar's glass dock, then coming back out" width="100%">
 
 </div>
 
