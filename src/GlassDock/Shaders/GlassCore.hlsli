@@ -36,16 +36,18 @@ float GlassHeight(float inset)
 {
     float s = saturate(inset / max(Bevel, 1.0));
     float a = 1.0 - s;
-    // h = T * (1 - a^2.5)^0.4
-    return Thickness * pow(saturate(1.0 - pow(a, 2.5)), 0.4);
+    // h = T * (1 - a^4)^0.4. The curve flattens out gently where the rim meets the flat
+    // middle (a^2.5 bent the light on, then stopped abruptly, which showed as a faint line
+    // running all the way round, one bevel in from the edge).
+    return Thickness * pow(saturate(1.0 - pow(a, 4.0)), 0.4);
 }
 
 float GlassSlope(float inset)
 {
     float s = saturate(inset / max(Bevel, 1.0));
     float a = 1.0 - s;
-    float inner = max(1.0 - pow(a, 2.5), 0.0005);
-    float slope = (Thickness / max(Bevel, 1.0)) * pow(a, 1.5) * pow(inner, -0.6);
+    float inner = max(1.0 - pow(a, 4.0), 0.0005);
+    float slope = (Thickness / max(Bevel, 1.0)) * 1.6 * pow(a, 3.0) * pow(inner, -0.6);
     return min(slope, 40.0);
 }
 
@@ -159,7 +161,12 @@ float4 GlassPixel(float2 pixel)
     float3 refl = reflect(-view, normal);
     float cosTheta = saturate(normal.z);
     float fresnel = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
-    float towardLight = saturate(0.5 + 0.5 * dot(refl.xy, l2) / max(length(refl.xy), 0.0001));
+    // Which way the surface faces only counts as much as it is tilted: on the flat middle the
+    // direction is meaningless, and a hard switch there drew a faint line one bevel in from
+    // the edge, all the way round.
+    float reflLen = length(refl.xy);
+    float lightSide = dot(refl.xy, l2) / max(reflLen, 0.0001) * smoothstep(0.0, 0.25, reflLen);
+    float towardLight = saturate(0.5 + 0.5 * lightSide);
     float3 env = lerp(float3(0.06, 0.06, 0.08), float3(1.0, 1.0, 1.0), towardLight * towardLight);
     col = lerp(col, env, saturate(fresnel * Reflection));
 

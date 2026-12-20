@@ -943,7 +943,10 @@ internal sealed class SettingsView : PopupView
         return moving;
     }
 
-    private float Anim(string key) => _anim.TryGetValue(key, out var a) ? a.Value : 0;
+    // Before the first update a tile simply shows its current state.
+    private float Anim(string key) => _anim.TryGetValue(key, out var a) ? a.Value
+        : key.StartsWith("seg.", StringComparison.Ordinal) ? Math.Max(0, SegmentValue(key[4..]))
+        : ToggleValue(key) ? 1 : 0;
 
     public override void Draw(DrawContext dc)
     {
