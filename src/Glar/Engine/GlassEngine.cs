@@ -52,6 +52,24 @@ internal sealed partial class GlassEngine : IDisposable
 
     private IDXGIFactory2? _factory;
     private ID3D11Device? _device;
+
+    /// <summary>Graphics card memory this process uses right now, in MB (-1 if unknown).</summary>
+    public long GpuMemoryMB
+    {
+        get
+        {
+            try
+            {
+                if (_device is null) return -1;
+                using var dxgi = _device.QueryInterface<IDXGIDevice>();
+                using var adapter = dxgi.GetAdapter();
+                using var a3 = adapter.QueryInterface<IDXGIAdapter3>();
+                var info = a3.QueryVideoMemoryInfo(0, MemorySegmentGroup.Local);
+                return (long)(info.CurrentUsage / 1048576);
+            }
+            catch { return -1; }
+        }
+    }
     private ID3D11DeviceContext? _context;
     private DesktopCapture? _capture;
     private ID3D11VertexShader? _vs;

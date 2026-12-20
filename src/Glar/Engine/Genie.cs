@@ -41,12 +41,20 @@ internal sealed partial class GlassEngine
         public Vector4 Mouth;
     }
 
+    /// <summary>
+    /// A window's picture. On the graphics card only while it animates; while its window
+    /// sits minimised it waits in ordinary memory (<see cref="Pixels"/>), which also lets
+    /// it outlive a graphics rebuild.
+    /// </summary>
     private sealed class GenieSnapshot : IDisposable
     {
-        public required ID3D11Texture2D Texture;
-        public required ID3D11ShaderResourceView Srv;
+        public ID3D11Texture2D? Texture;
+        public ID3D11ShaderResourceView? Srv;
+        public byte[]? Pixels;
+        public int W, H;
+        public Format Format;
         public Native.RECT Rect; // screen px
-        public void Dispose() { Srv.Dispose(); Texture.Dispose(); }
+        public void Dispose() { Srv?.Dispose(); Texture?.Dispose(); Srv = null; Texture = null; }
     }
 
     private sealed class GenieRun
@@ -80,11 +88,6 @@ internal sealed partial class GlassEngine
     // needs its picture too, and then flies across to the dock.
     private readonly List<DesktopCapture> _otherScreens = new();
 
-    // Window pictures kept in memory while the graphics are rebuilt (the screen slept, the
-    // PC was locked, a monitor changed). Without this, every minimised window lost its
-    // genie after a while of not using the PC.
-    private readonly List<(nint Hwnd, byte[] Pixels, int W, int H, Format Format, Native.RECT Rect)> _keptSnaps = new();
-
     /// <summary>On: the capture keeps the frame before the latest, so a window's last picture is at hand.</summary>
     public bool GenieEnabled
     {
@@ -111,7 +114,6 @@ internal sealed partial class GlassEngine
     /// <summary>
     /// Compiles the genie's shader and makes its window ahead of time. Doing it on the first
     /// minimise took long enough that the window was gone before the animation started.
-    /// Also brings back the window pictures kept through a graphics rebuild.
     /// </summary>
     private void WarmGenie()
     {
@@ -119,7 +121,9 @@ internal sealed partial class GlassEngine
         try
         {
             EnsureGenieResources();
-            RestoreKeptSnapshots();
+            // Pictures of windows that came back while the graphics were down are stale.
+            foreach (nint hwnd in _snapOrder.ToArray())
+                if (!Native.IsWindow(hwnd) || !Native.IsIconic(hwnd)) GenieForget(hwnd);
         }
         catch (Exception ex)
         {
@@ -127,65 +131,54 @@ internal sealed partial class GlassEngine
         }
     }
 
-    private void KeepSnapshots()
+    /// <summary>Moves a picture off the graphics card into ordinary memory. False if it can't (HDR).</summary>
+    private bool Park(GenieSnapshot snap)
     {
-        _keptSnaps.Clear();
-        if (_device is null || _context is null) return;
-        foreach (nint hwnd in _snapOrder)
+        if (snap.Texture is null) return snap.Pixels is not null;
+        if (_device is null || _context is null) return false;
+        var d = snap.Texture.Description;
+        if (d.Format != Format.B8G8R8A8_UNorm) return false;
+        using var staging = _device.CreateTexture2D(new Texture2DDescription
         {
-            if (!_snaps.TryGetValue(hwnd, out var s) || !Native.IsWindow(hwnd)) continue;
-            try
-            {
-                var d = s.Texture.Description;
-                if (d.Format != Format.B8G8R8A8_UNorm) continue; // HDR pictures aren't kept
-                using var staging = _device.CreateTexture2D(new Texture2DDescription
-                {
-                    Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
-                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging,
-                    CPUAccessFlags = CpuAccessFlags.Read,
-                });
-                _context.CopySubresourceRegion(staging, 0, 0, 0, 0, s.Texture, 0);
-                var map = _context.Map(staging, 0, MapMode.Read);
-                int w = (int)d.Width, h = (int)d.Height, row = w * 4;
-                var px = new byte[row * h];
-                unsafe
-                {
-                    for (int y = 0; y < h; y++)
-                        Marshal.Copy((nint)((byte*)map.DataPointer + (long)y * map.RowPitch), px, y * row, row);
-                }
-                _context.Unmap(staging, 0);
-                _keptSnaps.Add((hwnd, px, w, h, d.Format, s.Rect));
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"Genie: could not keep a window picture: {ex.Message}");
-            }
+            Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging,
+            CPUAccessFlags = CpuAccessFlags.Read,
+        });
+        _context.CopySubresourceRegion(staging, 0, 0, 0, 0, snap.Texture, 0);
+        var map = _context.Map(staging, 0, MapMode.Read);
+        int w = (int)d.Width, h = (int)d.Height, row = w * 4;
+        var px = new byte[row * h];
+        unsafe
+        {
+            for (int y = 0; y < h; y++)
+                Marshal.Copy((nint)((byte*)map.DataPointer + (long)y * map.RowPitch), px, y * row, row);
         }
+        _context.Unmap(staging, 0);
+        snap.Pixels = px;
+        snap.W = w; snap.H = h; snap.Format = d.Format;
+        snap.Dispose();
+        return true;
     }
 
-    private void RestoreKeptSnapshots()
+    /// <summary>Puts a parked picture back on the graphics card, ready to draw.</summary>
+    private void Unpark(GenieSnapshot snap)
     {
-        if (_keptSnaps.Count == 0 || _device is null) return;
-        foreach (var k in _keptSnaps)
+        if (snap.Texture is not null || snap.Pixels is null) return;
+        var tex = _device!.CreateTexture2D(new Texture2DDescription
         {
-            if (!Native.IsWindow(k.Hwnd) || !Native.IsIconic(k.Hwnd) || _snaps.ContainsKey(k.Hwnd)) continue;
-            var tex = _device.CreateTexture2D(new Texture2DDescription
-            {
-                Width = (uint)k.W, Height = (uint)k.H, MipLevels = 0, ArraySize = 1, Format = k.Format,
-                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
-                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, MiscFlags = ResourceOptionFlags.GenerateMips,
-            });
-            unsafe
-            {
-                fixed (byte* p = k.Pixels)
-                    _context!.UpdateSubresource(tex, 0, null, (nint)p, (uint)(k.W * 4), 0);
-            }
-            var srv = _device.CreateShaderResourceView(tex);
-            _context!.GenerateMips(srv);
-            _snaps[k.Hwnd] = new GenieSnapshot { Texture = tex, Srv = srv, Rect = k.Rect };
-            _snapOrder.Add(k.Hwnd);
+            Width = (uint)snap.W, Height = (uint)snap.H, MipLevels = 0, ArraySize = 1, Format = snap.Format,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, MiscFlags = ResourceOptionFlags.GenerateMips,
+        });
+        unsafe
+        {
+            fixed (byte* p = snap.Pixels)
+                _context!.UpdateSubresource(tex, 0, null, (nint)p, (uint)(snap.W * 4), 0);
         }
-        _keptSnaps.Clear();
+        snap.Texture = tex;
+        snap.Srv = _device.CreateShaderResourceView(tex);
+        _context!.GenerateMips(snap.Srv);
+        snap.Pixels = null;
     }
 
     /// <summary>Starts capturing every other monitor on the same graphics card (others can't share our device).</summary>
@@ -306,6 +299,16 @@ internal sealed partial class GlassEngine
 
     private bool IsRunning(GenieSnapshot s) => _genie is not null && ReferenceEquals(_genie.Snap, s);
 
+    /// <summary>The window is minimised now: its picture waits in ordinary memory, or goes if it can't.</summary>
+    private void ParkOrForget(GenieSnapshot snap)
+    {
+        bool parked;
+        try { parked = Park(snap); }
+        catch (Exception ex) { Log.Write($"Genie: could not park a window picture: {ex.Message}"); parked = false; }
+        if (parked || snap.Texture is not null) return; // an HDR picture stays on the card
+        foreach (var (h, v) in _snaps) if (ReferenceEquals(v, snap)) { _snaps.Remove(h); _snapOrder.Remove(h); break; }
+    }
+
     public bool GenieHasSnapshot(nint hwnd) => _snaps.ContainsKey(hwnd);
 
     /// <summary>The window came back some other way (Alt+Tab, the taskbar…): its picture is stale.</summary>
@@ -320,6 +323,13 @@ internal sealed partial class GlassEngine
     {
         if (!Ready || !_snaps.TryGetValue(hwnd, out var snap)) return false;
         if (_genie is not null) FinishGenie(); // one at a time: the previous one ends at once
+        try { Unpark(snap); }
+        catch (Exception ex)
+        {
+            Log.Write($"Genie: could not bring back a window picture: {ex.Message}");
+            GenieForget(hwnd);
+            return false;
+        }
         _genie = new GenieRun { Snap = snap, Icon = icon, Restore = restore, Duration = restore ? 0.3f : 0.36f, Done = done };
         if (restore)
         {
@@ -426,6 +436,7 @@ internal sealed partial class GlassEngine
         _genie = null;
         if (run is null) return;
         if (!_snaps.ContainsValue(run.Snap)) run.Snap.Dispose();
+        else ParkOrForget(run.Snap);
         // The overlay stays a moment on its last frame, so the real window can appear under it
         // (restore) without a blank frame in between.
         _genieHideAt = Environment.TickCount64 + (run.Restore ? 70 : 0);
@@ -572,10 +583,18 @@ internal sealed partial class GlassEngine
     private void ReleaseGenie()
     {
         var run = _genie;
-        if (_genieEnabled) KeepSnapshots();
-        DropGenieSnapshots(); // skips the running one…
         _genie = null;
-        run?.Snap.Dispose();  // …which goes here
+        // Minimised windows keep their pictures through the rebuild, in ordinary memory.
+        foreach (var (hwnd, snap) in _snaps.ToArray())
+        {
+            bool parked = false;
+            if (_genieEnabled && Native.IsWindow(hwnd))
+            {
+                try { parked = Park(snap); } catch (Exception ex) { Log.Write($"Genie: could not keep a window picture: {ex.Message}"); }
+            }
+            if (!parked) { snap.Dispose(); _snaps.Remove(hwnd); _snapOrder.Remove(hwnd); }
+        }
+        if (run is not null && !_snaps.ContainsValue(run.Snap)) run.Snap.Dispose();
         ReleaseGenieSurface();
         _genieVs?.Dispose(); _genieVs = null;
         _geniePs?.Dispose(); _geniePs = null;

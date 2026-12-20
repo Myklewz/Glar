@@ -365,7 +365,7 @@ internal sealed class App : IDisposable
         if (t >= _nextStats)
         {
             // Once a minute, so a log from a slow PC shows how busy the dock was.
-            if (_nextStats != 0) Log.Write($"Stats: {_renders / 60.0:0.0} panel redraws/s, {GC.GetTotalMemory(false) / 1048576} MB managed, {Environment.WorkingSet / 1048576} MB working set{(_fullscreen ? ", fullscreen" : "")}");
+            if (_nextStats != 0) Log.Write($"Stats: {_renders / 60.0:0.0} panel redraws/s, {GC.GetTotalMemory(false) / 1048576} MB managed, {Environment.WorkingSet / 1048576} MB working set, {Engine.GpuMemoryMB} MB graphics memory{(_fullscreen ? ", fullscreen" : "")}");
             _renders = 0;
             _nextStats = t + 60000;
         }
