@@ -21,7 +21,7 @@ internal sealed record GlassLook
     /// <summary>Index of refraction. 1.5 is ordinary glass, 1.33 water, 2.4 diamond.</summary>
     public double Ior { get; init; } = 1.5;
     /// <summary>Multiplier on the physical refraction, for taste.</summary>
-    public double Refraction { get; init; } = 1.0;
+    public double Refraction { get; init; } = 1.8;
     public double Dispersion { get; init; } = 0.45;
     public double Saturation { get; init; } = 1.12;
     public double Reflection { get; init; } = 1.0;
@@ -93,7 +93,7 @@ internal sealed class AppSettings
 {
     /// <summary>"auto", "en", "fr", "es", "pt" or "de".</summary>
     public string Language { get; set; } = "auto";
-    public bool StartWithWindows { get; set; } = false;
+    public bool StartWithWindows { get; set; } = true;
     /// <summary>Hide the Windows taskbar and let windows use the whole screen.</summary>
     public bool ReplaceTaskbar { get; set; } = true;
     /// <summary>The Windows key opens the Glass Dock launcher instead of Start.</summary>
@@ -102,9 +102,9 @@ internal sealed class AppSettings
     public bool HostTrayIcons { get; set; } = true;
     /// <summary>Show the dock to screen capture and streams; the glass then bends the wallpaper.</summary>
     public bool VisibleInCapture { get; set; } = false;
-    public double IconSizeDip { get; set; } = 46;
+    public double IconSizeDip { get; set; } = 39;
     /// <summary>How much icons grow under the mouse, in percent (0 = off; at most 36 so they stay inside the glass).</summary>
-    public double MagnifyPercent { get; set; } = 30;
+    public double MagnifyPercent { get; set; } = 11;
     /// <summary>When the dock slides away: "never", "maximized" (over maximised windows) or "always".</summary>
     public string AutoHide { get; set; } = "maximized";
     public double BottomMarginDip { get; set; } = 10;

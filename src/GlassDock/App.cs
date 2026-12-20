@@ -140,7 +140,8 @@ internal sealed class App : IDisposable
         _hooks = new InputHooks(_hwnd);
         _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher;
         _hooks.Start();
-        SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
+        // Only the installed copy starts with Windows: a copy tried from Downloads mustn't register itself.
+        if (Installer.RunningInstalled || !_settings.StartWithWindows) SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
 
         _dock.Show(animate: true);
         long now0 = Environment.TickCount64;
