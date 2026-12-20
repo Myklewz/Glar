@@ -989,6 +989,17 @@ internal sealed class App : IDisposable
     // ------------------------------------------------------------------ popups
 
     public static bool AnyPopupOpen => Current._stack.Count > 0;
+
+    /// <summary>How tall a panel above the dock can be (DIPs) without covering the dock or leaving the screen.</summary>
+    public static float SpaceAboveDock
+    {
+        get
+        {
+            var app = Current;
+            float s = app.Scale;
+            return app.DockGlassTop / s - 12 - app._monitor.Top / s - 16;
+        }
+    }
     public static bool TooltipVisible => Current._tooltip.Wanted;
 
     private int DockGlassTop => _dockView.GlassTopScreen;

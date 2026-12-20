@@ -13,7 +13,7 @@ namespace Glar;
 internal sealed class LauncherView : PopupView
 {
     private const float W = 680, H = 620, Cols = 6, CellH = 104, Side = 22;
-    private const float SearchY = 22, SearchH = 46, GridTop = 88, BarH = 60;
+    private const float SearchY = 22, SearchH = 46, GridTop = 88, BarH = 74;
 
     private string _query = "";
     private List<AppEntry> _results = new();
@@ -38,15 +38,18 @@ internal sealed class LauncherView : PopupView
     private bool ListMode => _query.Trim().Length > 0;
 
     public override float CornerRadius => 28;
-    public override Vector2 Measure() => new(W, H);
+    // As tall as there is room for above the dock (the grid scrolls), never over it.
+    public override Vector2 Measure() => new(W, Math.Clamp(App.SpaceAboveDock, 360, H));
 
     private RectF SearchRect => new(G.X + Side, G.Y + SearchY, G.W - 2 * Side, SearchH);
     private RectF GridRect => new(G.X + Side - 6, G.Y + GridTop, G.W - 2 * Side + 12, G.H - GridTop - BarH - 4);
     private RectF BarRect => new(G.X, G.Bottom - BarH, G.W, BarH);
     private float CellW => (GridRect.W) / Cols;
-    private RectF PowerRect => new(BarRect.Right - Side - 40, BarRect.Y + 10, 40, 40);
-    private RectF SettingsRect => new(BarRect.Right - Side - 88, BarRect.Y + 10, 40, 40);
-    private RectF UserRect => new(BarRect.X + Side - 6, BarRect.Y + 10, 260, 40);
+    // The bottom bar is a card; everything in it sits on its centre line with even margins.
+    private RectF BarCard => new(G.X + 14, BarRect.Y + 4, G.W - 28, 56);
+    private RectF PowerRect => new(BarCard.Right - 10 - 40, BarCard.CenterY - 20, 40, 40);
+    private RectF SettingsRect => new(PowerRect.X - 8 - 40, BarCard.CenterY - 20, 40, 40);
+    private RectF UserRect => new(BarCard.X + 8, BarCard.CenterY - 20, 260, 40);
 
     public void Reset()
     {
@@ -284,7 +287,7 @@ internal sealed class LauncherView : PopupView
 
         // Bottom bar
         var bar = BarRect;
-        Ui.Card(dc, new RectF(bar.X + Side - 10, bar.Y + 2, bar.W - 2 * Side + 20, bar.H - 14), 16);
+        Ui.Card(dc, BarCard, 16);
         var ur = UserRect;
         Ui.HoverFill(dc, ur, 12, Hover(ur), _pressedButton == "user");
         Ui.Disc(dc, new RectF(ur.X + 4, ur.CenterY - 16, 32, 32), Glyphs.User, 0, 14);
