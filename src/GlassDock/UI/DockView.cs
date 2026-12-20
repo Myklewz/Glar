@@ -26,6 +26,8 @@ internal sealed class DockView : PanelView, IDropHandler
         public Smooth Appear = new(0, 11);
         public Spring Mag = new(1, 520, 34);
         public Spring Bounce = new(0, 260, 11);
+        // The genie: the icon tips open like a folder while a window pours in (or out).
+        public Spring Lid = new(0, 420, 20);
         public Smooth Shift = new(0, 16);
         public Smooth HoverGlow = new(0, 16);
         public Smooth DropGlow = new(0, 14);
@@ -204,6 +206,7 @@ internal sealed class DockView : PanelView, IDropHandler
             moving |= it.Mag.Step(dt);
             moving |= it.Appear.Step(dt);
             moving |= it.Bounce.Step(dt);
+            moving |= it.Lid.Step(dt);
             moving |= it.Shift.Step(dt);
             it.HoverGlow.Target = it == _hover && _drag is null && _drop is null && !Magnifies(it) ? 1 : 0;
             moving |= it.HoverGlow.Step(dt);
@@ -486,7 +489,21 @@ internal sealed class DockView : PanelView, IDropHandler
             dc.FillRound(glow, glow.H * 0.3f, Ui.WithAlpha(Ui.Accent, 0.30f * k * alpha));
             dc.StrokeRound(glow, glow.H * 0.3f, Ui.WithAlpha(Ui.Accent, 0.85f * k * alpha), 1.5f);
         }
-        if (icon is not null)
+        if (icon is not null && MathF.Abs(it.Lid.Value) > 0.01f && it != _drag)
+        {
+            // Behind the lid: a softly lit pocket in the icon's own colour, where the window goes.
+            float lid = Math.Clamp(it.Lid.Value, 0, 1);
+            var g = icon.Glow;
+            var pocket = r.Inflate(-size * 0.07f);
+            float rad = size * 0.23f;
+            dc.FillRound(pocket, rad, new Color4(g.X * 0.35f, g.Y * 0.35f, g.Z * 0.35f, 0.92f * lid * alpha));
+            dc.FillRound(pocket with { H = pocket.H * 0.55f }, rad, new Color4(g.X, g.Y, g.Z, 0.35f * lid * alpha));
+            dc.StrokeRound(pocket.Inflate(-0.5f), rad, new Color4(1, 1, 1, 0.30f * lid * alpha), 1f);
+            // The icon itself tips forward over its bottom edge (a little back past shut as it snaps closed).
+            float angle = Math.Clamp(it.Lid.Value, -0.2f, 1.1f) * 0.95f;
+            dc.ImageTilted(icon, r, angle, iconAlpha);
+        }
+        else if (icon is not null)
         {
             dc.Image(icon, r, iconAlpha);
         }
@@ -776,13 +793,25 @@ internal sealed class DockView : PanelView, IDropHandler
         return true;
     }
 
-    /// <summary>A window just minimised into this app: the icon gives a small nod as it lands.</summary>
+    private Item? ItemOf(AppEntry app) => _items.FirstOrDefault(i => i.Kind == Kind.App && i.App is not null
+        && (ReferenceEquals(i.App, app) || i.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>A window is about to pour into (or out of) this app: its icon tips open.</summary>
+    public void GenieOpen(AppEntry app)
+    {
+        if (ItemOf(app) is not { } it) return;
+        it.Lid.Target = 1;
+        it.Bounce.Velocity = -60; // it lifts a touch as it opens
+        Invalidate();
+    }
+
+    /// <summary>The window has gone in (or come out): the lid snaps shut with a little dip.</summary>
     public void Receive(AppEntry app)
     {
-        var it = _items.FirstOrDefault(i => i.Kind == Kind.App && i.App is not null
-            && (ReferenceEquals(i.App, app) || i.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)));
-        if (it is null) return;
-        it.Bounce.Velocity = 120; // a dip, as if it caught the window
+        if (ItemOf(app) is not { } it) return;
+        it.Lid.Target = 0;
+        it.Lid.Velocity -= 4; // shut with a snap, overshooting a little
+        it.Bounce.Velocity = 140; // a dip, as if it caught the window
         Invalidate();
     }
 

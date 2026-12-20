@@ -407,6 +407,7 @@ internal sealed class App : IDisposable
         {
             _nextFullscreenCheck = t + 250;
             CheckFullscreen();
+            if (!_fullscreen) CheckMaximized();
         }
         if (_settings.ReplaceTaskbar && !_fullscreen && t >= _nextEnforce)
         {
@@ -575,7 +576,7 @@ internal sealed class App : IDisposable
 
         // Focus may be on another monitor while a fullscreen video or game fills the dock's monitor.
         // Walk the windows from the top: the first real window on the dock's monitor decides.
-        bool found = false, zoomed = false;
+        bool found = false;
         uint own = (uint)Environment.ProcessId;
         Native.EnumWindows((h, _) =>
         {
@@ -592,11 +593,55 @@ internal sealed class App : IDisposable
             if (!covers && (ex & Native.WS_EX_TOPMOST) != 0) return true; // small always-on-top window (picture-in-picture)
             found = IsFullscreenWindow(h);
             if (found) _fullscreenWhy = cls;
-            zoomed = !found && Native.IsZoomed(h);
             return false;
         }, 0);
-        _maximized = zoomed;
         return found;
+    }
+
+    private int _maximizedVotes;
+
+    /// <summary>
+    /// Is a maximised window behind the dock? Only windows that reach the dock's strip at the
+    /// bottom count, from the top of the stack down: a dialog or small window floating above
+    /// a maximised app doesn't bring the dock back, and a normal window down by the dock
+    /// keeps it in front. The answer must hold for a moment before it changes anything,
+    /// so windows opening and closing don't make the dock jump.
+    /// </summary>
+    private void CheckMaximized()
+    {
+        float s = Scale;
+        var g = _dock.Glass;
+        var strip = new Native.RECT(
+            _dock.Bounds.Left + (int)((g.X - 20) * s), DockGlassTop - (int)(8 * s),
+            _dock.Bounds.Left + (int)((g.Right + 20) * s), _monitor.Bottom);
+        bool zoomed = false;
+        uint own = (uint)Environment.ProcessId;
+        var mon = _monitor;
+        Native.EnumWindows((h, _) =>
+        {
+            if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || IsOverlay(h) || Native.IsCloaked(h)) return true;
+            Native.GetWindowThreadProcessId(h, out uint pid);
+            if (pid == own) return true;
+            string cls = Native.GetClassName(h);
+            if (cls is "Progman" or "WorkerW") return false; // reached the desktop
+            if (cls is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
+            if (Native.DwmGetWindowAttribute(h, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT r, Marshal.SizeOf<Native.RECT>()) != 0
+                && !Native.GetWindowRect(h, out r)) return true;
+            if (r.Width < 50 || r.Height < 50) return true;
+            if (r.Right <= strip.Left || r.Left >= strip.Right || r.Bottom <= strip.Top || r.Top >= strip.Bottom) return true; // doesn't reach the dock
+            long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
+            // Fills the screen like a maximised window, even if the app maximises its own way.
+            const int tol = 8;
+            bool fills = r.Left <= mon.Left + tol && r.Right >= mon.Right - tol && r.Top <= mon.Top + tol && r.Bottom >= mon.Bottom - tol;
+            if (!fills && (ex & Native.WS_EX_TOPMOST) != 0) return true; // small always-on-top window (picture-in-picture)
+            zoomed = Native.IsZoomed(h) || fills;
+            return false;
+        }, 0);
+
+        if (zoomed == _maximized) { _maximizedVotes = 0; return; }
+        if (++_maximizedVotes < 2) return; // the same answer twice in a row (about a third of a second)
+        _maximizedVotes = 0;
+        _maximized = zoomed;
     }
 
     /// <summary>
@@ -778,13 +823,17 @@ internal sealed class App : IDisposable
     private void OnMinimizeStart(nint hwnd, uint time)
     {
         if (!_settings.GenieMinimize || _fullscreen || !Engine.Ready) return;
-        if (Engine.GenieGo(hwnd)) return; // it was ready and waiting: just let it fly
         var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
         var app = w?.App ?? _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), Native.GetProcessPath(GetPid(hwnd))?.ToLowerInvariant());
+        if (Engine.GenieGo(hwnd)) // it was ready and waiting: just let it fly
+        {
+            _dockView.GenieOpen(app);
+            return;
+        }
         if (!WindowRestoreRect(hwnd, out var rect)) return;
         if (!Engine.GenieCapture(hwnd, rect, time)) return;
         var icon = GenieTarget(app);
-        Engine.GenieStart(hwnd, icon, restore: false, () => _dockView.Receive(app));
+        if (Engine.GenieStart(hwnd, icon, restore: false, () => _dockView.Receive(app))) _dockView.GenieOpen(app);
     }
 
     /// <summary>
@@ -872,8 +921,10 @@ internal sealed class App : IDisposable
         {
             w.Activate();
             app._genieRestoring = 0;
+            app._dockView.Receive(w.App);
         });
         if (!ok) app._genieRestoring = 0;
+        else app._dockView.GenieOpen(w.App);
         return ok;
     }
 

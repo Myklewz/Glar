@@ -271,6 +271,25 @@ internal sealed class DrawContext : IDisposable
         _ctx.DrawBitmap(icon.Bitmap, r.Raw, opacity, BitmapInterpolationMode.Linear, null);
     }
 
+    /// <summary>
+    /// The image tipped forward around its bottom edge, in real perspective, like the lid
+    /// of a folder opening toward you. angle in radians (negative tips it back).
+    /// </summary>
+    public void ImageTilted(IconImage? icon, RectF r, float angle, float opacity = 1f)
+    {
+        if (icon is null || r.W <= 0 || r.H <= 0) return;
+        var bmp = EnsureBitmap(icon);
+        var pivot = new System.Numerics.Vector3(r.CenterX, r.Bottom, 0);
+        float d = r.H * 4f; // viewing distance: smaller is more dramatic
+        var perspective = System.Numerics.Matrix4x4.Identity;
+        perspective.M34 = -1f / d;
+        var m = System.Numerics.Matrix4x4.CreateTranslation(-pivot)
+            * System.Numerics.Matrix4x4.CreateRotationX(-angle)
+            * perspective
+            * System.Numerics.Matrix4x4.CreateTranslation(pivot);
+        _ctx.DrawBitmap(bmp, r.Raw, opacity, InterpolationMode.Linear, null, m);
+    }
+
     public void Dispose()
     {
         foreach (var icon in _liveIcons)
