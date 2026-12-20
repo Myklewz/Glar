@@ -408,7 +408,7 @@ internal sealed class App : IDisposable
         {
             _nextFullscreenCheck = t + 250;
             CheckFullscreen();
-            if (!_fullscreen) CheckMaximized();
+            if (!_fullscreen) { CheckMaximized(); _dock.KeepOnTop(); }
         }
         if (_settings.ReplaceTaskbar && !_fullscreen && t >= _nextEnforce)
         {

@@ -254,6 +254,14 @@ internal sealed class GlassPanel : IDisposable
             Native.SetWindowPos(InputHandle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             Native.SetWindowPos(VisualHandle, InputHandle, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
+        else if (!Native.IsWindowVisible(InputHandle))
+        {
+            // Shown again while still fading out: Hide took the input window away at
+            // once, so bring it back, or the glass would be there but let clicks through.
+            Native.ShowWindow(InputHandle, Native.SW_SHOWNOACTIVATE);
+            Native.SetWindowPos(InputHandle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            Native.SetWindowPos(VisualHandle, InputHandle, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
         Opacity.Target = 1;
         Zoom.Target = 1;
         if (!animate) { Opacity.Snap(1); Zoom.Snap(1); }
@@ -296,6 +304,29 @@ internal sealed class GlassPanel : IDisposable
             return false;
         }
         return moving;
+    }
+
+    /// <summary>
+    /// If the pointer is over the glass but another app's window would get the click
+    /// (it climbed above us in the topmost band), puts the panel back on top.
+    /// </summary>
+    private long _nextOnTopLog;
+
+    public void KeepOnTop()
+    {
+        if (!IsShown || !Wanted || !Native.GetCursorPos(out var pt) || !ContainsScreenPoint(pt.X, pt.Y)) return;
+        nint root = Native.GetAncestor(Native.WindowFromPoint(pt), Native.GA_ROOT);
+        if (root == 0 || root == InputHandle) return;
+        Native.GetWindowThreadProcessId(root, out uint pid);
+        if (pid == Environment.ProcessId) return; // one of our own popups or menus
+        if (Environment.TickCount64 >= _nextOnTopLog)
+        {
+            _nextOnTopLog = Environment.TickCount64 + 10_000;
+            Log.Write($"{Name}: {Native.GetClassName(root)} was above the glass, taking clicks; back on top");
+        }
+        if (!Native.IsWindowVisible(InputHandle)) Native.ShowWindow(InputHandle, Native.SW_SHOWNOACTIVATE);
+        Native.SetWindowPos(InputHandle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        Native.SetWindowPos(VisualHandle, InputHandle, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }
 
     public bool ContainsScreenPoint(int x, int y)
