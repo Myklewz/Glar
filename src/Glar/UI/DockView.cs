@@ -1,0 +1,1213 @@
+using System.Runtime.InteropServices;
+using System.Numerics;
+using Vortice.DirectWrite;
+using Vortice.Mathematics;
+
+namespace Glar;
+
+/// <summary>
+/// The dock: a strip of clear glass at the bottom of the screen with the launcher
+/// button, pinned and running apps, and the tray (background apps, network,
+/// volume, battery, clock). The hovered icon lifts a little inside the glass, pinned apps can
+/// be dragged to reorder (or dragged off to unpin), and everything slides in
+/// and out when apps start and quit.
+/// </summary>
+internal sealed class DockView : PanelView, IDropHandler
+{
+    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock }
+
+    private sealed class Item
+    {
+        public required Kind Kind;
+        public required string Key;
+        public AppEntry? App;
+        public bool Pinned;
+        public bool Removing;
+        public Smooth Appear = new(0, 11);
+        public Spring Mag = new(1, 520, 34);
+        public Spring Bounce = new(0, 260, 11);
+        // The genie: the icon tips open like a folder while a window pours in (or out).
+        public Spring Lid = new(0, 420, 20);
+        public Smooth Shift = new(0, 16);
+        public Smooth HoverGlow = new(0, 16);
+        public Smooth DropGlow = new(0, 14);
+        // Launch feedback: keeps bouncing until the app's window shows up.
+        public long LaunchUntil;
+        public int LaunchBaseline;
+        public nint LaunchForeground;
+        // layout, recomputed every frame
+        public float X, W;
+        public float CenterX => X + W / 2 + Shift.Value;
+    }
+
+    /// <summary>How much icons under the mouse grow. The glass is tall enough that they stay inside it.</summary>
+    private static float MaxMag => 1f + (float)Math.Clamp(App.Settings.MagnifyPercent, 0, 36) / 100f;
+    /// <summary>Icons are loaded at the largest size they can be shown at, so magnified ones stay sharp.</summary>
+    private const float HoverScale = 1.36f;
+
+    private readonly List<Item> _items = new();
+    private (int, int, int, bool, bool, int) _stamp = (-1, -1, -1, false, false, -1);
+    private Vector2 _mouse = new(-1000, -1000);
+    private Item? _hover, _pressed, _drag;
+    private MouseButton _pressButton;
+    private Vector2 _pressPos;
+    private float _dragGrab;
+    private float _tipTimer;
+    private Item? _tipItem;
+    private int _clockMinute = -1;
+    private float _pulse;
+    private int _mediaPx = -1;
+
+    // Drag and drop from other apps
+    private DropPayload? _drop;
+    private Item? _dropItem;
+    private long _dropSince;
+    private bool _dropSprung;
+    private Smooth _insertGlow = new(0, 14);
+    private float _insertX;
+
+    public override bool Frosted => false;
+
+    /// <summary>The app under the mouse, if any (for hover previews).</summary>
+    public AppEntry? HoveredApp => _hover is { Kind: Kind.App, Removing: false } h ? h.App : null;
+
+    // ------------------------------------------------------------------ metrics (DIP)
+
+    private static float S => (float)App.Settings.IconSizeDip;
+    private static float Pad => MathF.Round(S * 0.22f);
+    private static float GlassH => S + 2 * Pad;
+    private static float Gap => MathF.Round(S * 0.17f);
+    private static float HPad => Pad + 3;
+    private static float BottomMargin => (float)App.Settings.BottomMarginDip;
+    /// <summary>Space above the glass for magnified and bouncing icons.</summary>
+    public static float TopRoom => S * 0.9f;
+    public static float WindowHeight => GlassH + BottomMargin + TopRoom;
+
+    /// <summary>Top of the glass, in screen pixels (popups open above it).</summary>
+    public int GlassTopScreen => Panel.Bounds.Top + (int)(Panel.Glass.Y * Panel.Scale);
+
+    private float BaseWidth(Item it) => it.Kind switch
+    {
+        Kind.Launcher or Kind.App => S,
+        Kind.Separator => 1,
+        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery => MathF.Round(S * 0.66f),
+        Kind.Clock => MathF.Max(Ui.Measure(TimeText, 14, FontWeight.SemiBold), Ui.Measure(DateText, 11.5f)) + 12,
+        _ => S,
+    };
+
+    /// <summary>Height of the small glass tiles in the tray corner.</summary>
+    private static float TileH => MathF.Round(S * 0.8f);
+    private static bool IsStatus(Item it) => it.Kind is Kind.Network or Kind.Volume or Kind.Battery;
+
+    private static bool Magnifies(Item it) => it.Kind is Kind.App or Kind.Launcher;
+
+    private static string TimeText => DateTime.Now.ToString("t", L.Culture);
+    private static string DateText => DateTime.Now.ToString("ddd d MMM", L.Culture);
+
+    // ------------------------------------------------------------------ item list
+
+    private void Rebuild()
+    {
+        var wanted = new List<(Kind Kind, string Key, AppEntry? App, bool Pinned)> { (Kind.Launcher, "launcher", null, false) };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (App.Catalog.Loaded)
+        {
+            foreach (var id in App.Settings.Pinned)
+            {
+                var app = App.Catalog.FindById(id);
+                if (app is null || !seen.Add(app.Id)) continue;
+                wanted.Add((Kind.App, "app:" + app.Id, app, true));
+            }
+        }
+        foreach (var w in App.Windows.Windows.OrderBy(w => w.Order))
+        {
+            if (!seen.Add(w.App.Id)) continue;
+            wanted.Add((Kind.App, "app:" + w.App.Id, w.App, false));
+        }
+        wanted.Add((Kind.Chevron, "chevron", null, false));
+        wanted.Add((Kind.Network, "net", null, false));
+        wanted.Add((Kind.Volume, "vol", null, false));
+        if (App.Status.HasBattery) wanted.Add((Kind.Battery, "bat", null, false));
+        wanted.Add((Kind.Clock, "clock", null, false));
+
+        var old = _items.ToList();
+        var result = new List<Item>();
+        bool first = old.Count == 0;
+        foreach (var (kind, key, app, pinned) in wanted)
+        {
+            var it = old.FirstOrDefault(o => o.Key == key);
+            if (it is null)
+            {
+                it = new Item { Kind = kind, Key = key, App = app, Pinned = pinned };
+                if (first) it.Appear.Snap(1);
+            }
+            it.App = app ?? it.App;
+            it.Pinned = pinned;
+            it.Removing = false;
+            it.Appear.Target = 1;
+            result.Add(it);
+        }
+        // Items that left fade out where they were.
+        for (int i = 0; i < old.Count; i++)
+        {
+            var it = old[i];
+            if (result.Contains(it)) continue;
+            it.Removing = true;
+            it.Appear.Target = 0;
+            int sep = result.FindIndex(x => x.Key == "chevron");
+            int at = Math.Min(i, sep < 0 ? result.Count : sep);
+            result.Insert(Math.Max(1, at), it);
+        }
+        _items.Clear();
+        _items.AddRange(result);
+        Invalidate();
+    }
+
+    // ------------------------------------------------------------------ animation & layout
+
+    public override bool Update(float dt)
+    {
+        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip);
+        if (stamp != _stamp)
+        {
+            _stamp = stamp;
+            Rebuild();
+        }
+        int minute = DateTime.Now.Minute;
+        if (minute != _clockMinute)
+        {
+            _clockMinute = minute;
+            Invalidate();
+        }
+
+        bool moving = false;
+        float winW = Math.Max(1, Panel.Bounds.Width) / Panel.Scale;
+
+        // Where each item would be without magnification: the mouse's pull is measured against this.
+        float baseTotal = 0;
+        foreach (var it in _items) baseTotal += BaseWidth(it) * it.Appear.Value;
+        baseTotal += Gap * Math.Max(0, _items.Sum(i => i.Appear.Value) - 1) + 2 * HPad;
+        float bx = (winW - baseTotal) / 2 + HPad;
+        var gl = Panel.Glass;
+        bool near = _hover is not null && _drag is null && _mouse.Y >= gl.Y - 4;
+
+        foreach (var it in _items)
+        {
+            float bw = BaseWidth(it) * it.Appear.Value;
+            float center = bx + bw / 2;
+            bx += bw + Gap * it.Appear.Value;
+            float target = 1;
+            if (near && Magnifies(it))
+            {
+                float d = (_mouse.X - center) / (S * 1.5f);
+                target = 1 + (MaxMag - 1) * MathF.Exp(-d * d);
+            }
+            it.Mag.Target = target;
+            moving |= it.Mag.Step(dt);
+            moving |= it.Appear.Step(dt);
+            moving |= it.Bounce.Step(dt);
+            moving |= it.Lid.Step(dt);
+            moving |= it.Shift.Step(dt);
+            it.HoverGlow.Target = it == _hover && _drag is null && _drop is null && !Magnifies(it) ? 1 : 0;
+            moving |= it.HoverGlow.Step(dt);
+            it.DropGlow.Target = it == _dropItem && _drop is not null && it.App is not null && CanAccept(it.App, _drop) ? 1 : 0;
+            moving |= it.DropGlow.Step(dt);
+            if (it.LaunchUntil != 0)
+            {
+                long now = Environment.TickCount64;
+                // Done once the app shows a window, or as soon as any new window comes to the front.
+                bool newFront = App.Windows.Foreground != it.LaunchForeground && now > it.LaunchUntil - 5600;
+                if (now > it.LaunchUntil || it.App is null || newFront || App.Windows.WindowsOf(it.App).Count() > it.LaunchBaseline)
+                {
+                    it.LaunchUntil = 0;
+                }
+                else if (MathF.Abs(it.Bounce.Value) < 0.6f && MathF.Abs(it.Bounce.Velocity) < 25)
+                {
+                    it.Bounce.Velocity = -300; // hop again while the app is starting
+                }
+                moving = true;
+            }
+        }
+        int removed = _items.RemoveAll(i => i.Removing && i.Appear.Value < 0.01f);
+        moving |= removed > 0;
+
+        if (App.Windows.Windows.Any(w => w.Flashing))
+        {
+            _pulse += dt;
+            moving = true;
+        }
+
+        _insertGlow.Target = _drop is not null && _dropItem is null && IsPinnable(_drop) ? 1 : 0;
+        moving |= _insertGlow.Step(dt);
+
+        Layout(winW);
+        UpdateTooltip(dt);
+        moving |= UpdateLivingGlass(dt);
+        // The now-playing bar grows a pixel at a time: redraw only when it does.
+        if (App.Status.Media is { Playing: true } m && m.Progress >= 0)
+        {
+            int px = (int)(m.Progress * S * 0.62f * Panel.Scale);
+            if (px != _mediaPx) { _mediaPx = px; Invalidate(); }
+        }
+        return moving || _drag is not null || _drop is not null;
+    }
+
+    /// <summary>Feeds the shader: the lens under the mouse, the click ripple and each icon's colour.</summary>
+    private bool UpdateLivingGlass(float dt)
+    {
+        var fx = Fx;
+        if (!App.Settings.LivingGlass)
+        {
+            fx.CursorAmount = 0;
+            fx.Glows.Clear();
+            return false;
+        }
+        bool moving = fx.Step(dt);
+
+        var gl = Panel.Glass;
+        bool inside = gl.Contains(_mouse) && _drag is null && _drop is null;
+        if (inside) fx.Cursor = _mouse;
+        float want = inside ? 1 : 0;
+        fx.CursorAmount += (want - fx.CursorAmount) * Math.Min(1, dt * 9);
+        if (MathF.Abs(want - fx.CursorAmount) > 0.004f) moving = true;
+        else fx.CursorAmount = want;
+        fx.CursorRadius = S * 0.85f;
+
+        fx.Glows.Clear();
+        int px = (int)(MathF.Ceiling(S * HoverScale * Panel.Scale / 16f) * 16);
+        foreach (var it in _items)
+        {
+            if (fx.Glows.Count >= GlassFx.MaxGlows) break;
+            if (it.Kind != Kind.App || it.App is null || it.Appear.Value < 0.05f) continue;
+            var icon = App.Icons.Get(it.App.IconSource, px);
+            if (icon is null) continue;
+            bool running = App.Windows.WindowsOf(it.App).Any();
+            float strength = (0.38f + (running ? 0.22f : 0) + 0.4f * (it == _hover ? 1 : 0)) * it.Appear.Value;
+            // A little below the icon, so the colour pools in the glass beneath it.
+            var c = new Vector2(it.CenterX, gl.CenterY + it.Bounce.Value + S * 0.30f);
+            fx.Glows.Add((c, S * 0.95f * it.Mag.Value, strength, icon.Glow));
+        }
+        return moving;
+    }
+
+    private void Layout(float winW)
+    {
+        float total = 2 * HPad;
+        float visible = 0;
+        foreach (var it in _items)
+        {
+            it.W = BaseWidth(it) * (Magnifies(it) ? it.Mag.Value : 1) * it.Appear.Value;
+            total += it.W;
+            visible += it.Appear.Value;
+        }
+        float gaps = 0;
+        foreach (var it in _items) gaps += Gap * it.Appear.Value;
+        gaps -= Gap * (_items.Count > 0 ? _items[^1].Appear.Value : 0);
+        total += gaps;
+
+        float x = (winW - total) / 2 + HPad;
+        foreach (var it in _items)
+        {
+            it.X = x;
+            x += it.W + Gap * it.Appear.Value;
+        }
+        float glassY = WindowHeight - BottomMargin - GlassH;
+        var glass = new RectF(MathF.Round((winW - total) / 2), glassY, MathF.Round(total), GlassH);
+        Panel.SetGlass(glass, MathF.Round(GlassH * 0.27f)); // a squarer, more architectural shape than a pill
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    public override void Draw(DrawContext dc)
+    {
+        var g = Panel.Glass;
+        float baseY = g.Bottom - Pad;
+        foreach (var it in _items)
+        {
+            if (it.Appear.Value < 0.02f || it == _drag) continue;
+            float a = Math.Clamp(it.Appear.Value * 1.4f - 0.4f, 0, 1);
+            float cx = it.CenterX;
+            switch (it.Kind)
+            {
+                case Kind.Launcher:
+                    DrawLauncher(dc, cx, baseY, it, a);
+                    break;
+                case Kind.App:
+                    DrawApp(dc, it, cx, baseY, a, 1f);
+                    break;
+                case Kind.Chevron:
+                    DrawTrayGlyph(dc, it, Glyphs.ChevronUp, 13, a);
+                    break;
+                case Kind.Network:
+                    DrawTrayGlyph(dc, it, App.Status.NetworkGlyph, 16, a, App.Status.Network == SystemStatus.NetKind.None || !App.Status.Internet ? 0.5f : 1f);
+                    break;
+                case Kind.Volume:
+                    DrawTrayGlyph(dc, it, App.Status.VolumeGlyph, 16, a);
+                    break;
+                case Kind.Battery:
+                    DrawTrayGlyph(dc, it, Glyphs.Battery(App.Status.BatteryPercent, App.Status.Charging), 16, a);
+                    break;
+                case Kind.Clock:
+                {
+                    var r = new RectF(it.X + it.Shift.Value, g.Y, it.W, g.H);
+                    DrawHover(dc, it, r);
+                    var top = new RectF(r.X, g.CenterY - 18, r.W, 20);
+                    var bottom = new RectF(r.X, g.CenterY + 1, r.W, 16);
+                    TextS(dc, TimeText, top, 14, a, FontWeight.SemiBold);
+                    TextS(dc, DateText, bottom, 11.5f, a * 0.85f, FontWeight.Normal);
+                    break;
+                }
+            }
+        }
+        if (_insertGlow.Value > 0.01f)
+        {
+            // Where a dropped app will be pinned: a glowing slot between the icons.
+            float h = S * 0.78f;
+            var slot = RectF.FromCenter(_insertX, g.CenterY, 4, h * (0.6f + 0.4f * _insertGlow.Value));
+            PillS(dc, slot, Ui.WithAlpha(Ui.Accent, 0.95f * _insertGlow.Value));
+        }
+        if (_drag is not null)
+        {
+            float cx = _mouse.X - _dragGrab;
+            float lift = MathF.Max(0, (g.Y - _mouse.Y) / 60f);
+            DrawApp(dc, _drag, cx, baseY - 6, lift > 1 ? 0.45f : 1f, 1.12f);
+        }
+    }
+
+    /// <summary>A soft rounded highlight behind the hovered icon, inside the glass.</summary>
+    private void DrawSlotHover(DrawContext dc, Item it, float cx)
+    {
+        float h = it.HoverGlow.Value;
+        if (h < 0.01f) return;
+        var g = Panel.Glass;
+        float size = S + Pad * 0.9f;
+        dc.FillRound(RectF.FromCenter(cx, g.CenterY, size, size), size * 0.28f, dc.InkColor((it == _pressed ? 0.16f : 0.10f) * h));
+    }
+
+    private void DrawHover(DrawContext dc, Item it, RectF r)
+    {
+        float h = it.HoverGlow.Value;
+        if (h > 0.01f) dc.FillRound(r.Inflate(0, -Pad * 0.45f), 12, dc.InkColor(0.12f * h));
+    }
+
+    /// <summary>
+    /// Offsets for a soft halo: a ring at 1 px and a fainter one at 2 px. Drawn in the
+    /// opposite colour to the ink, it keeps icons and text readable even where the
+    /// wallpaper behind the clear glass has the same colour as they do.
+    /// </summary>
+    private static readonly (Vector2 Offset, float Weight)[] Halo = BuildHalo();
+
+    private static (Vector2, float)[] BuildHalo()
+    {
+        var list = new List<(Vector2, float)>();
+        for (int i = 0; i < 8; i++)
+        {
+            float a = i * MathF.PI / 4;
+            list.Add((new Vector2(MathF.Cos(a), MathF.Sin(a)) * 1.0f, 1.0f));
+            list.Add((new Vector2(MathF.Cos(a + MathF.PI / 8), MathF.Sin(a + MathF.PI / 8)) * 2.0f, 0.45f));
+        }
+        list.Add((new Vector2(0, 1.5f), 1.0f)); // a little more below, like a drop shadow
+        return list.ToArray();
+    }
+
+    private static Color4 HaloColor(DrawContext dc, float alpha) =>
+        dc.Ink > 0.5f ? new Color4(1, 1, 1, 0.20f * alpha) : new Color4(0, 0, 0, 0.20f * alpha);
+
+    /// <summary>Text with a soft contrasting halo.</summary>
+    private static void TextS(DrawContext dc, string text, RectF r, float size, float alpha, FontWeight weight)
+    {
+        var halo = HaloColor(dc, alpha);
+        foreach (var (o, w) in Halo) dc.Text(text, r.Offset(o.X, o.Y), size, Ui.WithAlpha(halo, halo.A * w), HAlign.Center, weight);
+        dc.Text(text, r, size, dc.InkColor(alpha), HAlign.Center, weight);
+    }
+
+    /// <summary>An icon-font symbol with a soft contrasting halo.</summary>
+    private static void GlyphS(DrawContext dc, string glyph, RectF r, float size, float alpha)
+    {
+        var halo = HaloColor(dc, alpha);
+        foreach (var (o, w) in Halo) dc.Glyph(glyph, r.Offset(o.X, o.Y), size, Ui.WithAlpha(halo, halo.A * w));
+        dc.Glyph(glyph, r, size, dc.InkColor(alpha));
+    }
+
+    /// <summary>A small dot with a contrasting rim.</summary>
+    private static void DotS(DrawContext dc, Vector2 c, float radius, Color4 color)
+    {
+        var halo = HaloColor(dc, color.A);
+        dc.FillCircle(c, radius + 1.6f, Ui.WithAlpha(halo, halo.A * 1.6f));
+        dc.FillCircle(c, radius, color);
+    }
+
+    private static void PillS(DrawContext dc, RectF r, Color4 color)
+    {
+        var halo = HaloColor(dc, color.A);
+        dc.FillRound(r.Inflate(1.6f), r.H / 2 + 1.6f, Ui.WithAlpha(halo, halo.A * 1.6f));
+        dc.FillRound(r, r.H / 2, color);
+    }
+
+    private void DrawTrayGlyph(DrawContext dc, Item it, string glyph, float size, float alpha, float dim = 1f)
+    {
+        var g = Panel.Glass;
+        var r = new RectF(it.X + it.Shift.Value, g.CenterY - TileH / 2, it.W, TileH);
+        float h = it.HoverGlow.Value;
+        if (h > 0.01f) dc.FillRound(r.Inflate(-1, -2), 10, dc.InkColor((it == _pressed ? 0.18f : 0.12f) * h));
+        GlyphS(dc, glyph, r, size, alpha * dim * (it == _pressed ? 0.7f : 1f));
+    }
+
+    private void DrawLauncher(DrawContext dc, float cx, float baseY, Item it, float alpha)
+    {
+        float size = S * it.Mag.Value;
+        var r = RectF.FromCenter(cx, Panel.Glass.CenterY + it.Bounce.Value, size, size);
+        // A small glass tile with a 3×3 grid of dots.
+        dc.FillRound(r.Inflate(-size * 0.04f), size * 0.26f, dc.InkColor(0.10f * alpha));
+        dc.StrokeRound(r.Inflate(-size * 0.04f - 0.5f), size * 0.26f, dc.InkColor(0.16f * alpha), 1f);
+        float step = size * 0.17f, dot = size * 0.045f;
+        var shadow = dc.Ink > 0.5f ? new Color4(1, 1, 1, 0.3f * alpha) : new Color4(0, 0, 0, 0.3f * alpha);
+        for (int i = -1; i <= 1; i++)
+        for (int j = -1; j <= 1; j++)
+        {
+            var c = new Vector2(r.CenterX + i * step, r.CenterY + j * step);
+            dc.FillCircle(c + new Vector2(0, 0.8f), dot, shadow);
+            dc.FillCircle(c, dot, dc.InkColor((it == _pressed ? 0.7f : 0.95f) * alpha));
+        }
+    }
+
+    private void DrawApp(DrawContext dc, Item it, float cx, float baseY, float alpha, float extraScale)
+    {
+        var app = it.App!;
+        float size = S * it.Mag.Value * extraScale;
+        int px = (int)(MathF.Ceiling(S * HoverScale * Panel.Scale / 16f) * 16);
+        var icon = App.Icons.Get(app.IconSource, px);
+        var r = it == _drag
+            ? new RectF(cx - size / 2, baseY - size, size, size)
+            : RectF.FromCenter(cx, Panel.Glass.CenterY + it.Bounce.Value, size, size);
+        float iconAlpha = alpha * (it == _pressed && _drag is null ? 0.72f : 1f);
+        if (it.DropGlow.Value > 0.01f)
+        {
+            // A soft accent glow says "drop here to open with this app".
+            float k = it.DropGlow.Value;
+            var glow = r.Inflate(size * 0.10f);
+            dc.FillRound(glow, glow.H * 0.3f, Ui.WithAlpha(Ui.Accent, 0.30f * k * alpha));
+            dc.StrokeRound(glow, glow.H * 0.3f, Ui.WithAlpha(Ui.Accent, 0.85f * k * alpha), 1.5f);
+        }
+        if (icon is not null && MathF.Abs(it.Lid.Value) > 0.01f && it != _drag)
+        {
+            // Behind the lid: a softly lit pocket in the icon's own colour, where the window goes.
+            float lid = Math.Clamp(it.Lid.Value, 0, 1);
+            var g = icon.Glow;
+            var pocket = r.Inflate(-size * 0.07f);
+            float rad = size * 0.23f;
+            dc.FillRound(pocket, rad, new Color4(g.X * 0.35f, g.Y * 0.35f, g.Z * 0.35f, 0.92f * lid * alpha));
+            dc.FillRound(pocket with { H = pocket.H * 0.55f }, rad, new Color4(g.X, g.Y, g.Z, 0.35f * lid * alpha));
+            dc.StrokeRound(pocket.Inflate(-0.5f), rad, new Color4(1, 1, 1, 0.30f * lid * alpha), 1f);
+            // The icon itself tips forward over its bottom edge (a little back past shut as it snaps closed).
+            float angle = Math.Clamp(it.Lid.Value, -0.2f, 1.1f) * 0.95f;
+            dc.ImageTilted(icon, r, angle, iconAlpha);
+        }
+        else if (icon is not null)
+        {
+            dc.Image(icon, r, iconAlpha);
+        }
+        else
+        {
+            dc.FillRound(r.Inflate(-size * 0.08f), size * 0.22f, dc.InkColor(0.14f * alpha));
+            dc.Text(app.Name.Length > 0 ? app.Name[..1].ToUpperInvariant() : "?", r, size * 0.4f, dc.InkColor(0.8f * alpha), HAlign.Center, FontWeight.SemiBold);
+        }
+
+        if (it == _drag) return;
+        float y = Panel.Glass.Bottom - Pad * 0.42f;
+        var media = App.Status.Media;
+        if (media is not null && media.IsFrom(app) && (media.Title.Length > 0 || media.Artist.Length > 0))
+        {
+            DrawNowPlaying(dc, media, r, cx, y, alpha, icon?.Glow ?? new Vector3(1, 1, 1));
+            return;
+        }
+        var wins = App.Windows.WindowsOf(app).ToList();
+        if (wins.Count == 0) return;
+        bool active = wins.Any(w => w.Handle == App.Windows.Foreground);
+        bool flashing = wins.Any(w => w.Flashing);
+        if (flashing)
+        {
+            float k = 0.5f + 0.5f * MathF.Sin(_pulse * 6f);
+            var amber = new Color4(1f, 0.66f, 0.2f, (0.6f + 0.4f * k) * alpha);
+            PillS(dc, RectF.FromCenter(cx, y, 16 + 4 * k, 4), amber);
+        }
+        else if (active)
+        {
+            PillS(dc, RectF.FromCenter(cx, y, 16, 4), dc.Ink > 0.5f ? Ui.WithAlpha(Ui.Accent, alpha) : new Color4(1, 1, 1, alpha));
+        }
+        else
+        {
+            DotS(dc, new Vector2(cx, y), 2.1f, dc.InkColor(0.8f * alpha));
+            if (wins.Count > 1) DotS(dc, new Vector2(cx + 6, y), 2.1f, dc.InkColor(0.55f * alpha));
+        }
+    }
+
+    /// <summary>
+    /// The player's icon wears the album art as a small badge and a thin progress bar in
+    /// place of the open-app dot, tinted with the icon's own colour.
+    /// </summary>
+    private void DrawNowPlaying(DrawContext dc, SystemStatus.MediaInfo m, RectF icon, float cx, float y, float alpha, Vector3 tint)
+    {
+        if (m.Art is not null)
+        {
+            float b = icon.W * 0.46f;
+            var badge = new RectF(icon.Right - b * 0.78f, icon.Bottom - b * 0.78f, b, b);
+            dc.FillRound(badge.Offset(0, 1.2f).Inflate(1.6f), b * 0.28f, new Color4(0, 0, 0, 0.28f * alpha));
+            dc.FillRound(badge.Inflate(1.3f), b * 0.28f, new Color4(1, 1, 1, 0.9f * alpha));
+            dc.ImageRound(m.Art, badge, b * 0.24f, alpha * (m.Playing ? 1f : 0.55f));
+            if (!m.Playing) dc.Glyph(Glyphs.Pause, badge, b * 0.42f, new Color4(1, 1, 1, 0.95f * alpha));
+        }
+        float p = m.Progress;
+        float w = MathF.Round(S * 0.62f);
+        var track = RectF.FromCenter(cx, y, w, 3.5f);
+        PillS(dc, track, dc.InkColor(0.22f * alpha));
+        if (p >= 0)
+        {
+            var fill = new Color4(0.35f + 0.65f * tint.X, 0.35f + 0.65f * tint.Y, 0.35f + 0.65f * tint.Z, alpha);
+            dc.FillRound(new RectF(track.X, track.Y, MathF.Max(track.H, track.W * p), track.H), track.H / 2, fill);
+        }
+        else
+        {
+            DotS(dc, new Vector2(cx, y), 2.1f, dc.InkColor(0.8f * alpha));
+        }
+    }
+
+    // ------------------------------------------------------------------ input
+
+    private Item? HitTest(Vector2 p)
+    {
+        var g = Panel.Glass;
+        if (p.Y < g.Y - 2 || p.Y > g.Bottom + 2) return null;
+        foreach (var it in _items)
+        {
+            if (it.Removing || it.Kind == Kind.Separator) continue;
+            float half = (it.W + Gap) / 2;
+            if (MathF.Abs(p.X - it.CenterX) <= half) return it;
+        }
+        return null;
+    }
+
+    public override void OnMouseMove(Vector2 p)
+    {
+        _mouse = p;
+        if (_pressed is not null && _drag is null && _pressButton == MouseButton.Left && _pressed.Pinned &&
+            Vector2.Distance(p, _pressPos) > 7)
+        {
+            _drag = _pressed;
+            _dragGrab = _pressPos.X - _drag.CenterX;
+            App.HideTooltip();
+        }
+        if (_drag is not null)
+        {
+            DragReorder();
+        }
+        var hover = HitTest(p);
+        if (hover != _hover)
+        {
+            _hover = hover;
+            _tipTimer = 0;
+            // Warm up the right-click menu: its recent files and their icons.
+            if (hover is { Kind: Kind.App, App: { } a })
+                foreach (var f in JumpList.Recent(a)) App.Icons.Get(f, 32);
+        }
+        Invalidate();
+    }
+
+    public override void OnMouseLeave()
+    {
+        if (_drag is not null) return; // captured; keep dragging
+        _hover = null;
+        _mouse = new(-1000, -1000);
+        App.HideTooltip();
+        _tipItem = null;
+        Invalidate();
+    }
+
+    public override void OnMouseDown(Vector2 p, MouseButton button)
+    {
+        _pressed = HitTest(p);
+        _pressButton = button;
+        _pressPos = p;
+        App.HideTooltip();
+        _tipItem = null;
+        Panel.CaptureMouse();
+        Invalidate();
+    }
+
+    public override void OnMouseUp(Vector2 p, MouseButton button)
+    {
+        Panel.ReleaseMouse();
+        var pressed = _pressed;
+        _pressed = null;
+        if (_drag is not null)
+        {
+            var drag = _drag;
+            _drag = null;
+            if (p.Y < Panel.Glass.Y - 60)
+            {
+                App.Unpin(drag.App!);
+            }
+            else
+            {
+                drag.Shift.Value = (_mouse.X - _dragGrab) - (drag.X + drag.W / 2);
+                drag.Shift.Target = 0;
+                App.SetPinOrder(_items.Where(i => i.Pinned && !i.Removing).Select(i => i.App!.Id).ToList());
+            }
+            Invalidate();
+            return;
+        }
+        var hit = HitTest(p);
+        if (hit is null)
+        {
+            if (button == MouseButton.Right) ShowDockMenu(p);
+            return;
+        }
+        if (hit != pressed || button != _pressButton) return;
+        Click(hit, button);
+        Invalidate();
+    }
+
+    public override void OnMouseWheel(Vector2 p, float notches)
+    {
+        var it = HitTest(p);
+        if (it?.Kind == Kind.Volume)
+        {
+            App.Status.SetVolume(App.Status.Volume + notches * 0.02f);
+            ShowTip(it, immediate: true);
+            Invalidate();
+        }
+        else if (it is { Kind: Kind.App, App: { } app })
+        {
+            // Scroll over an app to flip through its windows.
+            var wins = App.Windows.WindowsOf(app).ToList();
+            if (wins.Count == 0) return;
+            int cur = wins.FindIndex(w => w.Handle == App.Windows.Foreground);
+            int next = cur < 0 ? 0 : (cur + (notches < 0 ? 1 : -1) + wins.Count) % wins.Count;
+            if (cur >= 0 && wins.Count == 1) return;
+            App.HideTooltip();
+            wins[next].Activate();
+            it.Bounce.Velocity = -90;
+            Invalidate();
+        }
+    }
+
+    private void DragReorder()
+    {
+        var drag = _drag!;
+        float x = _mouse.X - _dragGrab;
+        int index = _items.IndexOf(drag);
+        // Swap with a neighbouring pinned item once the dragged icon passes its centre.
+        if (index > 0 && _items[index - 1].Pinned && !_items[index - 1].Removing && x < _items[index - 1].CenterX)
+        {
+            Swap(index, index - 1);
+        }
+        else if (index < _items.Count - 1 && _items[index + 1].Pinned && !_items[index + 1].Removing && x > _items[index + 1].CenterX)
+        {
+            Swap(index, index + 1);
+        }
+    }
+
+    private void Swap(int a, int b)
+    {
+        var other = _items[b];
+        float before = other.X;
+        (_items[a], _items[b]) = (_items[b], _items[a]);
+        Layout(Panel.Bounds.Width / Panel.Scale);
+        other.Shift.Value += before - other.X;
+        other.Shift.Target = 0;
+    }
+
+    private int AnchorX(Item it) => Panel.ToScreen(new Vector2(it.CenterX, 0)).X;
+
+    private void Click(Item it, MouseButton button)
+    {
+        int ax = AnchorX(it);
+        if (button == MouseButton.Right)
+        {
+            if (it.Kind == Kind.App) ShowAppMenu(it);
+            else ShowDockMenu(new Vector2(it.CenterX, Panel.Glass.Y));
+            return;
+        }
+        switch (it.Kind)
+        {
+            case Kind.Launcher:
+                if (button == MouseButton.Left) App.ToggleLauncher();
+                break;
+            case Kind.App:
+            {
+                bool shift = Native.GetKeyState(Native.VK_SHIFT) < 0, ctrl = Native.GetKeyState(Native.VK_CONTROL) < 0;
+                if (button == MouseButton.Left && shift && ctrl && it.App!.FilePath is { } fp && fp.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    it.App.Launch(admin: true); // like the taskbar: Ctrl+Shift+click runs as administrator
+                    it.Bounce.Velocity = -330;
+                }
+                else if (it.App!.IsFolder && button == MouseButton.Left) App.ShowStack(it.App, ax);
+                else if (button == MouseButton.Middle || shift) Launch(it); // a new window
+                else ClickApp(it, ax);
+                break;
+            }
+            case Kind.Chevron:
+                App.TogglePopup(App.TrayPopup, ax);
+                break;
+            case Kind.Network:
+                App.TogglePopup(App.NetworkPopup, ax);
+                break;
+            case Kind.Volume:
+                App.TogglePopup(App.VolumePopup, ax);
+                break;
+            case Kind.Battery:
+                SystemStatus.OpenUri("ms-settings:batterysaver");
+                break;
+            case Kind.Clock:
+                App.TogglePopup(App.CalendarPopup, ax);
+                break;
+        }
+    }
+
+    private void Launch(Item it)
+    {
+        it.App!.Launch();
+        StartLaunchBounce(it);
+    }
+
+    private static void StartLaunchBounce(Item it)
+    {
+        it.Bounce.Velocity = -330;
+        it.LaunchBaseline = it.App is null ? 0 : App.Windows.WindowsOf(it.App).Count();
+        it.LaunchUntil = Environment.TickCount64 + 6000;
+        it.LaunchForeground = App.Windows.Foreground;
+    }
+
+    /// <summary>The screen rectangle (physical px) of the app's icon, for the minimise animation.</summary>
+    public bool IconScreenRect(AppEntry app, out Native.RECT rect)
+    {
+        rect = default;
+        var it = _items.FirstOrDefault(i => i.Kind == Kind.App && !i.Removing && i.App is not null
+            && (ReferenceEquals(i.App, app) || i.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)));
+        if (it is null) return false;
+        float s = Panel.Scale;
+        var b = Panel.Bounds;
+        float size = S * it.Mag.Value;
+        int l = b.Left + (int)((it.CenterX - size / 2) * s), t = b.Top + (int)((Panel.Glass.CenterY - size / 2) * s);
+        rect = new Native.RECT(l, t, l + (int)(size * s), t + (int)(size * s));
+        return true;
+    }
+
+    private Item? ItemOf(AppEntry app) => _items.FirstOrDefault(i => i.Kind == Kind.App && i.App is not null
+        && (ReferenceEquals(i.App, app) || i.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>A window is about to pour into (or out of) this app: its icon tips open.</summary>
+    public void GenieOpen(AppEntry app)
+    {
+        if (ItemOf(app) is not { } it) return;
+        it.Lid.Target = 1;
+        it.Bounce.Velocity = -60; // it lifts a touch as it opens
+        Invalidate();
+    }
+
+    /// <summary>The window has gone in (or come out): the lid snaps shut with a little dip.</summary>
+    public void Receive(AppEntry app)
+    {
+        if (ItemOf(app) is not { } it) return;
+        it.Lid.Target = 0;
+        it.Lid.Velocity -= 4; // shut with a snap, overshooting a little
+        it.Bounce.Velocity = 140; // a dip, as if it caught the window
+        Invalidate();
+    }
+
+    /// <summary>Win+1…9 (and 0 for the tenth): opens or switches to that app, like the taskbar.</summary>
+    public void ActivateSlot(int index)
+    {
+        var apps = _items.Where(i => i.Kind == Kind.App && !i.Removing).ToList();
+        if (index < 0 || index >= apps.Count) return;
+        var it = apps[index];
+        App.ClosePopups();
+        var wins = App.Windows.WindowsOf(it.App!).ToList();
+        if (wins.Count == 0)
+        {
+            Launch(it);
+            return;
+        }
+        // Already in front: go to its next window (or minimise a single one), like the taskbar.
+        int fg = wins.FindIndex(w => w.Handle == App.Windows.Foreground);
+        if (fg >= 0 && wins.Count == 1 && !Native.IsIconic(wins[0].Handle)) App.MinimizeWindow(wins[0]);
+        else Bring(wins[(fg + 1) % wins.Count]);
+        it.Bounce.Velocity = -160;
+        Invalidate();
+    }
+
+    private void ClickApp(Item it, int anchorX)
+    {
+        Fx.Ripple(new Vector2(it.CenterX, Panel.Glass.CenterY));
+        Invalidate();
+        var wins = App.Windows.WindowsOf(it.App!).ToList();
+        _tipTimer = -0.9f; // don't pop the previews straight back up after a click
+        if (wins.Count > 1)
+        {
+            App.ShowPreviews(it.App!, anchorX); // keeps hover previews open, toggles otherwise
+            return;
+        }
+        App.ClosePopups();
+        if (wins.Count == 0)
+        {
+            Launch(it);
+        }
+        else if (wins.Count == 1)
+        {
+            var w = wins[0];
+            if (w.Handle == App.Windows.Foreground && !Native.IsIconic(w.Handle)) App.MinimizeWindow(w);
+            else Bring(w);
+        }
+    }
+
+    /// <summary>Activates a window; a minimised one grows back out of its icon (the genie).</summary>
+    private static void Bring(TrackedWindow w)
+    {
+        if (Native.IsIconic(w.Handle) && App.GenieRestore(w)) return;
+        w.Activate();
+    }
+
+    private void ShowAppMenu(Item it)
+    {
+        var app = it.App!;
+        var wins = App.Windows.WindowsOf(app).ToList();
+        var items = new List<MenuItem> { new(app.Name, Header: true, Icon: App.Icons.Get(app.IconSource, 32)) };
+        foreach (var w in wins.Take(8))
+        {
+            var win = w;
+            items.Add(new MenuItem(string.IsNullOrWhiteSpace(w.Title) ? app.Name : w.Title, Glyphs.Open, () => win.Activate()));
+        }
+        if (wins.Count > 0) items.Add(MenuItem.Sep);
+        // Recent files, from the app's own jump list: open one with this app.
+        var recent = JumpList.Recent(app);
+        if (recent.Count > 0)
+        {
+            items.Add(new MenuItem(L.T("recent"), Header: true));
+            foreach (var file in recent)
+            {
+                var f = file;
+                items.Add(new MenuItem(Path.GetFileName(f.TrimEnd('\\')), Glyphs.Document, () =>
+                {
+                    App.ClosePopups();
+                    if (!OpenWith.Open(app, new DropPayload(new[] { f }, Array.Empty<string>()))) ShellFiles.Open(f);
+                    if (!App.Windows.WindowsOf(app).Any()) StartLaunchBounce(it);
+                }, Icon: App.Icons.Get(f, 32)));
+            }
+            items.Add(MenuItem.Sep);
+        }
+        items.Add(new MenuItem(wins.Count > 0 ? L.T("new.window") : L.T("open"), Glyphs.NewWindow, () => Launch(it)));
+        if (app.Id != "exe:unknown")
+        {
+            items.Add(App.IsPinned(app)
+                ? new MenuItem(L.T("unpin"), Glyphs.Unpin, () => App.Unpin(app))
+                : new MenuItem(L.T("pin"), Glyphs.Pin, () => App.Pin(app)));
+        }
+        if (app.FilePath is not null)
+        {
+            if (app.FilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                items.Add(new MenuItem(L.T("run.admin"), Glyphs.Shield, () => app.Launch(admin: true)));
+            items.Add(new MenuItem(L.T("open.location"), Glyphs.Folder, app.OpenFileLocation));
+        }
+        if (wins.Count > 0)
+        {
+            items.Add(MenuItem.Sep);
+            items.Add(wins.Count == 1
+                ? new MenuItem(L.T("close.window"), Glyphs.Close, () => wins[0].Close(), Danger: true)
+                : new MenuItem(L.T("close.all"), Glyphs.Close, () => wins.ForEach(w => w.Close()), Danger: true));
+        }
+        App.ShowMenuAboveDock(items, AnchorX(it));
+    }
+
+    private void ShowDockMenu(Vector2 p)
+    {
+        var items = new List<MenuItem>
+        {
+            new(L.T("settings"), Glyphs.Settings, () => App.OpenSettings()),
+            new(L.T("screenshot"), Glyphs.Camera, () => App.TakeScreenshot()),
+            new(L.T("task.manager"), Glyphs.TaskManager, () => SystemStatus.Run("taskmgr.exe")),
+            MenuItem.Sep,
+            new(L.T("quit.dock"), Glyphs.Exit, () => App.Quit(), Danger: true),
+        };
+        // Offer the Downloads stack until it's on the dock.
+        string? downloads = KnownFolders.Downloads;
+        if (downloads is not null && App.Catalog.Loaded)
+        {
+            var entry = App.Catalog.ForExe(downloads);
+            if (!App.IsPinned(entry)) items.Insert(0, new MenuItem(L.T("add.downloads"), Glyphs.Folder, () => App.Pin(entry)));
+        }
+        App.ShowMenuAboveDock(items, Panel.ToScreen(p).X);
+    }
+
+    // ------------------------------------------------------------------ drag and drop from other apps
+
+    private static bool IsPinnable(DropPayload p) => p.Paths.Count > 0;
+
+    private bool _dropMove;
+
+    private static bool CanAccept(AppEntry app, DropPayload p) => app.IsFolder ? p.Paths.Count > 0 : OpenWith.CanOpen(app, p);
+
+    public uint DragEnter(DropPayload payload, Native.POINT screen, uint keys)
+    {
+        _drop = payload;
+        _dropItem = null;
+        _dropMove = false;
+        App.ClosePopups();
+        return DragOver(screen, keys);
+    }
+
+    public uint DragOver(Native.POINT screen, uint keys)
+    {
+        if (_drop is null) return DropTarget.DROPEFFECT_NONE;
+        var p = Panel.FromScreen(screen.X, screen.Y);
+        _mouse = p;
+        var hit = HitTest(p);
+        _hover = hit;
+        long now = Environment.TickCount64;
+        if (hit != _dropItem)
+        {
+            _dropItem = hit;
+            _dropSince = now;
+            _dropSprung = false;
+            ShowDropTip();
+        }
+        _insertX = InsertionX(p.X);
+        Invalidate();
+
+        if (hit is { Kind: Kind.App, App: { IsFolder: true } folder })
+        {
+            if (_drop.Paths.Count == 0) return DropTarget.DROPEFFECT_NONE;
+            bool move = ShellFiles.ShouldMove(_drop.Paths, folder.Id[4..], keys);
+            if (move != _dropMove) { _dropMove = move; ShowDropTip(); }
+            return move ? DropTarget.DROPEFFECT_MOVE : DropTarget.DROPEFFECT_COPY;
+        }
+        if (hit is { Kind: Kind.App, App: { } app })
+        {
+            // Hold over a running app and its window comes forward, so you can drop right into it.
+            var wins = App.Windows.WindowsOf(app).ToList();
+            if (!_dropSprung && wins.Count > 0 && now - _dropSince > 650)
+            {
+                _dropSprung = true;
+                (wins.FirstOrDefault(w => w.Handle == App.Windows.Foreground) ?? wins[^1]).Activate();
+                hit.Bounce.Velocity = -180;
+            }
+            return OpenWith.CanOpen(app, _drop) ? DropTarget.DROPEFFECT_COPY : DropTarget.DROPEFFECT_NONE;
+        }
+        if (hit is null || hit.Kind == Kind.Launcher)
+        {
+            return IsPinnable(_drop) ? DropTarget.DROPEFFECT_LINK : DropTarget.DROPEFFECT_NONE;
+        }
+        return DropTarget.DROPEFFECT_NONE;
+    }
+
+    public void DragLeave()
+    {
+        EndDrop();
+    }
+
+    public uint Drop(DropPayload payload, Native.POINT screen, uint keys)
+    {
+        uint effect = DragOver(screen, keys);
+        var target = _dropItem;
+        var p = Panel.FromScreen(screen.X, screen.Y);
+        EndDrop();
+        if (effect == DropTarget.DROPEFFECT_NONE) return effect;
+
+        if (target is { Kind: Kind.App, App: { IsFolder: true } folder })
+        {
+            // Into the folder, with Windows' own progress, conflict prompts and undo.
+            bool move = effect == DropTarget.DROPEFFECT_MOVE;
+            ShellFiles.CopyOrMove(payload.Paths, folder.Id[4..], move);
+            target.Bounce.Velocity = -260;
+            return effect;
+        }
+        if (target is { Kind: Kind.App, App: { } app })
+        {
+            if (OpenWith.Open(app, payload))
+            {
+                if (App.Windows.WindowsOf(app).Any()) target.Bounce.Velocity = -330;
+                else StartLaunchBounce(target);
+                return DropTarget.DROPEFFECT_COPY;
+            }
+            return DropTarget.DROPEFFECT_NONE;
+        }
+
+        // Dropped on the dock itself: pin what was dropped, where it was dropped.
+        int index = InsertionIndex(p.X);
+        var order = _items.Where(i => i.Pinned && !i.Removing).Select(i => i.App!.Id).ToList();
+        int added = 0;
+        foreach (var path in payload.Paths.Take(12))
+        {
+            var entry = AppForPath(path);
+            if (entry is null) continue;
+            order.RemoveAll(id => id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase));
+            order.Insert(Math.Clamp(index + added, 0, order.Count), entry.Id);
+            if (!App.IsPinned(entry)) App.Pin(entry);
+            added++;
+        }
+        if (added == 0) return DropTarget.DROPEFFECT_NONE;
+        App.SetPinOrder(order);
+        return DropTarget.DROPEFFECT_LINK;
+    }
+
+    private void EndDrop()
+    {
+        _drop = null;
+        _dropItem = null;
+        _hover = null;
+        _mouse = new(-1000, -1000);
+        App.HideTooltip();
+        _tipItem = null;
+        Invalidate();
+    }
+
+    /// <summary>How many pinned apps sit left of x: where a dropped app goes.</summary>
+    private int InsertionIndex(float x) => _items.Count(i => i.Pinned && !i.Removing && i.CenterX < x);
+
+    private float InsertionX(float x)
+    {
+        var pinned = _items.Where(i => i.Pinned && !i.Removing).ToList();
+        int n = pinned.Count(i => i.CenterX < x);
+        if (pinned.Count == 0)
+        {
+            var launcher = _items.FirstOrDefault(i => i.Kind == Kind.Launcher);
+            return launcher is null ? x : launcher.X + launcher.W + Gap / 2;
+        }
+        if (n == 0) return pinned[0].X - Gap / 2;
+        var left = pinned[n - 1];
+        return left.X + left.W + Gap / 2;
+    }
+
+    /// <summary>The app a dropped file stands for: a shortcut's program, an exe, or the file or folder itself.</summary>
+    private static AppEntry? AppForPath(string path)
+    {
+        try
+        {
+            if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+            {
+                var item = ShellInterop.CreateItem(path);
+                try
+                {
+                    var aumid = ShellInterop.GetString(item, ShellInterop.PKEY_AppUserModel_ID);
+                    if (aumid is not null && App.Catalog.FindById(aumid) is { } byId) return byId;
+                    var target = ShellInterop.GetString(item, ShellInterop.PKEY_Link_TargetParsingPath);
+                    if (target is not null && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+                        return App.Catalog.ForWindow(null, target);
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(item);
+                }
+            }
+            if (File.Exists(path) || Directory.Exists(path)) return App.Catalog.ForWindow(null, path);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Could not pin {path}: {ex.Message}");
+        }
+        return null;
+    }
+
+    private void ShowDropTip()
+    {
+        if (_drop is null) return;
+        var it = _dropItem;
+        string? text = null;
+        float x;
+        if (it is { Kind: Kind.App, App: { IsFolder: true } folder } && _drop.Paths.Count > 0)
+        {
+            text = L.T(_dropMove ? "drop.move" : "drop.copy", folder.Name);
+            x = it.CenterX;
+        }
+        else if (it is { Kind: Kind.App, App: { } app })
+        {
+            if (!OpenWith.CanOpen(app, _drop)) { App.HideTooltip(); _tipItem = null; return; }
+            text = L.T("drop.open", app.Name);
+            x = it.CenterX;
+        }
+        else if ((it is null || it.Kind == Kind.Launcher) && IsPinnable(_drop))
+        {
+            text = L.T("pin");
+            x = _mouse.X;
+        }
+        else
+        {
+            App.HideTooltip();
+            _tipItem = null;
+            return;
+        }
+        _tipItem = it;
+        App.ShowTooltip(text, Panel.ToScreen(new Vector2(x, 0)).X, Panel.ToScreen(new Vector2(0, Panel.Glass.Y)).Y);
+    }
+
+    // ------------------------------------------------------------------ tooltips
+
+    private void UpdateTooltip(float dt)
+    {
+        if (_drop is not null) return; // the drop code shows its own tips
+        // Resting on a running app shows its windows instead of a tooltip.
+        if (_hover is { Kind: Kind.App, App: { } hoverApp } && _drag is null && _pressed is null
+            && App.Windows.WindowsOf(hoverApp).Any() && (!App.AnyPopupOpen || App.HoverPreviewOpen))
+        {
+            _tipTimer += dt;
+            if (_tipTimer > (App.HoverPreviewOpen ? 0.12f : 0.5f))
+            {
+                if (_tipItem is not null) App.HideTooltip();
+                _tipItem = null;
+                App.HoverPreview(hoverApp, AnchorX(_hover));
+            }
+            return;
+        }
+        if (_hover is null || _drag is not null || _pressed is not null || App.AnyPopupOpen)
+        {
+            if (_tipItem is not null && !App.AnyPopupOpen) App.HideTooltip();
+            _tipItem = null;
+            return;
+        }
+        _tipTimer += dt;
+        if (_tipItem == _hover)
+        {
+            // Keep live text (volume, clock) fresh.
+            if (_hover.Kind is Kind.Volume or Kind.Network or Kind.Battery) ShowTip(_hover, true);
+            return;
+        }
+        if (_tipTimer > 0.45f || App.TooltipVisible) ShowTip(_hover, true);
+    }
+
+    private void ShowTip(Item it, bool immediate)
+    {
+        string text = it.Kind switch
+        {
+            Kind.Launcher => L.T("all.apps"),
+            Kind.App => TipForApp(it.App!),
+            Kind.Chevron => L.T("bg.apps"),
+            Kind.Network => NetworkText(),
+            Kind.Volume => App.Status.Muted ? $"{L.T("volume")}: {L.T("mute")}" : $"{L.T("volume")} {(int)Math.Round(App.Status.Volume * 100)} %",
+            Kind.Battery => L.T("battery", App.Status.BatteryPercent) + (App.Status.Charging ? $" · {L.T("charging")}" : ""),
+            Kind.Clock => DateTime.Now.ToString("D", L.Culture),
+            _ => "",
+        };
+        if (text.Length == 0) return;
+        _tipItem = it;
+        float top = Panel.Glass.Y;
+        App.ShowTooltip(text, AnchorX(it), Panel.ToScreen(new Vector2(0, top)).Y);
+    }
+
+    private string TipForApp(AppEntry app)
+    {
+        int n = App.Windows.WindowsOf(app).Count();
+        return n > 1 ? $"{app.Name} · {L.T("windows", n)}" : app.Name;
+    }
+
+    public static string NetworkText()
+    {
+        var s = App.Status;
+        return s.Network switch
+        {
+            SystemStatus.NetKind.Wifi => L.T("connected.to", s.Ssid) + (s.Internet ? "" : $" · {L.T("no.internet")}"),
+            SystemStatus.NetKind.Ethernet => L.T("ethernet") + (s.Internet ? "" : $" · {L.T("no.internet")}"),
+            _ => L.T("not.connected"),
+        };
+    }
+
+    public override nint CursorAt(Vector2 p) => 0;
+}

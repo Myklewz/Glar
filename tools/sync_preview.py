@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Copies the shared glass shader core into preview/index.html.
 
-Run this after editing src/GlassDock/Shaders/GlassCore.hlsli, so the browser
+Run this after editing src/Glar/Shaders/GlassCore.hlsli, so the browser
 preview shows exactly what the app draws.
 """
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-core = (root / "src/GlassDock/Shaders/GlassCore.hlsli").read_text(encoding="utf-8")
+core = (root / "src/Glar/Shaders/GlassCore.hlsli").read_text(encoding="utf-8")
 html_path = root / "preview/index.html"
 html = html_path.read_text(encoding="utf-8")
 

@@ -1,4 +1,4 @@
-# Glass Dock
+# Glar
 
 A taskbar replacement for Windows, made of glass that bends light like the real
 thing.
@@ -76,7 +76,7 @@ thing.
 - **Fullscreen apps and games are left alone.** When any app goes fullscreen on
   the dock's monitor, the dock disappears at once. That covers games, F11 in a
   browser, video players and presentations, even if you're working on another
-  monitor. While it's hidden, Glass Dock:
+  monitor. While it's hidden, Glar:
   - stops capturing the screen;
   - removes its keyboard and mouse hooks completely, so it neither watches nor
     sends any input (nothing for an anti-cheat to see);
@@ -86,21 +86,21 @@ thing.
   fullscreen, so it keeps the dock.
 - **5 languages**: English, Français, Español, Português, Deutsch. The default
   follows Windows.
-- **The taskbar steps aside.** Glass Dock turns on Windows' own *Automatically
+- **The taskbar steps aside.** Glar turns on Windows' own *Automatically
   hide the taskbar* setting and hides the main screen's taskbar. Windows then
   use the whole screen and slide under the glass. Taskbars on other monitors
   are left alone and simply auto-hide. Your original setting is saved and put
-  back when Glass Dock quits, even if it crashes (a small watchdog process
+  back when Glar quits, even if it crashes (a small watchdog process
   handles that).
 
 ## How the glass works
 
 Windows doesn't let an app see what's behind its own window. Its built-in blur
-(Acrylic/Mica) only smears; it can't bend light. So Glass Dock does it itself:
+(Acrylic/Mica) only smears; it can't bend light. So Glar does it itself:
 
 1. **Capture.** The Desktop Duplication API (the one OBS uses) keeps a copy of
    the screen on the graphics card.
-2. **Stay out of its own picture.** Every Glass Dock window is marked
+2. **Stay out of its own picture.** Every Glar window is marked
    `WDA_EXCLUDEFROMCAPTURE`, so the capture shows what's *behind* the glass.
 3. **Shade.** A pixel shader (`Shaders/GlassCore.hlsli`) treats each panel as a
    real slab of glass:
@@ -126,33 +126,33 @@ It only redraws when the screen behind the glass changes or something moves.
 
 Requires Windows 10 version 2004 (May 2020) or newer, or Windows 11.
 
-- **Download:** get `GlassDock.exe` from the repo's **Releases** page and run
+- **Download:** get `Glar.exe` from the repo's **Releases** page and run
   it. The exe isn't signed, so SmartScreen may warn you: click **More info →
   Run anyway**.
 - **Install:** the welcome screen offers *Install*. It installs for your user
   only (no admin rights): the program goes to
-  `%LOCALAPPDATA%\Programs\Glass Dock`, it gets a Start menu entry, starts with
+  `%LOCALAPPDATA%\Programs\Glar`, it gets a Start menu entry, starts with
   Windows, and appears in *Settings › Apps › Installed apps*, where you can
   uninstall it. Uninstalling brings the Windows taskbar back.
-- **Updates:** installed or not, Glass Dock checks the Releases page a minute
+- **Updates:** installed or not, Glar checks the Releases page a minute
   after it starts and every six hours, downloads a newer version in the
   background and switches to it the next time it starts (or right away from
   *Settings › Updates*). Test builds from the **Actions** tab don't update
   themselves.
 - **Build it yourself:** install the .NET 8 SDK, then:
   ```
-  cd src/GlassDock
+  cd src/Glar
   dotnet run -c Release
   ```
 
-To quit, right-click an empty spot on the dock and choose **Quit Glass Dock**.
-If the Windows taskbar ever stays hidden, run `GlassDock.exe --restore-taskbar`
+To quit, right-click an empty spot on the dock and choose **Quit Glar**.
+If the Windows taskbar ever stays hidden, run `Glar.exe --restore-taskbar`
 (or restart *Windows Explorer* in Task Manager).
 
 ## Screenshots
 
 By default, normal screenshot tools (Win+Shift+S, Print Screen, OBS, Discord)
-can't see Glass Dock. It hides itself from screen capture so that it can see
+can't see Glar. It hides itself from screen capture so that it can see
 what's behind it; otherwise the glass would bend its own reflection.
 
 To stream or record it, turn on **Show in screen capture and streams** in
@@ -161,12 +161,12 @@ bends your wallpaper instead of the live screen (windows behind the dock aren't
 refracted in this mode).
 
 Press **Ctrl+Alt+S**, or right-click the dock and choose *Take screenshot*. That
-saves the whole monitor, with the glass drawn in, to `Pictures\Glass Dock\`.
+saves the whole monitor, with the glass drawn in, to `Pictures\Glar\`.
 
 ## Releases
 
 Push a tag like `v1.2.0` and the build workflow publishes that version as a
-GitHub release with `GlassDock.exe` attached; installed copies update to it.
+GitHub release with `Glar.exe` attached; installed copies update to it.
 
 ## Settings
 
@@ -183,7 +183,7 @@ Right-click the dock and choose **Settings** (or use the gear in the launcher):
 - glass style: clear, frosted or milky, and refraction
 - updates: the current version, and checking or restarting for a new one
 
-Everything is saved in `%APPDATA%\GlassDock\`:
+Everything is saved in `%APPDATA%\Glar\`:
 
 - `settings.json` holds the settings above and your pinned apps.
 - `glass.json` holds the full glass look and updates live when you save it.

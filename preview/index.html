@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Glass Dock – look preview</title>
+<title>Glar – look preview</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
@@ -142,7 +142,7 @@ void main() {
   gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// The glass maths below is copied from src/GlassDock/Shaders/GlassCore.hlsli by tools/sync_preview.py.
+// The glass maths below is copied from src/Glar/Shaders/GlassCore.hlsli by tools/sync_preview.py.
 const fs = `#version 300 es
 precision highp float;
 uniform vec2 WindowSize, CaptureOrigin, CaptureSize, GlassCenter, GlassHalfSize, LightDir;
