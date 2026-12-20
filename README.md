@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" width="96" alt="">
+
 <h1>Glar</h1>
 
 A dock for Windows, made of glass that actually bends light.
@@ -170,8 +172,8 @@ cd src/Glar
 dotnet run -c Release
 ```
 
-Pushing a tag such as `v1.2.0` builds a single self-contained executable and publishes it as a release, which
-installed copies then update to.
+Raising the version in `version.txt` on `main` builds a single self-contained executable and publishes it as a
+release, which installed copies then update to.
 
 ## Notes
 

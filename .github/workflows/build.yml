@@ -1,8 +1,9 @@
 name: Glar build
 
 # Every push builds a test exe (an artifact; it doesn't update itself).
-# Pushing a tag like v1.2.0 builds that version and publishes it as a GitHub
-# release, which installed copies pick up through auto-update.
+# On main, a version in version.txt that has no release yet is built, tagged and
+# published as a GitHub release, which installed copies pick up through auto-update.
+# Pushing a tag like v1.2.0 does the same for that version.
 on:
   push:
     branches: ["**"]
@@ -44,10 +45,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Genie pixel shader failed to compile" }
 
       - name: Work out the version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          $tag = ""
           if ($env:GITHUB_REF -like "refs/tags/v*") {
-            $v = $env:GITHUB_REF_NAME.TrimStart("v")
-            "VERSION_ARGS=-p:Version=$v" >> $env:GITHUB_ENV
+            $tag = $env:GITHUB_REF_NAME
+          } elseif ($env:GITHUB_REF -eq "refs/heads/main") {
+            $candidate = "v" + (Get-Content version.txt -Raw).Trim()
+            gh release view $candidate --repo $env:GITHUB_REPOSITORY *> $null
+            if ($LASTEXITCODE -ne 0) { $tag = $candidate }
+            $global:LASTEXITCODE = 0
+          }
+          if ($tag) {
+            "VERSION_ARGS=-p:Version=$($tag.TrimStart('v'))" >> $env:GITHUB_ENV
+            "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           } else {
             "VERSION_ARGS=-p:VersionSuffix=dev" >> $env:GITHUB_ENV
           }
@@ -69,7 +81,7 @@ jobs:
           path: out/Glar.exe
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME out/Glar.exe --title "Glar $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file .github/release-notes.md
+        run: gh release create $env:RELEASE_TAG out/Glar.exe --target $env:GITHUB_SHA --title "Glar $($env:RELEASE_TAG.TrimStart('v'))" --notes-file .github/release-notes.md
