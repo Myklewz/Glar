@@ -77,6 +77,15 @@ internal sealed class DockView : PanelView, IDropHandler
     private static float Pad => MathF.Round(S * 0.22f);
     private static float GlassH => S + 2 * Pad;
     private static float Gap => MathF.Round(S * 0.17f);
+
+    /// <summary>Space after item i: the status symbols sit close together in their pane.</summary>
+    private float GapAfter(int i)
+    {
+        if (i >= _items.Count - 1) return 0;
+        var it = _items[i];
+        float g = InStatusPane(it) && InStatusPane(_items[i + 1]) ? MathF.Round(S * 0.04f) : Gap;
+        return g * it.Appear.Value;
+    }
     private static float HPad => Pad + 3;
     private static float BottomMargin => (float)App.Settings.BottomMarginDip;
     /// <summary>Space above the glass for magnified and bouncing icons.</summary>
@@ -90,8 +99,8 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         Kind.Launcher or Kind.App => S,
         Kind.Separator => 1,
-        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell or Kind.Control => MathF.Round(S * 0.66f),
-        Kind.Lang => MathF.Round(MathF.Max(S * 0.66f, Ui.Measure("ENG", 11.5f, FontWeight.SemiBold) + 14)),
+        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell or Kind.Control => MathF.Round(S * 0.58f),
+        Kind.Lang => MathF.Round(MathF.Max(S * 0.58f, Ui.Measure("ENG", 11.5f, FontWeight.SemiBold) + 10)),
         Kind.Desktop => MathF.Round(S * 0.2f),
         Kind.Trash => MathF.Round(S * 0.78f),
         Kind.Clock => MathF.Max(Ui.Measure(TimeText, 14, FontWeight.SemiBold), Ui.Measure(DateText, 11.5f)) + 12,
@@ -139,7 +148,6 @@ internal sealed class DockView : PanelView, IDropHandler
         wanted.Add((Kind.Volume, "vol", null, false));
         if (App.Status.HasBattery) wanted.Add((Kind.Battery, "bat", null, false));
         wanted.Add((Kind.Control, "control", null, false));
-        wanted.Add((Kind.Bell, "bell", null, false));
         wanted.Add((Kind.Clock, "clock", null, false));
         wanted.Add((Kind.Desktop, "desktop", null, false));
 
@@ -198,17 +206,18 @@ internal sealed class DockView : PanelView, IDropHandler
 
         // Where each item would be without magnification: the mouse's pull is measured against this.
         float baseTotal = 0;
-        foreach (var it in _items) baseTotal += BaseWidth(it) * it.Appear.Value;
-        baseTotal += Gap * Math.Max(0, _items.Sum(i => i.Appear.Value) - 1) + 2 * HPad;
+        for (int i = 0; i < _items.Count; i++) baseTotal += BaseWidth(_items[i]) * _items[i].Appear.Value + GapAfter(i);
+        baseTotal += 2 * HPad;
         float bx = (winW - baseTotal) / 2 + HPad;
         var gl = Panel.Glass;
         bool near = _hover is not null && _drag is null && _mouse.Y >= gl.Y - 4;
 
-        foreach (var it in _items)
+        for (int idx = 0; idx < _items.Count; idx++)
         {
+            var it = _items[idx];
             float bw = BaseWidth(it) * it.Appear.Value;
             float center = bx + bw / 2;
-            bx += bw + Gap * it.Appear.Value;
+            bx += bw + GapAfter(idx);
             float target = 1;
             if (near && Magnifies(it))
             {
@@ -314,16 +323,13 @@ internal sealed class DockView : PanelView, IDropHandler
             total += it.W;
             visible += it.Appear.Value;
         }
-        float gaps = 0;
-        foreach (var it in _items) gaps += Gap * it.Appear.Value;
-        gaps -= Gap * (_items.Count > 0 ? _items[^1].Appear.Value : 0);
-        total += gaps;
+        for (int i = 0; i < _items.Count; i++) total += GapAfter(i);
 
         float x = (winW - total) / 2 + HPad;
-        foreach (var it in _items)
+        for (int i = 0; i < _items.Count; i++)
         {
-            it.X = x;
-            x += it.W + Gap * it.Appear.Value;
+            _items[i].X = x;
+            x += _items[i].W + GapAfter(i);
         }
         float glassY = WindowHeight - BottomMargin - GlassH;
         var glass = new RectF(MathF.Round((winW - total) / 2), glassY, MathF.Round(total), GlassH);
@@ -375,7 +381,7 @@ internal sealed class DockView : PanelView, IDropHandler
                     DrawTrayText(dc, it, SystemStatus.LayoutCode(App.Status.CurrentLayout), a);
                     break;
                 case Kind.Control:
-                    DrawTrayGlyph(dc, it, "\uE9E9", 15, a);
+                    DrawTrayGlyph(dc, it, App.Status.DoNotDisturb ? "\uE708" : "\uE9E9", 15, a);
                     break;
                 case Kind.Bell:
                     DrawTrayGlyph(dc, it, App.Status.DoNotDisturb ? "\uE708" : "\uEA8F", 15, a);
