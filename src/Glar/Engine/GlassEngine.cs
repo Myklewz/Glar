@@ -753,7 +753,7 @@ internal sealed partial class GlassEngine : IDisposable
             if (n >= MaxBumps) break;
             var r = b.Rect;
             float hw = r.W * s / 2, hh = r.H * s / 2, rad = b.Radius * s;
-            float bevel = Math.Max(1, Math.Min(Math.Min(Math.Min(hw, hh) * 0.5f, Math.Max(rad * 0.6f, 6 * s)), 12 * s));
+            float bevel = Math.Clamp(Math.Min(hw, hh) * 0.5f, 2 * s, 3.5f * s);
             c.BumpRect[n * 4] = r.CenterX * s;
             c.BumpRect[n * 4 + 1] = r.CenterY * s;
             c.BumpRect[n * 4 + 2] = hw;

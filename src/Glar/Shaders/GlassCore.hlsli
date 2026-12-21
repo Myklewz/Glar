@@ -155,7 +155,7 @@ float4 GlassPixel(float2 pixel)
             float2 bout = bgrad / max(length(bgrad), 0.00001);
             // A soft S-shaped rise: flat at the outline, steepest halfway up the edge, flat on
             // top. No sudden change of slope anywhere, so the bent light never steps.
-            float bedge = max(bshape.z, 2.0 * Scale);
+            float bedge = max(bshape.z, 1.5 * Scale);
             float bs = saturate(-bd / bedge);
             float bthick = bshape.y * Thickness * 0.5;
             height += bthick * bs * bs * (3.0 - 2.0 * bs);
