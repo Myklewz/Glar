@@ -159,7 +159,9 @@ float4 GlassPixel(float2 pixel)
             float binner = max(1.0 - pow(ba, 4.0), 0.0005);
             float bthick = bshape.y * Thickness * 0.5;
             height += bthick * pow(binner, 0.4);
-            tilt += bout * clamp((bthick / bedge) * 1.6 * pow(ba, 3.0) * pow(binner, -0.6), -40.0, 40.0);
+            // Fade the edge in over about a pixel so the outline stays smooth, not stepped.
+            float baa = smoothstep(0.0, 1.25 * Scale, -bd);
+            tilt += bout * baa * clamp((bthick / bedge) * 1.6 * pow(ba, 3.0) * pow(binner, -0.6), -40.0, 40.0);
             float bt = bshape.w * smoothstep(0.0, 1.5 * Scale, -bd);
             if (bt > bumpTintAmount)
             {
