@@ -12,8 +12,10 @@ namespace Glar;
 /// </summary>
 internal sealed class LauncherView : PopupView
 {
-    private const float W = 680, H = 620, Cols = 6, CellH = 104, Side = 22;
-    private const float SearchY = 22, SearchH = 46, GridTop = 88, BarH = 74;
+    private const float W = 680, H = 640, Cols = 6, CellH = 104, Side = 22;
+    private const float SearchY = 22, SearchH = 48, GridTop = 86, BarH = 70, SectionH = 34;
+    // The grid opens with the apps opened most recently, then every app.
+    private int _recentCount;
 
     private string _query = "";
     private List<AppEntry> _results = new();
@@ -46,7 +48,7 @@ internal sealed class LauncherView : PopupView
     private RectF BarRect => new(G.X, G.Bottom - BarH, G.W, BarH);
     private float CellW => (GridRect.W) / Cols;
     // The bottom bar is a card; everything in it sits on its centre line with even margins.
-    private RectF BarCard => new(G.X + 14, BarRect.Y + 4, G.W - 28, 56);
+    private RectF BarCard => new(G.X + Side, BarRect.Y + 6, G.W - 2 * Side, 56);
     private RectF PowerRect => new(BarCard.Right - 10 - 40, BarCard.CenterY - 20, 40, 40);
     private RectF SettingsRect => new(PowerRect.X - 8 - 40, BarCard.CenterY - 20, 40, 40);
     private RectF UserRect => new(BarCard.X + 8, BarCard.CenterY - 20, 260, 40);
@@ -75,10 +77,13 @@ internal sealed class LauncherView : PopupView
         var apps = App.Catalog.Apps;
         if (_query.Length == 0)
         {
-            _results = apps.ToList();
+            var recent = App.Settings.RecentApps.Select(App.Catalog.FindById).OfType<AppEntry>().Distinct().Take((int)Cols).ToList();
+            _recentCount = recent.Count;
+            _results = recent.Concat(apps).ToList();
         }
         else
         {
+            _recentCount = 0;
             string q = Ui.Fold(_query.Trim());
             _results = apps
                 .Select(a => (App: a, Score: Score(Ui.Fold(a.Name), q)))
@@ -179,7 +184,8 @@ internal sealed class LauncherView : PopupView
     }
 
     private int Rows => (int)Math.Ceiling(_results.Count / Cols);
-    private float ContentHeight => ListMode ? _list.Count * RowH : Rows * CellH;
+    private float ContentHeight => ListMode ? _list.Count * RowH
+        : _query.Length == 0 ? AllAppsTop + SectionH + (int)Math.Ceiling((_results.Count - _recentCount) / Cols) * CellH + 8 : Rows * CellH;
 
     private RectF RowRect(int i)
     {
@@ -188,11 +194,25 @@ internal sealed class LauncherView : PopupView
     }
     private float MaxScroll => MathF.Max(0, ContentHeight - GridRect.H + 8);
 
+    /// <summary>Where a cell sits in the scrolled content (0 = top of the grid area).</summary>
+    private Vector2 CellPos(int i)
+    {
+        bool sections = _query.Length == 0;
+        if (!sections) return new(i % (int)Cols * CellW, 4 + i / (int)Cols * CellH);
+        float y = 0;
+        if (i < _recentCount) return new(i * CellW, SectionH + y);
+        if (_recentCount > 0) y += SectionH + CellH + 10;
+        int j = i - _recentCount;
+        return new(j % (int)Cols * CellW, y + SectionH + j / (int)Cols * CellH);
+    }
+
+    private float AllAppsTop => _recentCount > 0 ? SectionH + CellH + 10 : 0;
+
     private RectF CellRect(int i)
     {
-        int row = i / (int)Cols, col = i % (int)Cols;
         var gr = GridRect;
-        return new RectF(gr.X + col * CellW, gr.Y + 4 + row * CellH - _scroll.Value, CellW, CellH);
+        var pos = CellPos(i);
+        return new RectF(gr.X + pos.X, gr.Y + pos.Y - _scroll.Value, CellW, CellH);
     }
 
     public override bool Update(float dt)
@@ -215,12 +235,12 @@ internal sealed class LauncherView : PopupView
     {
         // Search box
         var sr = SearchRect;
-        Ui.Inset(dc, sr, 16, _query.Length > 0);
-        dc.Glyph(Glyphs.Search, new RectF(sr.X + 6, sr.Y, 40, sr.H), 16, dc.InkColor(0.7f));
-        var textRect = new RectF(sr.X + 46, sr.Y, sr.W - 60, sr.H);
+        Ui.Inset(dc, sr, sr.H / 2, _query.Length > 0);
+        dc.Glyph(Glyphs.Search, new RectF(sr.X + 10, sr.Y, 40, sr.H), 16, _query.Length > 0 ? Ui.Accent : dc.InkColor(0.6f));
+        var textRect = new RectF(sr.X + 50, sr.Y, sr.W - 66, sr.H);
         if (_query.Length == 0)
         {
-            dc.Text(L.T("search"), textRect, 15, dc.InkColor(0.5f));
+            dc.Text(L.T("search.hint"), textRect, 15, dc.InkColor(0.45f));
             if (_caretOn) dc.FillRect(new RectF(textRect.X, sr.CenterY - 10, 1.5f, 20), dc.InkColor(0.85f));
         }
         else
@@ -249,6 +269,16 @@ internal sealed class LauncherView : PopupView
 
         // Grid
         dc.PushClip(gr);
+        if (!ListMode && _query.Length == 0 && _results.Count > 0)
+        {
+            float sy = gr.Y - _scroll.Value;
+            if (_recentCount > 0)
+            {
+                SectionTitle(dc, L.T("recent"), sy);
+                Ui.Divider(dc, gr.X + 12, gr.Right - 12, sy + SectionH + CellH + 4);
+            }
+            SectionTitle(dc, L.T("all.apps"), sy + AllAppsTop);
+        }
         int px = (int)(MathF.Ceiling(48 * Panel.Scale / 16f) * 16);
         for (int i = 0; i < (ListMode ? 0 : _results.Count); i++)
         {
@@ -269,11 +299,11 @@ internal sealed class LauncherView : PopupView
                     dc.StrokeRound(cell.Inflate(-0.5f), Ui.CardRadius, Ui.WithAlpha(Ui.Accent, 0.7f), 1.2f);
                 }
             }
-            var iconRect = RectF.FromCenter(c.CenterX, c.Y + 36, 46, 46);
+            var iconRect = RectF.FromCenter(c.CenterX, c.Y + 36, 48, 48);
             var icon = App.Icons.Get(app.IconSource, px);
             if (icon is not null) dc.Image(icon, iconRect, _pressedCell == i ? 0.75f : 1f);
             else dc.FillRound(iconRect.Inflate(-3), 11, dc.InkColor(0.12f));
-            dc.Text(app.Name, new RectF(c.X + 6, c.Y + 64, c.W - 12, 32), 12, dc.InkColor(0.92f), HAlign.Center, wrap: true);
+            dc.Text(app.Name, new RectF(c.X + 6, c.Y + 65, c.W - 12, 32), 12, dc.InkColor(hover || selected ? 0.98f : 0.86f), HAlign.Center, wrap: true);
         }
         dc.PopClip();
 
@@ -288,17 +318,25 @@ internal sealed class LauncherView : PopupView
         }
 
         // Bottom bar
-        var bar = BarRect;
-        Ui.Card(dc, BarCard, 16);
+        Ui.Divider(dc, G.X + Side, G.Right - Side, BarRect.Y);
         var ur = UserRect;
-        Ui.HoverFill(dc, ur, 12, Hover(ur), _pressedButton == "user");
-        Ui.Disc(dc, new RectF(ur.X + 4, ur.CenterY - 16, 32, 32), Glyphs.User, 0, 14);
-        dc.Text(UserName, new RectF(ur.X + 44, ur.Y, ur.W - 50, ur.H), 13, dc.InkColor(0.92f), weight: FontWeight.SemiBold);
+        Ui.HoverFill(dc, ur, 20, Hover(ur), _pressedButton == "user");
+        var avatar = new RectF(ur.X + 4, ur.CenterY - 17, 34, 34);
+        Ui.AccentSurface(dc, avatar, 17, glow: false);
+        string initial = UserName.Length > 0 ? UserName[..1].ToUpper(L.Culture) : "";
+        if (initial.Length > 0) dc.Text(initial, avatar, 15, new Color4(1, 1, 1, 1), HAlign.Center, FontWeight.SemiBold);
+        else dc.Glyph(Glyphs.User, avatar, 14, new Color4(1, 1, 1, 1));
+        dc.Text(UserName, new RectF(ur.X + 48, ur.Y, ur.W - 54, ur.H), 13.5f, dc.InkColor(0.94f), weight: FontWeight.SemiBold);
         var set = SettingsRect;
-        Ui.RoundButton(dc, set.Inflate(-2), Glyphs.Settings, 15, Hover(set), _pressedButton == "settings");
+        Ui.Raised(dc, set.Inflate(-2), set.H / 2 - 2, 0.9f, Hover(set), _pressedButton == "settings");
+        dc.Glyph(Glyphs.Settings, set, 15, dc.InkColor(0.9f));
         var pow = PowerRect;
-        Ui.RoundButton(dc, pow.Inflate(-2), Glyphs.Power, 15, Hover(pow), _pressedButton == "power");
+        Ui.Raised(dc, pow.Inflate(-2), pow.H / 2 - 2, 0.9f, Hover(pow), _pressedButton == "power");
+        dc.Glyph(Glyphs.Power, pow, 15, dc.InkColor(0.9f));
     }
+
+    private void SectionTitle(DrawContext dc, string text, float y) =>
+        dc.Text(text, new RectF(GridRect.X + 14, y + 4, GridRect.W - 28, SectionH - 8), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
 
     private void DrawList(DrawContext dc, RectF gr)
     {
@@ -313,9 +351,12 @@ internal sealed class LauncherView : PopupView
             bool selected = i == _selected;
             if (hover || selected)
             {
-                dc.FillRound(r, 14, dc.InkColor(_pressedCell == i ? 0.16f : hover ? 0.11f : 0.07f));
-                if (selected) dc.FillRound(r, 14, Ui.WithAlpha(Ui.Accent, 0.16f));
-                dc.StrokeRound(r.Inflate(-0.5f), 14, selected ? Ui.WithAlpha(Ui.Accent, 0.6f) : dc.InkColor(0.14f), 1f);
+                Ui.Raised(dc, r, 14, hover ? 1f : 0.8f, hover, _pressedCell == i);
+                if (selected)
+                {
+                    dc.FillRound(r, 14, Ui.WithAlpha(Ui.Accent, 0.14f));
+                    dc.StrokeRound(r.Inflate(-0.5f), 14, Ui.WithAlpha(Ui.Accent, 0.7f), 1.2f);
+                }
             }
 
             var iconBox = new RectF(r.X + 12, r.CenterY - 15, 30, 30);
@@ -328,7 +369,8 @@ internal sealed class LauncherView : PopupView
             if (icon is not null) dc.Image(icon, iconBox);
             else
             {
-                dc.FillRound(iconBox, 9, res.Kind == ResultKind.Calc ? Ui.WithAlpha(Ui.Accent, 0.9f) : dc.InkColor(0.10f));
+                if (res.Kind == ResultKind.Calc) Ui.AccentSurface(dc, iconBox, 9, glow: false);
+                else Ui.Raised(dc, iconBox, 9, 0.9f);
                 string glyph = res.Kind switch
                 {
                     ResultKind.Setting => Glyphs.Settings,
@@ -546,7 +588,7 @@ internal sealed class LauncherView : PopupView
         // Keep the selection in view.
         var gr = GridRect;
         float h = ListMode ? RowH : CellH;
-        float top = ListMode ? _selected * RowH : (_selected / (int)Cols) * CellH;
+        float top = ListMode ? _selected * RowH : CellPos(_selected).Y - (_selected < _recentCount || _selected - _recentCount < Cols ? SectionH : 0);
         if (top < _scroll.Target) _scroll.Target = top;
         else if (top + h > _scroll.Target + gr.H - 8) _scroll.Target = top + h - gr.H + 8;
         _scroll.Target = Math.Clamp(_scroll.Target, 0, MaxScroll);
@@ -560,6 +602,11 @@ internal sealed class LauncherView : PopupView
         App.ClosePopups();
         app.Launch(admin);
         App.BounceApp(app);
+        var recent = App.Settings.RecentApps;
+        recent.RemoveAll(id => id.Equals(app.Id, StringComparison.OrdinalIgnoreCase));
+        recent.Insert(0, app.Id);
+        if (recent.Count > 12) recent.RemoveRange(12, recent.Count - 12);
+        App.SaveSettings();
     }
 
     private void SearchWeb()

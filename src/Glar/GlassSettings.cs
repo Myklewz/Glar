@@ -113,6 +113,10 @@ internal sealed class AppSettings
     public bool PinsInitialized { get; set; }
     /// <summary>Minimised windows pour into their dock icon (Windows' own minimise animation is off meanwhile).</summary>
     public bool GenieMinimize { get; set; } = true;
+    /// <summary>The Recycle Bin sits at the end of the apps, behind a divider.</summary>
+    public bool ShowRecycleBin { get; set; } = true;
+    /// <summary>Apps last opened from the launcher, newest first.</summary>
+    public List<string> RecentApps { get; set; } = [];
     /// <summary>"follow": push the mouse to the bottom of another monitor and the dock moves there. "primary": main monitor only.</summary>
     public string DockMonitor { get; set; } = "follow";
     /// <summary>The glass reacts: a lens and light under the mouse, ripples on click, icon colours in the glass.</summary>

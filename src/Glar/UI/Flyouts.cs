@@ -160,7 +160,7 @@ internal sealed class TrayView : PopupView
         {
             if (!EjectRect(k).Contains(p) || button != MouseButton.Left) continue;
             var d = Drives[k];
-            _ejectFailed = App.Status.Eject(d) ? null : d.Root;
+            _ejectFailed = App.Status.EjectAndTell(d) ? null : d.Root;
             Invalidate();
             return;
         }
@@ -419,6 +419,7 @@ internal sealed class VolumeView : PopupView
                 break;
             case { } d when d.StartsWith("dev", StringComparison.Ordinal) && int.TryParse(d[3..], out int k) && k < _devices.Count:
                 App.Status.SetOutput(_devices[k].Id);
+                Osd.Show(_open == "in" ? MicGlyph : DeviceGlyph(_devices[k].Name), _open == "in" ? L.T("microphone") : L.T("output"), _devices[k].Name);
                 _open = null;
                 break;
             case "prev": App.Status.MediaCommand("prev"); break;
@@ -469,8 +470,6 @@ internal sealed class NetworkView : PopupView
         var t = new List<(string, string, string, bool)>();
         if (W.HasWifi) t.Add(("wifi", Glyphs.Wifi, "Wi‑Fi", W.WifiOn));
         if (W.HasBluetooth) t.Add(("bt", BtGlyph, "Bluetooth", W.BluetoothOn));
-        if (S.HasNightLight) t.Add(("night", NightGlyph, L.T("nightlight"), S.NightLight));
-        t.Add(("dnd", MoonGlyph, L.T("dnd"), S.DoNotDisturb));
         return t;
     }
 
@@ -486,12 +485,7 @@ internal sealed class NetworkView : PopupView
             float cx = Pad + slot * (i + 0.5f);
             list.Add(new Elem(El.Toggle, toggles[i].Key, new RectF(cx - DiscD / 2, y, DiscD, DiscD), toggles[i].Glyph, toggles[i].Text, toggles[i].On));
         }
-        y += ToggleH;
-        if (S.Screen.Available)
-        {
-            list.Add(new Elem(El.Bright, "bright", new RectF(Pad, y, w - 2 * Pad, BrightH)));
-            y += BrightH + 12;
-        }
+        if (toggles.Count > 0) y += ToggleH;
         if (W.HasWifi && W.WifiOn)
         {
             list.Add(new Elem(El.WifiTitle, "scan", new RectF(Pad, y, w - 2 * Pad, TitleH), Text: "Wi‑Fi"));
@@ -746,10 +740,14 @@ internal sealed class NetworkView : PopupView
             case El.Toggle:
                 switch (e.Key)
                 {
-                    case "wifi": _ = W.SetWifiAsync(!W.WifiOn).ContinueWith(_ => W.ScanAsync()); break;
-                    case "bt": _ = W.SetBluetoothAsync(!W.BluetoothOn); break;
-                    case "night": S.ToggleNightLight(); break;
-                    case "dnd": S.ToggleDoNotDisturb(); break;
+                    case "wifi":
+                        Osd.Show(Glyphs.Wifi, "Wi‑Fi", W.WifiOn ? L.T("off") : L.T("on"), !W.WifiOn);
+                        _ = W.SetWifiAsync(!W.WifiOn).ContinueWith(_ => W.ScanAsync());
+                        break;
+                    case "bt":
+                        Osd.Show(BtGlyph, "Bluetooth", W.BluetoothOn ? L.T("off") : L.T("on"), !W.BluetoothOn);
+                        _ = W.SetBluetoothAsync(!W.BluetoothOn);
+                        break;
                 }
                 break;
             case El.WifiTitle:
@@ -1254,7 +1252,7 @@ internal sealed class SettingsView : PopupView
 
     private static string[] Tiles(int col) => col == 0
         ? ["startup", "taskbar", "winkey", "tray", "capture", "updates"]
-        : ["living", "genie", "advanced"];
+        : ["living", "genie", "bin", "advanced"];
 
     private static string[] CardRows(int col) => col == 0
         ? ["language", "monitor", "autohide"]
@@ -1270,6 +1268,7 @@ internal sealed class SettingsView : PopupView
         "updates" => (L.T("updates"), Glyphs.Restart, UpdateHint(), Kind.Action),
         "living" => (L.T("living"), Glyphs.Color, L.T("living.hint"), Kind.Toggle),
         "genie" => (L.T("genie"), Glyphs.Genie, L.T("genie.hint"), Kind.Toggle),
+        "bin" => (L.T("bin.on.dock"), "\uE74D", null, Kind.Toggle),
         _ => (L.T("advanced.look").TrimEnd('…', '.'), Glyphs.Settings, null, Kind.Action),
     };
 
@@ -1366,6 +1365,7 @@ internal sealed class SettingsView : PopupView
         "capture" => App.Settings.VisibleInCapture,
         "living" => App.Settings.LivingGlass,
         "genie" => App.Settings.GenieMinimize,
+        "bin" => App.Settings.ShowRecycleBin,
         _ => false,
     };
 
@@ -1596,6 +1596,7 @@ internal sealed class SettingsView : PopupView
             case "capture": s.VisibleInCapture = !s.VisibleInCapture; break;
             case "living": s.LivingGlass = !s.LivingGlass; App.MarkAllDirty(); break;
             case "genie": s.GenieMinimize = !s.GenieMinimize; break;
+            case "bin": s.ShowRecycleBin = !s.ShowRecycleBin; App.RelayoutDock(); break;
             case "updates":
                 if (Updater.State == Updater.UpdateState.Ready) App.RestartToUpdate();
                 else Updater.CheckAsync();

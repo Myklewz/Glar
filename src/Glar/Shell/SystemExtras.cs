@@ -82,6 +82,7 @@ internal sealed partial class SystemStatus
         _mic.SetMute(!MicMuted, ref ctx);
         MicMuted = !MicMuted;
         Version++;
+        Osd.Show(MicMuted ? "\uEC54" : "\uE720", L.T("microphone"), MicMuted ? L.T("mute") : L.T("on"), !MicMuted);
     }
 
     // ---------------------------------------------------------------- seeking
@@ -141,11 +142,17 @@ internal sealed partial class SystemStatus
         return list;
     }
 
+    private nint _layoutWindow;
+
     private void PollLayout()
     {
         int count = Layouts().Length;
         nint fg = App.Windows.Foreground;
         nint cur = fg != 0 ? GetKeyboardLayout(Native.GetWindowThreadProcessId(fg, out _)) : GetKeyboardLayout(0);
+        bool sameWindow = fg == _layoutWindow;
+        _layoutWindow = fg;
+        if (sameWindow && cur != CurrentLayout && CurrentLayout != 0 && count > 1)
+            Osd.Show("\uE765", LayoutCode(cur), LayoutName(cur));
         if (count != LayoutCount || cur != CurrentLayout)
         {
             LayoutCount = count;
@@ -184,9 +191,6 @@ internal sealed partial class SystemStatus
         nint fg = App.Windows.Foreground;
         if (fg == 0) return;
         Native.PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, 0, hkl);
-        CurrentLayout = hkl;
-        Version++;
-        Task.Delay(250).ContinueWith(_ => PollLayout());
     }
 
     // ---------------------------------------------------------------- recycle bin
@@ -336,6 +340,14 @@ internal sealed partial class SystemStatus
             CloseHandle(h);
             PollDrives();
         }
+    }
+
+    /// <summary>Ejects and says so on screen.</summary>
+    public bool EjectAndTell(Drive drive)
+    {
+        bool ok = Eject(drive);
+        Osd.Show("\uE88E", drive.Label, ok ? L.T("eject.done") : L.T("eject.busy"), ok);
+        return ok;
     }
 
     // ---------------------------------------------------------------- night light

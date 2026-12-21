@@ -44,12 +44,14 @@ internal sealed class App : IDisposable
     private GlassPanel _dock = null!;
     private DockView _dockView = null!;
     private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
-        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!;
+        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!, _control = null!, _osd = null!;
+    private long _osdHideAt;
     private readonly List<GlassPanel> _stack = new(); // open popups, bottom to top
 
     public static GlassPanel TrayPopup => Current._tray_;
     public static GlassPanel VolumePopup => Current._volume;
     public static GlassPanel NetworkPopup => Current._network;
+    public static GlassPanel ControlPopup => Current._control;
     public static GlassPanel CalendarPopup => Current._calendar;
 
     // Main window & messages
@@ -190,6 +192,8 @@ internal sealed class App : IDisposable
         _volume = Add(new VolumeView(), "Volume", false);
         _network = Add(new NetworkView(), "Network", true);
         _calendar = Add(new CalendarView(), "Calendar", false);
+        _control = Add(new ControlView(), "Control Center", false);
+        _osd = Add(new OsdView(), "Notice", false);
         _preview = Add(new PreviewView(), "Windows", false);
         _folderStack = Add(new StackView(), "Folder", false);
         _welcome = Add(new WelcomeView(), "Welcome", true);
@@ -446,6 +450,11 @@ internal sealed class App : IDisposable
         {
             _tooltipHideAt = 0;
             _tooltip.Hide();
+        }
+        if (_osdHideAt != 0 && t >= _osdHideAt)
+        {
+            _osdHideAt = 0;
+            _osd.Hide();
         }
     }
 
@@ -1295,6 +1304,21 @@ internal sealed class App : IDisposable
     }
 
     public static void ShowToast(string text) => Current.Toast(text);
+
+    /// <summary>A confirmation card above the middle of the dock, gone after a moment.</summary>
+    public static void ShowOsd(string glyph, string title, string sub, bool on)
+    {
+        var app = Current;
+        if (app._fullscreen) return;
+        var view = (OsdView)app._osd.View;
+        view.Set(glyph, title, sub, on);
+        view.Placement = Placement.AboveDock;
+        view.Anchor = new Native.POINT((app._monitor.Left + app._monitor.Right) / 2, 0);
+        view.AnchorGap = 22;
+        app.Place(app._osd, view);
+        app._osdHideAt = Environment.TickCount64 + 1600;
+        if (!app._osd.Wanted) app._osd.Show();
+    }
 
     private void Toast(string text)
     {

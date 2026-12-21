@@ -77,6 +77,10 @@ internal static class Ui
                 if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null) is int abgr)
                 {
                     float r = (abgr & 0xFF) / 255f, g = ((abgr >> 8) & 0xFF) / 255f, b = ((abgr >> 16) & 0xFF) / 255f;
+                    // A grey or near-black accent would make every lit control grey on grey,
+                    // with on and off looking alike: keep Glar's blue then.
+                    float max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+                    bool vivid = max > 0.05f && (max - min) / max >= 0.28f;
                     // Lift very dark accents so they read on glass.
                     float l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
                     if (l < 0.35f)
@@ -84,7 +88,7 @@ internal static class Ui
                         float k = (0.35f - l) / (1 - l);
                         r += (1 - r) * k; g += (1 - g) * k; b += (1 - b) * k;
                     }
-                    c = new Color4(r, g, b, 1f);
+                    if (vivid) c = new Color4(r, g, b, 1f);
                 }
             }
             catch
