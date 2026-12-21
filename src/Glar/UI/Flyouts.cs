@@ -153,19 +153,39 @@ internal sealed class TrayView : PopupView
 
 internal sealed class VolumeView : PopupView
 {
-    private const float Wd = 360, Pad = 18, HeadH = 70, CapH = 50, MediaH = 108, LinkH = 40, Gap = 14;
+    private const float Wd = 360, Pad = 18, HeadH = 54, CapH = 50, OutH = 46, DevH = 40, MediaH = 108, LinkH = 40, Gap = 12;
     private bool _dragging;
     private string? _pressed;
     private int _version = -1;
+    // The output list folds open under the output row.
+    private bool _outputsOpen;
+    private List<SystemStatus.AudioOutput> _outputs = new();
+
+    private float OutputsH => _outputsOpen ? _outputs.Count * DevH + 6 : 0;
+
+    public override void OnHidden()
+    {
+        base.OnHidden();
+        _outputsOpen = false;
+    }
+
+    private static string DeviceGlyph(string name)
+    {
+        string n = name.ToLowerInvariant();
+        return n.Contains("headphone") || n.Contains("headset") || n.Contains("kopfh") || n.Contains("casque") || n.Contains("auricular") || n.Contains("fone")
+            ? "\uE7F6" : Glyphs.Volume3;
+    }
 
     private bool HasMedia => App.Status.Media is { } m && (m.Title.Length > 0 || m.Artist.Length > 0);
 
     public override float CornerRadius => 28;
-    public override Vector2 Measure() => new(Wd, HeadH + CapH + Gap + (HasMedia ? MediaH + Gap : 0) + LinkH + 10);
+    public override Vector2 Measure() => new(Wd, HeadH + CapH + 8 + OutH + OutputsH + Gap + (HasMedia ? MediaH + Gap : 0) + LinkH + 10);
 
     private RectF SliderRect => new(G.X + Pad, G.Y + HeadH, G.W - 2 * Pad, CapH);
     private RectF MuteRect => new(SliderRect.X, SliderRect.Y, CapH + 4, CapH);
-    private RectF MediaRect => new(G.X + Pad, SliderRect.Bottom + Gap, G.W - 2 * Pad, MediaH);
+    private RectF OutputRect => new(G.X + Pad, SliderRect.Bottom + 8, G.W - 2 * Pad, OutH);
+    private RectF DeviceRect(int i) => new(OutputRect.X + 4, OutputRect.Bottom + 4 + i * DevH, OutputRect.W - 8, DevH);
+    private RectF MediaRect => new(G.X + Pad, OutputRect.Bottom + OutputsH + Gap, G.W - 2 * Pad, MediaH);
     private RectF PrevRect => new(MediaRect.X + 98, MediaRect.Bottom - 46, 34, 34);
     private RectF PlayRect => new(PrevRect.Right + 6, PrevRect.Y - 3, 40, 40);
     private RectF NextRect => new(PlayRect.Right + 6, PrevRect.Y, 34, 34);
@@ -181,11 +201,31 @@ internal sealed class VolumeView : PopupView
     {
         var s = App.Status;
         dc.Text(L.T("volume"), new RectF(G.X + Pad + 2, G.Y + 16, G.W - 2 * Pad, 26), 17, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
-        dc.Text(s.AudioDevice, new RectF(G.X + Pad + 2, G.Y + 40, G.W - 2 * Pad, 20), 12, dc.InkColor(0.55f));
 
         var sr = SliderRect;
         Ui.Capsule(dc, sr, s.Muted ? 0 : s.Volume, s.VolumeGlyph, s.Muted ? "—" : $"{(int)Math.Round(s.Volume * 100)}",
             Hover(sr) || _dragging, s.Muted);
+
+        // Where the sound goes: the current output; click to choose another.
+        var or = OutputRect;
+        bool oh = Hover(or);
+        Ui.Raised(dc, or, 16, 0.75f, oh, _pressed == "output");
+        Ui.Disc(dc, new RectF(or.X + 8, or.CenterY - 15, 30, 30), DeviceGlyph(s.AudioDevice), 0, 13);
+        dc.Text(s.AudioDevice, new RectF(or.X + 48, or.Y, or.W - 84, or.H), 13, dc.InkColor(0.94f), weight: FontWeight.Medium);
+        dc.Glyph(_outputsOpen ? Glyphs.ChevronUp : "\uE70D", new RectF(or.Right - 34, or.Y, 26, or.H), 10, dc.InkColor(oh ? 0.9f : 0.55f));
+        if (_outputsOpen)
+        {
+            for (int i = 0; i < _outputs.Count; i++)
+            {
+                var o = _outputs[i];
+                var r = DeviceRect(i);
+                bool cur = o.Id == s.AudioDeviceId;
+                Ui.HoverFill(dc, r, 12, Hover(r), _pressed == "dev" + i);
+                dc.Glyph(DeviceGlyph(o.Name), new RectF(r.X + 8, r.Y, 30, r.H), 13, cur ? Ui.Accent : dc.InkColor(0.65f));
+                dc.Text(o.Name, new RectF(r.X + 44, r.Y, r.W - 80, r.H), 12.5f, dc.InkColor(cur ? 0.97f : 0.78f), weight: cur ? FontWeight.SemiBold : FontWeight.Normal);
+                if (cur) dc.Glyph("\uE73E", new RectF(r.Right - 34, r.Y, 26, r.H), 12, Ui.Accent);
+            }
+        }
 
         if (HasMedia)
         {
@@ -224,6 +264,9 @@ internal sealed class VolumeView : PopupView
     private string? HitButton(Vector2 p)
     {
         if (MuteRect.Contains(p)) return "mute";
+        if (OutputRect.Contains(p)) return "output";
+        if (_outputsOpen)
+            for (int i = 0; i < _outputs.Count; i++) if (DeviceRect(i).Contains(p)) return "dev" + i;
         if (SettingsRect.Contains(p)) return "settings";
         if (HasMedia)
         {
@@ -270,6 +313,14 @@ internal sealed class VolumeView : PopupView
         switch (hit)
         {
             case "mute": App.Status.ToggleMute(); break;
+            case "output":
+                _outputsOpen = !_outputsOpen;
+                if (_outputsOpen) _outputs = App.Status.Outputs();
+                break;
+            case { } d when d.StartsWith("dev", StringComparison.Ordinal) && int.TryParse(d[3..], out int k) && k < _outputs.Count:
+                App.Status.SetOutput(_outputs[k].Id);
+                _outputsOpen = false;
+                break;
             case "prev": App.Status.MediaCommand("prev"); break;
             case "play": App.Status.MediaCommand("play"); break;
             case "next": App.Status.MediaCommand("next"); break;

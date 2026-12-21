@@ -18,6 +18,10 @@ internal sealed class SystemStatus : IDisposable
     public float Volume { get; private set; } = 0.5f;
     public bool Muted { get; private set; }
     public string AudioDevice { get; private set; } = "";
+    public string AudioDeviceId { get; private set; } = "";
+
+    /// <summary>A speaker, headphones or other output that sound can go to.</summary>
+    public sealed record AudioOutput(string Id, string Name);
     private IAudioEndpointVolume? _endpoint;
     private long _nextDeviceCheck;
 
@@ -142,6 +146,11 @@ internal sealed class SystemStatus : IDisposable
                 return;
             }
             var iid = typeof(IAudioEndpointVolume).GUID;
+            if (device.GetId(out var id) == 0 && id != AudioDeviceId)
+            {
+                AudioDeviceId = id;
+                Version++;
+            }
             device.Activate(ref iid, 23 /* CLSCTX_ALL */, 0, out object o);
             if (_endpoint is not null) Marshal.ReleaseComObject(_endpoint);
             _endpoint = (IAudioEndpointVolume)o;
@@ -160,6 +169,69 @@ internal sealed class SystemStatus : IDisposable
         finally
         {
             Marshal.ReleaseComObject(enumerator);
+        }
+    }
+
+    private static string? FriendlyName(IMMDevice device)
+    {
+        if (device.OpenPropertyStore(0, out var store) != 0 || store is null) return null;
+        try
+        {
+            var key = new Native.PROPERTYKEY(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 14);
+            if (store.GetValue(ref key, out var pv) != 0) return null;
+            string? name = pv.vt == 31 && pv.pointerValue != 0 ? Marshal.PtrToStringUni(pv.pointerValue) : null;
+            Native.PropVariantClear(ref pv);
+            return name;
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(store);
+        }
+    }
+
+    /// <summary>The outputs that are plugged in and enabled.</summary>
+    public List<AudioOutput> Outputs()
+    {
+        var list = new List<AudioOutput>();
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+        try
+        {
+            if (enumerator.EnumAudioEndpoints(0 /* render */, 1 /* active */, out var devices) != 0 || devices is null) return list;
+            devices.GetCount(out uint n);
+            for (uint i = 0; i < n; i++)
+            {
+                if (devices.Item(i, out var d) != 0 || d is null) continue;
+                if (d.GetId(out var id) == 0) list.Add(new AudioOutput(id, FriendlyName(d) ?? id));
+                Marshal.ReleaseComObject(d);
+            }
+            Marshal.ReleaseComObject(devices);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Audio outputs: {ex.Message}");
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(enumerator);
+        }
+        return list.OrderBy(o => o.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>Sends all sound to this output, as choosing it in Windows' sound settings would.</summary>
+    public void SetOutput(string id)
+    {
+        try
+        {
+            var policy = (IPolicyConfig)new PolicyConfigCom();
+            for (int role = 0; role < 3; role++) policy.SetDefaultEndpoint(id, role); // console, multimedia, communications
+            Marshal.ReleaseComObject(policy);
+            _nextDeviceCheck = 0;
+            PollAudio();
+            Version++;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Audio output switch failed: {ex.Message}");
         }
     }
 
@@ -406,7 +478,7 @@ internal class MMDeviceEnumeratorCom { }
 [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMMDeviceEnumerator
 {
-    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out nint devices);
+    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
     [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
 }
 
@@ -415,6 +487,35 @@ internal interface IMMDevice
 {
     void Activate(ref Guid iid, int clsCtx, nint activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
     [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore store);
+    [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+}
+
+[ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMMDeviceCollection
+{
+    [PreserveSig] int GetCount(out uint count);
+    [PreserveSig] int Item(uint index, out IMMDevice device);
+}
+
+/// <summary>Windows' own (unpublished, but stable since Windows 7) way to change the default audio device.</summary>
+[ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
+internal class PolicyConfigCom { }
+
+[ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IPolicyConfig
+{
+    [PreserveSig] int GetMixFormat(nint a, nint b);
+    [PreserveSig] int GetDeviceFormat(nint a, int b, nint c);
+    [PreserveSig] int ResetDeviceFormat(nint a);
+    [PreserveSig] int SetDeviceFormat(nint a, nint b, nint c);
+    [PreserveSig] int GetProcessingPeriod(nint a, int b, nint c, nint d);
+    [PreserveSig] int SetProcessingPeriod(nint a, nint b);
+    [PreserveSig] int GetShareMode(nint a, nint b);
+    [PreserveSig] int SetShareMode(nint a, nint b);
+    [PreserveSig] int GetPropertyValue(nint a, nint b, nint c);
+    [PreserveSig] int SetPropertyValue(nint a, nint b, nint c);
+    [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int role);
+    [PreserveSig] int SetEndpointVisibility(nint a, int b);
 }
 
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
