@@ -104,7 +104,7 @@ internal sealed class DockView : PanelView, IDropHandler
         Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell or Kind.Control => MathF.Round(S * 0.58f),
         Kind.Lang => MathF.Round(MathF.Max(S * 0.58f, Ui.Measure("ENG", 11.5f, FontWeight.SemiBold) + 10)),
         Kind.Desktop => MathF.Round(S * 0.2f),
-        Kind.Trash => MathF.Round(S * 0.78f),
+        Kind.Trash => MathF.Round(S * 0.58f),
         Kind.Clock => MathF.Max(Ui.Measure(TimeText, 14, FontWeight.SemiBold), Ui.Measure(DateText, 11.5f)) + 12,
         _ => S,
     };
@@ -113,7 +113,7 @@ internal sealed class DockView : PanelView, IDropHandler
     private static float TileH => MathF.Round(S * 0.8f);
     private static bool IsStatus(Item it) => it.Kind is Kind.Network or Kind.Volume or Kind.Battery;
 
-    private static bool Magnifies(Item it) => it.Kind is Kind.App or Kind.Launcher or Kind.Trash;
+    private static bool Magnifies(Item it) => it.Kind is Kind.App or Kind.Launcher;
     private static bool InStatusPane(Item it) => it.Kind is Kind.Chevron or Kind.Lang or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell or Kind.Control;
 
     private static string TimeText => DateTime.Now.ToString("t", L.Culture);
@@ -141,7 +141,6 @@ internal sealed class DockView : PanelView, IDropHandler
         }
         if (App.Settings.ShowRecycleBin)
         {
-            wanted.Add((Kind.Separator, "binsep", null, false));
             wanted.Add((Kind.Trash, "trash", null, false));
         }
         wanted.Add((Kind.Chevron, "chevron", null, false));
@@ -176,7 +175,7 @@ internal sealed class DockView : PanelView, IDropHandler
             if (result.Contains(it)) continue;
             it.Removing = true;
             it.Appear.Target = 0;
-            int sep = result.FindIndex(x => x.Key is "binsep" or "chevron");
+            int sep = result.FindIndex(x => x.Key is "trash" or "chevron");
             int at = Math.Min(i, sep < 0 ? result.Count : sep);
             result.Insert(Math.Max(1, at), it);
         }
@@ -567,21 +566,24 @@ internal sealed class DockView : PanelView, IDropHandler
     /// <summary>The Recycle Bin: Windows' own icon (empty or full), magnified like the apps.</summary>
     private void DrawTrash(DrawContext dc, float cx, Item it, float alpha)
     {
-        // Smaller than the apps and a little quieter: it's a place to drop things, not an app.
-        float size = S * 0.74f * it.Mag.Value;
-        alpha *= it.HoverGlow.Value > 0.5f || it.DropGlow.Value > 0.01f || it.Mag.Value > 1.02f ? 1f : 0.82f;
-        var r = RectF.FromCenter(cx, Panel.Glass.CenterY + it.Bounce.Value, size, size);
+        // A quiet symbol in the glass, like the status icons: somewhere to drop files, not an app.
+        var g = Panel.Glass;
+        var r = new RectF(it.X + it.Shift.Value, g.CenterY - TileH / 2 + it.Bounce.Value, it.W, TileH);
+        float d = MathF.Min(r.W + 2, TileH - 8);
+        var disc = RectF.FromCenter(r.CenterX, r.CenterY, d, d);
         if (it.DropGlow.Value > 0.01f)
         {
             float k = it.DropGlow.Value;
-            var glow = r.Inflate(size * 0.10f);
-            dc.FillRound(glow, glow.H * 0.3f, new Color4(0.95f, 0.35f, 0.3f, 0.28f * k * alpha));
-            dc.StrokeRound(glow, glow.H * 0.3f, new Color4(0.95f, 0.35f, 0.3f, 0.85f * k * alpha), 1.5f);
+            dc.FillRound(disc, d / 2, new Color4(0.95f, 0.35f, 0.3f, 0.30f * k * alpha));
+            dc.StrokeRound(disc, d / 2, new Color4(0.95f, 0.35f, 0.3f, 0.85f * k * alpha), 1.5f);
         }
-        int px = (int)(MathF.Ceiling(S * HoverScale * Panel.Scale / 16f) * 16);
-        var icon = App.Icons.Get(SystemStatus.RecycleBin, px);
-        if (icon is not null) dc.Image(icon, r, alpha * (it == _pressed ? 0.72f : 1f));
-        else Ui.Raised(dc, r.Inflate(-size * 0.08f), size * 0.22f, alpha);
+        float h = it.HoverGlow.Value;
+        if (h > 0.01f) Ui.Raised(dc, disc, d / 2, h * (it == _pressed ? 1.4f : 1.1f));
+        bool full = App.Status.BinItems > 0;
+        float a = alpha * (it == _pressed ? 0.7f : h > 0.5f || it.DropGlow.Value > 0.01f ? 1f : 0.62f);
+        GlyphS(dc, "\uE74D", r, 15, a);
+        // Something in it: a small dot under the symbol, like a running app's.
+        if (full) dc.FillCircle(new System.Numerics.Vector2(r.CenterX, r.CenterY + 12), 1.6f, dc.InkColor(0.55f * alpha));
     }
 
     private void DrawLauncher(DrawContext dc, float cx, float baseY, Item it, float alpha)
