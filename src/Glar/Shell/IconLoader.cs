@@ -30,6 +30,13 @@ internal sealed class IconLoader : IDisposable
         return true;
     }
 
+    /// <summary>Drops the cached pictures of a source, so it is loaded again (an icon that changes).</summary>
+    public void Forget(string source)
+    {
+        foreach (var key in _cache.Keys.Where(k => k.Item1 == source).ToList()) _cache.TryRemove(key, out _);
+        _changed = true;
+    }
+
     /// <summary>The icon for a shell parsing name or file path, at a pixel size; null while loading.</summary>
     public IconImage? Get(string source, int sizePx)
     {

@@ -11,7 +11,7 @@ namespace Glar;
 /// Volume, network, battery and now-playing media, refreshed in the background.
 /// Also power actions and start-with-Windows.
 /// </summary>
-internal sealed class SystemStatus : IDisposable
+internal sealed partial class SystemStatus : IDisposable
 {
     // ---------------------------------------------------------------- audio
 
@@ -80,6 +80,7 @@ internal sealed class SystemStatus : IDisposable
     public void Start()
     {
         _ = InitMediaAsync();
+        _ = Radios.InitAsync();
         PollSlow();
     }
 
@@ -89,6 +90,8 @@ internal sealed class SystemStatus : IDisposable
         float oldVol = Volume; bool oldMute = Muted;
         PollAudio();
         if (MathF.Abs(oldVol - Volume) > 0.001f || oldMute != Muted) Version++;
+        PollMic();
+        PollLayout();
 
         if (Environment.TickCount64 >= _nextSlow)
         {
@@ -110,6 +113,7 @@ internal sealed class SystemStatus : IDisposable
 
         Task.Run(PollNetwork);
         _ = PollMediaAsync();
+        PollExtras();
     }
 
     private void PollAudio()
@@ -190,13 +194,18 @@ internal sealed class SystemStatus : IDisposable
     }
 
     /// <summary>The outputs that are plugged in and enabled.</summary>
-    public List<AudioOutput> Outputs()
+    public List<AudioOutput> Outputs() => Endpoints(0);
+
+    /// <summary>The microphones that are plugged in and enabled.</summary>
+    public List<AudioOutput> Inputs() => Endpoints(1);
+
+    private List<AudioOutput> Endpoints(int flow)
     {
         var list = new List<AudioOutput>();
         var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
         try
         {
-            if (enumerator.EnumAudioEndpoints(0 /* render */, 1 /* active */, out var devices) != 0 || devices is null) return list;
+            if (enumerator.EnumAudioEndpoints(flow, 1 /* active */, out var devices) != 0 || devices is null) return list;
             devices.GetCount(out uint n);
             for (uint i = 0; i < n; i++)
             {
@@ -226,7 +235,9 @@ internal sealed class SystemStatus : IDisposable
             for (int role = 0; role < 3; role++) policy.SetDefaultEndpoint(id, role); // console, multimedia, communications
             Marshal.ReleaseComObject(policy);
             _nextDeviceCheck = 0;
+            _nextMicCheck = 0;
             PollAudio();
+            PollMic();
             Version++;
         }
         catch (Exception ex)

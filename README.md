@@ -75,7 +75,9 @@ in between.
 
 <p align="center"><img src="docs/dock.png" alt="The dock" width="78%"></p>
 
-- Pinned and running apps, a launcher button, background apps, network, volume, battery and the clock.
+- Pinned and running apps, a launcher button, the Recycle Bin, background apps, keyboard layout, network, volume,
+  battery, notifications and the clock, with a sliver at the end that shows the desktop.
+- Drop files on the Recycle Bin to delete them; right-click it to empty it.
 - Icons magnify in a wave under the pointer. A dot marks a running app, a bar the active one.
 - Rest on an app to see live previews of its windows. Scroll over it to flip between them.
 - The player you're listening to wears its album art and a progress bar on its icon.
@@ -95,6 +97,13 @@ windows, Windows settings pages, recent and personal files, a calculator answer 
 
 Volume, network, calendar, background apps and settings all open as glass panels in the same material as the dock,
 built from the same tiles, cards and controls.
+
+- **Sound:** volume, the output device and the microphone (mute it, or pick another), and the song playing, with a
+  position you can drag.
+- **Network:** Wi‑Fi, Bluetooth, night light and do not disturb toggles, screen brightness, nearby Wi‑Fi networks to
+  join (with a password field) and your paired Bluetooth devices.
+- **Calendar:** the month, and your next appointments where Windows shares them.
+- **Background apps:** tray apps, and USB drives with an Eject button.
 
 ## Games
 

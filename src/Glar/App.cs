@@ -188,7 +188,7 @@ internal sealed class App : IDisposable
         _launcher = Add(new LauncherView(), "Launcher", true);
         _tray_ = Add(new TrayView(), "Background apps", false);
         _volume = Add(new VolumeView(), "Volume", false);
-        _network = Add(new NetworkView(), "Network", false);
+        _network = Add(new NetworkView(), "Network", true);
         _calendar = Add(new CalendarView(), "Calendar", false);
         _preview = Add(new PreviewView(), "Windows", false);
         _folderStack = Add(new StackView(), "Folder", false);

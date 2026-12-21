@@ -19,7 +19,15 @@ internal sealed class TrayView : PopupView
     private static float Wd => Cols * TileW + (Cols - 1) * Gap + 2 * Pad;
     private static int RowsFor(int n) => Math.Max(1, (int)Math.Ceiling(n / Cols));
 
-    public override Vector2 Measure() => new(Wd, HeaderH + RowsFor(Icons.Count) * (TileH + Gap) - Gap + Pad);
+    private const float DriveH = 44;
+    private string? _ejectFailed;
+    private List<SystemStatus.Drive> Drives => App.Status.Drives;
+    private float DrivesTop => G.Y + HeaderH + RowsFor(Icons.Count) * (TileH + Gap) - Gap + 10;
+    private float DrivesH => Drives.Count == 0 ? 0 : 10 + 26 + Drives.Count * DriveH;
+    private RectF DriveRow(int i) => new(G.X + Pad, DrivesTop + 36 + i * DriveH, G.W - 2 * Pad, DriveH - 4);
+    private RectF EjectRect(int i) { var r = DriveRow(i); return new RectF(r.Right - 86, r.Y + 6, 80, r.H - 12); }
+
+    public override Vector2 Measure() => new(Wd, HeaderH + RowsFor(Icons.Count) * (TileH + Gap) - Gap + Pad + DrivesH);
 
     private RectF Row(int i)
     {
@@ -30,7 +38,7 @@ internal sealed class TrayView : PopupView
     private int _version = -1;
     public override bool Update(float dt)
     {
-        int v = App.Tray?.Version ?? 0;
+        int v = (App.Tray?.Version ?? 0) * 31 + App.Status.Drives.Count;
         if (v != _version) { _version = v; Invalidate(); }
         return false;
     }
@@ -47,6 +55,7 @@ internal sealed class TrayView : PopupView
             string right = hover >= 0 && hover < icons.Count ? icons[hover].Name : icons.Count.ToString(CultureInfo.CurrentCulture);
             dc.Text(right, new RectF(G.X + G.W * 0.42f, G.Y + 13, G.W * 0.58f - Pad - 4, 22), 12, dc.InkColor(0.55f), HAlign.Right);
         }
+        DrawDrives(dc);
         if (icons.Count == 0)
         {
             dc.Text(L.T("bg.none"), new RectF(G.X + Pad, G.Y + HeaderH, G.W - 2 * Pad, TileH), 13, dc.InkColor(0.55f), HAlign.Center);
@@ -75,6 +84,32 @@ internal sealed class TrayView : PopupView
             }
             dc.Text(ShortName(ic.Name), new RectF(r.X + 6, r.Bottom - 28, r.W - 12, 20), 11.5f, dc.InkColor(over ? 0.96f : 0.78f), HAlign.Center);
         }
+    }
+
+    private void DrawDrives(DrawContext dc)
+    {
+        if (Drives.Count == 0) return;
+        float y = DrivesTop;
+        Ui.Divider(dc, G.X + Pad, G.Right - Pad, y + 4);
+        dc.Text(L.T("drives"), new RectF(G.X + Pad + 4, y + 10, G.W - 2 * Pad, 22), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
+        for (int i = 0; i < Drives.Count; i++)
+        {
+            var d = Drives[i];
+            var r = DriveRow(i);
+            Ui.Disc(dc, new RectF(r.X + 4, r.CenterY - 16, 32, 32), "\uE88E", 0, 14);
+            bool failed = _ejectFailed == d.Root;
+            string sub = failed ? L.T("eject.busy") : FormatSize(d.Size);
+            dc.Text(d.Label, new RectF(r.X + 46, r.Y + 2, r.W - 140, 20), 13, dc.InkColor(0.94f), weight: FontWeight.Medium);
+            dc.Text(sub, new RectF(r.X + 46, r.Y + 20, r.W - 140, 16), 11, failed ? new Color4(1f, 0.55f, 0.45f, 1) : dc.InkColor(0.5f));
+            var er = EjectRect(i);
+            Ui.Button(dc, er, null, L.T("eject"), Hover(er), radius: 12);
+        }
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        double gb = bytes / 1e9;
+        return gb >= 1000 ? $"{gb / 1000:0.#} TB" : gb >= 1 ? $"{gb:0.#} GB" : $"{bytes / 1e6:0} MB";
     }
 
     private readonly Dictionary<uint, string?> _exeByPid = new();
@@ -121,6 +156,14 @@ internal sealed class TrayView : PopupView
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
     {
+        for (int k = 0; k < Drives.Count; k++)
+        {
+            if (!EjectRect(k).Contains(p) || button != MouseButton.Left) continue;
+            var d = Drives[k];
+            _ejectFailed = App.Status.Eject(d) ? null : d.Root;
+            Invalidate();
+            return;
+        }
         int i = Hit(p);
         bool same = i >= 0 && i == _pressed;
         _pressed = -1;
@@ -153,48 +196,72 @@ internal sealed class TrayView : PopupView
 
 internal sealed class VolumeView : PopupView
 {
-    private const float Wd = 360, Pad = 18, HeadH = 54, CapH = 50, OutH = 46, DevH = 40, MediaH = 108, LinkH = 40, Gap = 12;
+    private const float Wd = 360, Pad = 18, HeadH = 54, CapH = 50, RowH = 46, DevH = 40, MediaH = 112, LinkH = 40, Gap = 12;
+    private const string MicGlyph = "\uE720", MicOffGlyph = "\uEC54", CheckGlyph = "\uE73E", HeadphoneGlyph = "\uE7F6";
     private bool _dragging;
+    private float? _seek; // 0…1 while the song's position is being dragged
+    private int _tick;
     private string? _pressed;
     private int _version = -1;
-    // The output list folds open under the output row.
-    private bool _outputsOpen;
-    private List<SystemStatus.AudioOutput> _outputs = new();
+    // One device list at a time folds open under its row: "out" or "in".
+    private string? _open;
+    private List<SystemStatus.AudioOutput> _devices = new();
 
-    private float OutputsH => _outputsOpen ? _outputs.Count * DevH + 6 : 0;
+    private bool HasMedia => App.Status.Media is { } m && (m.Title.Length > 0 || m.Artist.Length > 0);
+    private bool HasMic => App.Status.HasMic;
+    private float ListH => _open is null ? 0 : _devices.Count * DevH + 6;
+
+    public override float CornerRadius => 28;
+    public override Vector2 Measure() =>
+        new(Wd, HeadH + CapH + 8 + RowH + (HasMic ? 6 + RowH : 0) + ListH + Gap + (HasMedia ? MediaH + Gap : 0) + LinkH + 10);
 
     public override void OnHidden()
     {
         base.OnHidden();
-        _outputsOpen = false;
+        _open = null;
+        _seek = null;
     }
 
     private static string DeviceGlyph(string name)
     {
         string n = name.ToLowerInvariant();
         return n.Contains("headphone") || n.Contains("headset") || n.Contains("kopfh") || n.Contains("casque") || n.Contains("auricular") || n.Contains("fone")
-            ? "\uE7F6" : Glyphs.Volume3;
+            ? HeadphoneGlyph : Glyphs.Volume3;
     }
-
-    private bool HasMedia => App.Status.Media is { } m && (m.Title.Length > 0 || m.Artist.Length > 0);
-
-    public override float CornerRadius => 28;
-    public override Vector2 Measure() => new(Wd, HeadH + CapH + 8 + OutH + OutputsH + Gap + (HasMedia ? MediaH + Gap : 0) + LinkH + 10);
 
     private RectF SliderRect => new(G.X + Pad, G.Y + HeadH, G.W - 2 * Pad, CapH);
     private RectF MuteRect => new(SliderRect.X, SliderRect.Y, CapH + 4, CapH);
-    private RectF OutputRect => new(G.X + Pad, SliderRect.Bottom + 8, G.W - 2 * Pad, OutH);
-    private RectF DeviceRect(int i) => new(OutputRect.X + 4, OutputRect.Bottom + 4 + i * DevH, OutputRect.W - 8, DevH);
-    private RectF MediaRect => new(G.X + Pad, OutputRect.Bottom + OutputsH + Gap, G.W - 2 * Pad, MediaH);
-    private RectF PrevRect => new(MediaRect.X + 98, MediaRect.Bottom - 46, 34, 34);
+    private RectF OutputRect => new(G.X + Pad, SliderRect.Bottom + 8, G.W - 2 * Pad, RowH);
+    private float AfterOutput => OutputRect.Bottom + (_open == "out" ? ListH : 0);
+    private RectF MicRect => new(G.X + Pad, AfterOutput + 6, G.W - 2 * Pad, RowH);
+    private RectF MicMuteRect => new(MicRect.X + 6, MicRect.CenterY - 17, 34, 34);
+    private float ListTop => _open == "out" ? OutputRect.Bottom : MicRect.Bottom;
+    private RectF DeviceRect(int i) => new(G.X + Pad + 4, ListTop + 4 + i * DevH, G.W - 2 * Pad - 8, DevH);
+    private float AfterDevices => HasMic ? MicRect.Bottom + (_open == "in" ? ListH : 0) : AfterOutput;
+    private RectF MediaRect => new(G.X + Pad, AfterDevices + Gap, G.W - 2 * Pad, MediaH);
+    private RectF PrevRect => new(MediaRect.X + 98, MediaRect.Y + 62, 34, 34);
     private RectF PlayRect => new(PrevRect.Right + 6, PrevRect.Y - 3, 40, 40);
     private RectF NextRect => new(PlayRect.Right + 6, PrevRect.Y, 34, 34);
+    private RectF SeekRect => new(NextRect.Right + 14, PrevRect.CenterY - 8, MediaRect.Right - 14 - (NextRect.Right + 14), 16);
     private RectF SettingsRect => new(G.X + 10, G.Bottom - 10 - LinkH, G.W - 20, LinkH);
 
     public override bool Update(float dt)
     {
         if (App.Status.Version != _version) { _version = App.Status.Version; Invalidate(); }
+        // The song's position moves on its own: redraw once a second.
+        int sec = Environment.TickCount / 1000;
+        if (App.Status.Media is { Playing: true, Duration: > 1 } && sec != _tick) { _tick = sec; Invalidate(); }
         return false;
+    }
+
+    /// <summary>A device row: an icon disc, the name, and a chevron that opens the list.</summary>
+    private void DeviceRow(DrawContext dc, RectF r, string glyph, float on, string name, bool open, string key, bool dim = false)
+    {
+        bool hover = Hover(r);
+        Ui.Raised(dc, r, 16, 0.75f, hover, _pressed == key);
+        Ui.Disc(dc, new RectF(r.X + 6, r.CenterY - 17, 34, 34), glyph, on, 14, Hover(new RectF(r.X + 6, r.CenterY - 17, 34, 34)));
+        dc.Text(name, new RectF(r.X + 50, r.Y, r.W - 86, r.H), 13, dc.InkColor(dim ? 0.5f : 0.94f), weight: FontWeight.Medium);
+        dc.Glyph(open ? Glyphs.ChevronUp : "\uE70D", new RectF(r.Right - 34, r.Y, 26, r.H), 10, dc.InkColor(hover ? 0.9f : 0.55f));
     }
 
     public override void Draw(DrawContext dc)
@@ -206,24 +273,25 @@ internal sealed class VolumeView : PopupView
         Ui.Capsule(dc, sr, s.Muted ? 0 : s.Volume, s.VolumeGlyph, s.Muted ? "—" : $"{(int)Math.Round(s.Volume * 100)}",
             Hover(sr) || _dragging, s.Muted);
 
-        // Where the sound goes: the current output; click to choose another.
-        var or = OutputRect;
-        bool oh = Hover(or);
-        Ui.Raised(dc, or, 16, 0.75f, oh, _pressed == "output");
-        Ui.Disc(dc, new RectF(or.X + 8, or.CenterY - 15, 30, 30), DeviceGlyph(s.AudioDevice), 0, 13);
-        dc.Text(s.AudioDevice, new RectF(or.X + 48, or.Y, or.W - 84, or.H), 13, dc.InkColor(0.94f), weight: FontWeight.Medium);
-        dc.Glyph(_outputsOpen ? Glyphs.ChevronUp : "\uE70D", new RectF(or.Right - 34, or.Y, 26, or.H), 10, dc.InkColor(oh ? 0.9f : 0.55f));
-        if (_outputsOpen)
+        DeviceRow(dc, OutputRect, DeviceGlyph(s.AudioDevice), 0, s.AudioDevice, _open == "out", "out");
+        if (HasMic)
         {
-            for (int i = 0; i < _outputs.Count; i++)
+            // The microphone: the disc is lit while it listens; click it to mute.
+            DeviceRow(dc, MicRect, s.MicMuted ? MicOffGlyph : MicGlyph, s.MicMuted ? 0 : 1,
+                s.MicMuted ? $"{s.MicDevice} · {L.T("mic.muted")}" : s.MicDevice, _open == "in", "in", s.MicMuted);
+        }
+        if (_open is not null)
+        {
+            string current = _open == "out" ? s.AudioDeviceId : s.MicDeviceId;
+            for (int i = 0; i < _devices.Count; i++)
             {
-                var o = _outputs[i];
+                var o = _devices[i];
                 var r = DeviceRect(i);
-                bool cur = o.Id == s.AudioDeviceId;
+                bool cur = o.Id == current;
                 Ui.HoverFill(dc, r, 12, Hover(r), _pressed == "dev" + i);
-                dc.Glyph(DeviceGlyph(o.Name), new RectF(r.X + 8, r.Y, 30, r.H), 13, cur ? Ui.Accent : dc.InkColor(0.65f));
+                dc.Glyph(_open == "in" ? MicGlyph : DeviceGlyph(o.Name), new RectF(r.X + 8, r.Y, 30, r.H), 13, cur ? Ui.Accent : dc.InkColor(0.65f));
                 dc.Text(o.Name, new RectF(r.X + 44, r.Y, r.W - 80, r.H), 12.5f, dc.InkColor(cur ? 0.97f : 0.78f), weight: cur ? FontWeight.SemiBold : FontWeight.Normal);
-                if (cur) dc.Glyph("\uE73E", new RectF(r.Right - 34, r.Y, 26, r.H), 12, Ui.Accent);
+                if (cur) dc.Glyph(CheckGlyph, new RectF(r.Right - 34, r.Y, 26, r.H), 12, Ui.Accent);
             }
         }
 
@@ -244,13 +312,21 @@ internal sealed class VolumeView : PopupView
             float tx = card.X + 100, tw = card.W - 114;
             dc.Text(m.Title, new RectF(tx, card.Y + 14, tw, 22), 14.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
             dc.Text(m.Artist, new RectF(tx, card.Y + 35, tw, 20), 12, dc.InkColor(0.6f));
-            if (m.Duration > 0)
+            float p = _seek ?? m.Progress;
+            var sk = SeekRect;
+            if (p >= 0 && sk.W > 24)
             {
-                var bar = new RectF(tx + 132, PrevRect.CenterY - 2, card.Right - 14 - (tx + 132), 4);
-                if (bar.W > 20)
+                // The song's position; drag it to jump.
+                bool over = Hover(sk.Inflate(0, 6)) || _seek is not null;
+                var bar = new RectF(sk.X, sk.CenterY - 2, sk.W, 4);
+                dc.FillRound(bar, 2, dc.InkColor(0.16f));
+                dc.FillRound(bar with { W = Math.Max(4, bar.W * p) }, 2, dc.InkColor(0.88f));
+                if (over && s.CanSeek) dc.FillCircle(new Vector2(bar.X + bar.W * p, bar.CenterY), 6, new Color4(1, 1, 1, 1));
+                if (m.Duration > 1)
                 {
-                    dc.FillRound(bar, 2, dc.InkColor(0.16f));
-                    dc.FillRound(bar with { W = Math.Max(4, bar.W * (float)m.Progress) }, 2, dc.InkColor(0.85f));
+                    string Fmt(double sec) => TimeSpan.FromSeconds(Math.Max(0, sec)).ToString(sec >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
+                    string t = _seek is not null ? Fmt(p * m.Duration) : "-" + Fmt((1 - p) * m.Duration);
+                    dc.Text(t, new RectF(sk.X, sk.Bottom + 2, sk.W, 14), 10.5f, dc.InkColor(0.5f), HAlign.Right);
                 }
             }
             Ui.RoundButton(dc, PrevRect, Glyphs.Previous, 13, Hover(PrevRect), _pressed == "prev");
@@ -264,9 +340,11 @@ internal sealed class VolumeView : PopupView
     private string? HitButton(Vector2 p)
     {
         if (MuteRect.Contains(p)) return "mute";
-        if (OutputRect.Contains(p)) return "output";
-        if (_outputsOpen)
-            for (int i = 0; i < _outputs.Count; i++) if (DeviceRect(i).Contains(p)) return "dev" + i;
+        if (_open is not null)
+            for (int i = 0; i < _devices.Count; i++) if (DeviceRect(i).Contains(p)) return "dev" + i;
+        if (OutputRect.Contains(p)) return "out";
+        if (HasMic && MicMuteRect.Contains(p)) return "micmute";
+        if (HasMic && MicRect.Contains(p)) return "in";
         if (SettingsRect.Contains(p)) return "settings";
         if (HasMedia)
         {
@@ -287,6 +365,13 @@ internal sealed class VolumeView : PopupView
             SetFrom(p);
             return;
         }
+        if (HasMedia && App.Status.CanSeek && SeekRect.Inflate(0, 6).Contains(p))
+        {
+            Panel.CaptureMouse();
+            _seek = Math.Clamp((p.X - SeekRect.X) / SeekRect.W, 0, 1);
+            Invalidate();
+            return;
+        }
         _pressed = HitButton(p);
         Invalidate();
     }
@@ -295,6 +380,7 @@ internal sealed class VolumeView : PopupView
     {
         base.OnMouseMove(p);
         if (_dragging) SetFrom(p);
+        if (_seek is not null) _seek = Math.Clamp((p.X - SeekRect.X) / SeekRect.W, 0, 1);
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
@@ -305,6 +391,14 @@ internal sealed class VolumeView : PopupView
             Panel.ReleaseMouse();
             return;
         }
+        if (_seek is { } f)
+        {
+            _seek = null;
+            Panel.ReleaseMouse();
+            App.Status.SeekMedia(f);
+            Invalidate();
+            return;
+        }
         string? hit = HitButton(p);
         bool same = hit is not null && hit == _pressed;
         _pressed = null;
@@ -313,13 +407,19 @@ internal sealed class VolumeView : PopupView
         switch (hit)
         {
             case "mute": App.Status.ToggleMute(); break;
-            case "output":
-                _outputsOpen = !_outputsOpen;
-                if (_outputsOpen) _outputs = App.Status.Outputs();
+            case "micmute": App.Status.ToggleMicMute(); break;
+            case "out":
+            case "in":
+                if (_open == hit) _open = null;
+                else
+                {
+                    _open = hit;
+                    _devices = hit == "out" ? App.Status.Outputs() : App.Status.Inputs();
+                }
                 break;
-            case { } d when d.StartsWith("dev", StringComparison.Ordinal) && int.TryParse(d[3..], out int k) && k < _outputs.Count:
-                App.Status.SetOutput(_outputs[k].Id);
-                _outputsOpen = false;
+            case { } d when d.StartsWith("dev", StringComparison.Ordinal) && int.TryParse(d[3..], out int k) && k < _devices.Count:
+                App.Status.SetOutput(_devices[k].Id);
+                _open = null;
                 break;
             case "prev": App.Status.MediaCommand("prev"); break;
             case "play": App.Status.MediaCommand("play"); break;
@@ -346,63 +446,157 @@ internal sealed class VolumeView : PopupView
 
 internal sealed class NetworkView : PopupView
 {
-    private const float Wd = 360, Pad = 18, StatusH = 92, DiscD = 52;
+    private const float Wd = 360, Pad = 18, StatusH = 92, DiscD = 50, ToggleH = 92, BrightH = 46, TitleH = 30, NetH = 40, PwH = 48, LinkH = 40;
+    private const int MaxNets = 6;
+    private const string SunGlyph = "\uE706", BtGlyph = "\uE702", MoonGlyph = "\uE708", NightGlyph = "\uE793", RefreshGlyph = "\uE72C";
     private string? _pressed;
-    private int _version = -1;
+    private (int, int, int) _version = (-1, -1, -1);
+    private bool _fresh = true;
+    private bool _brightDrag;
+    // Typing a Wi‑Fi password for this network.
+    private string? _pwFor;
+    private string _pw = "";
+    private float _caret;
 
-    private List<(string Key, string Glyph, string Text)> Buttons
+    private static SystemStatus S => App.Status;
+    private static Wireless W => App.Status.Radios;
+
+    private enum El { Toggle, Bright, WifiTitle, Net, Password, Join, Notice, BtTitle, Bt, More, Link }
+    private sealed record Elem(El Kind, string Key, RectF R, string Glyph = "", string Text = "", bool On = false, object? Data = null);
+
+    private List<(string Key, string Glyph, string Text, bool On)> Toggles()
     {
-        get
-        {
-            var list = new List<(string, string, string)> { ("net", Glyphs.Globe, L.T("network.settings")) };
-            if (App.Status.Network == SystemStatus.NetKind.Wifi || App.Status.Network == SystemStatus.NetKind.None)
-                list.Add(("wifi", Glyphs.Wifi, L.T("wifi.settings")));
-            list.Add(("quick", Glyphs.Settings, L.T("quick.settings")));
-            return list;
-        }
+        var t = new List<(string, string, string, bool)>();
+        if (W.HasWifi) t.Add(("wifi", Glyphs.Wifi, "Wi‑Fi", W.WifiOn));
+        if (W.HasBluetooth) t.Add(("bt", BtGlyph, "Bluetooth", W.BluetoothOn));
+        if (S.HasNightLight) t.Add(("night", NightGlyph, L.T("nightlight"), S.NightLight));
+        t.Add(("dnd", MoonGlyph, L.T("dnd"), S.DoNotDisturb));
+        return t;
     }
+
+    /// <summary>Everything below the status header, top to bottom, relative to the glass's top left.</summary>
+    private List<Elem> Build(float w)
+    {
+        var list = new List<Elem>();
+        float y = StatusH + 12;
+        var toggles = Toggles();
+        float slot = (w - 2 * Pad) / Math.Max(1, toggles.Count);
+        for (int i = 0; i < toggles.Count; i++)
+        {
+            float cx = Pad + slot * (i + 0.5f);
+            list.Add(new Elem(El.Toggle, toggles[i].Key, new RectF(cx - DiscD / 2, y, DiscD, DiscD), toggles[i].Glyph, toggles[i].Text, toggles[i].On));
+        }
+        y += ToggleH;
+        if (S.Screen.Available)
+        {
+            list.Add(new Elem(El.Bright, "bright", new RectF(Pad, y, w - 2 * Pad, BrightH)));
+            y += BrightH + 12;
+        }
+        if (W.HasWifi && W.WifiOn)
+        {
+            list.Add(new Elem(El.WifiTitle, "scan", new RectF(Pad, y, w - 2 * Pad, TitleH), Text: "Wi‑Fi"));
+            y += TitleH;
+            if (W.NeedsLocation && W.Networks.Count == 0 && !W.Scanning)
+            {
+                list.Add(new Elem(El.Notice, "location", new RectF(Pad, y, w - 2 * Pad, NetH + 8), Text: L.T("wifi.location")));
+                y += NetH + 8;
+            }
+            else if (W.Networks.Count == 0)
+            {
+                list.Add(new Elem(El.Notice, "", new RectF(Pad, y, w - 2 * Pad, NetH), Text: L.T("wifi.searching")));
+                y += NetH;
+            }
+            foreach (var n in W.Networks.Take(MaxNets))
+            {
+                list.Add(new Elem(El.Net, "net:" + n.Ssid, new RectF(Pad, y, w - 2 * Pad, NetH), Data: n));
+                y += NetH;
+                if (_pwFor == n.Ssid)
+                {
+                    list.Add(new Elem(El.Password, "pw", new RectF(Pad + 8, y + 4, w - 2 * Pad - 96, PwH - 12)));
+                    list.Add(new Elem(El.Join, "join", new RectF(w - Pad - 80, y + 4, 80, PwH - 12), Data: n));
+                    y += PwH;
+                }
+            }
+            if (W.Networks.Count > MaxNets)
+            {
+                list.Add(new Elem(El.More, "more", new RectF(Pad, y, w - 2 * Pad, NetH - 6), Text: L.T("wifi.more")));
+                y += NetH - 6;
+            }
+            y += 8;
+        }
+        if (W.HasBluetooth && W.BluetoothOn && W.Devices.Count > 0)
+        {
+            list.Add(new Elem(El.BtTitle, "", new RectF(Pad, y, w - 2 * Pad, TitleH), Text: "Bluetooth"));
+            y += TitleH;
+            foreach (var d in W.Devices)
+            {
+                list.Add(new Elem(El.Bt, "bt:" + d.Id, new RectF(Pad, y, w - 2 * Pad, NetH), Data: d));
+                y += NetH;
+            }
+            y += 8;
+        }
+        list.Add(new Elem(El.Link, "settings", new RectF(10, y + 2, w - 20, LinkH)));
+        return list;
+    }
+
+    private List<Elem> Elems() => Build(G.W).Select(e => e with { R = e.R.Offset(G.X, G.Y) }).ToList();
 
     public override float CornerRadius => 28;
-    public override Vector2 Measure() => new(Wd, StatusH + 18 + DiscD + 46 + Pad);
-
-    private RectF ButtonRect(int i)
+    public override Vector2 Measure()
     {
-        int n = Buttons.Count;
-        float slot = (G.W - 2 * Pad) / n;
-        float cx = G.X + Pad + slot * (i + 0.5f);
-        return new RectF(cx - DiscD / 2, G.Y + StatusH + 18, DiscD, DiscD);
+        var els = Build(Wd);
+        return new(Wd, els[^1].R.Bottom + 10);
     }
 
-    private float LabelW => (G.W - 2 * Pad) / Buttons.Count - 6;
+    public override void OnHidden()
+    {
+        base.OnHidden();
+        _fresh = true;
+        _pwFor = null;
+        _pw = "";
+    }
 
     public override bool Update(float dt)
     {
-        if (App.Status.Version != _version) { _version = App.Status.Version; Invalidate(); }
+        if (_fresh && Panel.IsShown)
+        {
+            _fresh = false;
+            _ = W.ScanAsync();
+            _ = W.RefreshBluetoothAsync();
+            S.Screen.Refresh(Native.MonitorFromWindow(Panel.InputHandle, Native.MONITOR_DEFAULTTONEAREST));
+        }
+        var v = (S.Version, W.Version, S.Screen.Version);
+        if (v != _version) { _version = v; Invalidate(); }
+        if (_pwFor is not null)
+        {
+            _caret += dt;
+            if (_caret > 1.06f) _caret = 0;
+            Invalidate();
+        }
         return false;
     }
 
+    private static string Bars(int bars) => bars switch { <= 1 => "\uE872", 2 => "\uE873", 3 => "\uE874", _ => Glyphs.Wifi };
+
     public override void Draw(DrawContext dc)
     {
-        var s = App.Status;
-        bool ok = s.Network != SystemStatus.NetKind.None;
+        bool ok = S.Network != SystemStatus.NetKind.None;
         var disc = new RectF(G.X + Pad, G.Y + 20, 52, 52);
-        Ui.Disc(dc, disc, s.NetworkGlyph, ok ? 1 : 0, 21);
-
-        string title = s.Network switch
+        Ui.Disc(dc, disc, S.NetworkGlyph, ok ? 1 : 0, 21);
+        string title = S.Network switch
         {
-            SystemStatus.NetKind.Wifi => s.Ssid.Length > 0 ? s.Ssid : "Wi‑Fi",
+            SystemStatus.NetKind.Wifi => S.Ssid.Length > 0 ? S.Ssid : "Wi‑Fi",
             SystemStatus.NetKind.Ethernet => L.T("ethernet"),
             _ => L.T("not.connected"),
         };
-        string sub = !ok ? L.T("network") : !s.Internet ? L.T("no.internet")
-            : s.Network == SystemStatus.NetKind.Wifi ? L.T("signal", s.SignalBars) : L.T("connected.to", s.Ssid);
-        float tx = disc.Right + 14, tw = G.Right - Pad - tx - (s.Network == SystemStatus.NetKind.Wifi ? 40 : 0);
-        dc.Text(title, new RectF(tx, disc.Y + 4, tw, 24), 16.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
-        // A status light: green when online, amber without internet.
+        string sub = !ok ? L.T("network") : !S.Internet ? L.T("no.internet")
+            : S.Network == SystemStatus.NetKind.Wifi ? L.T("signal", S.SignalBars) : L.T("connected.to", S.Ssid);
+        float tx = disc.Right + 14;
+        dc.Text(title, new RectF(tx, disc.Y + 4, G.Right - Pad - tx, 24), 16.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
         float sx = tx + 4;
         if (ok)
         {
-            var light = s.Internet ? new Color4(0.24f, 0.86f, 0.52f, 1) : new Color4(1f, 0.72f, 0.25f, 1);
+            var light = S.Internet ? new Color4(0.24f, 0.86f, 0.52f, 1) : new Color4(1f, 0.72f, 0.25f, 1);
             var dot = RectF.FromCenter(sx, disc.Y + 38, 7, 7);
             dc.Glow(dot, 3.5f, Ui.WithAlpha(light, 0.8f), 5, 4);
             dc.FillRound(dot, 3.5f, light);
@@ -410,60 +604,227 @@ internal sealed class NetworkView : PopupView
         }
         else sx -= 4;
         dc.Text(sub, new RectF(sx, disc.Y + 28, G.Right - Pad - sx, 20), 12, dc.InkColor(0.6f));
-
-        if (s.Network == SystemStatus.NetKind.Wifi)
-        {
-            float bx = G.Right - Pad - 28, by = disc.CenterY + 10;
-            for (int i = 0; i < 5; i++)
-            {
-                float h = 5 + i * 4;
-                dc.FillRound(new RectF(bx + i * 6, by - h, 4, h), 2, i < s.SignalBars ? dc.InkColor(0.92f) : dc.InkColor(0.18f));
-            }
-        }
-
         Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Y + StatusH + 2);
 
-        var buttons = Buttons;
-        for (int i = 0; i < buttons.Count; i++)
+        foreach (var e in Elems())
         {
-            var r = ButtonRect(i);
-            bool hover = Hover(r.Inflate(6, 4) with { H = r.H + 44 });
-            Ui.DiscAction(dc, r, buttons[i].Glyph, buttons[i].Text, 0, hover, _pressed == buttons[i].Key && hover, LabelW);
+            var r = e.R;
+            bool hover = Hover(r);
+            bool pressed = _pressed == e.Key && hover;
+            switch (e.Kind)
+            {
+                case El.Toggle:
+                {
+                    var area = r.Inflate(10, 4) with { H = r.H + 44 };
+                    Ui.DiscAction(dc, r, e.Glyph, e.Text, e.On ? 1 : 0, Hover(area), _pressed == e.Key, r.W + 28);
+                    break;
+                }
+                case El.Bright:
+                    Ui.Capsule(dc, r, S.Screen.Value / 100f, SunGlyph, $"{S.Screen.Value}", hover || _brightDrag);
+                    break;
+                case El.WifiTitle:
+                case El.BtTitle:
+                    dc.Text(e.Text, new RectF(r.X + 4, r.Y, r.W - 40, r.H), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
+                    if (e.Kind == El.WifiTitle)
+                    {
+                        var rr = new RectF(r.Right - 30, r.Y + 1, 28, 28);
+                        Ui.RoundButton(dc, rr, W.Scanning ? Glyphs.More : RefreshGlyph, 11, Hover(rr), pressed);
+                    }
+                    break;
+                case El.Notice:
+                    Ui.HoverFill(dc, r, 12, e.Key.Length > 0 && hover, pressed);
+                    dc.Text(e.Text, new RectF(r.X + 10, r.Y, r.W - 20, r.H), 12, dc.InkColor(0.6f), wrap: true);
+                    break;
+                case El.Net:
+                {
+                    var n = (Wireless.WifiNet)e.Data!;
+                    bool cur = S.Network == SystemStatus.NetKind.Wifi && n.Ssid == S.Ssid;
+                    Ui.HoverFill(dc, r, 12, hover, pressed);
+                    dc.Glyph(Bars(n.Bars), new RectF(r.X + 6, r.Y, 30, r.H), 14, cur ? Ui.Accent : dc.InkColor(0.8f));
+                    float nameW = r.W - 44 - (cur ? 100 : 30);
+                    dc.Text(n.Ssid, new RectF(r.X + 42, r.Y, nameW, r.H), 13, dc.InkColor(cur ? 0.97f : 0.86f), weight: cur ? FontWeight.SemiBold : FontWeight.Normal);
+                    if (n.Secure) dc.Glyph(Glyphs.Lock, new RectF(r.Right - 30, r.Y, 24, r.H), 10, dc.InkColor(0.4f));
+                    string? state = W.Joining == n.Ssid ? L.T("wifi.joining") : W.JoinFailed == n.Ssid ? L.T("wifi.failed")
+                        : cur ? (hover ? L.T("wifi.disconnect") : L.T("connected")) : null;
+                    if (state is not null)
+                        dc.Text(state, new RectF(r.Right - (n.Secure ? 130 : 110), r.Y, 96, r.H), 11.5f,
+                            W.JoinFailed == n.Ssid ? new Color4(1f, 0.55f, 0.45f, 1) : cur && !hover ? Ui.Accent : dc.InkColor(0.7f), HAlign.Right, FontWeight.Medium);
+                    break;
+                }
+                case El.Password:
+                {
+                    Ui.Inset(dc, r, 12, true);
+                    string shown = _pw.Length == 0 ? L.T("wifi.password") : new string('•', _pw.Length);
+                    var tr = new RectF(r.X + 12, r.Y, r.W - 24, r.H);
+                    dc.Text(shown, tr, 13, dc.InkColor(_pw.Length == 0 ? 0.45f : 0.95f));
+                    if (_caret < 0.53f)
+                    {
+                        float cx = tr.X + (_pw.Length == 0 ? 0 : MathF.Min(dc.MeasureText(shown, 13), tr.W - 2)) + 1;
+                        dc.FillRect(new RectF(cx, r.CenterY - 9, 1.5f, 18), dc.InkColor(0.85f));
+                    }
+                    break;
+                }
+                case El.Join:
+                    Ui.Button(dc, r, null, L.T("wifi.join"), hover, accent: _pw.Length > 0, radius: 12);
+                    break;
+                case El.More:
+                    Ui.HoverFill(dc, r, 12, hover, pressed);
+                    dc.Text(e.Text, new RectF(r.X + 42, r.Y, r.W - 60, r.H), 12.5f, dc.InkColor(hover ? 0.9f : 0.6f), weight: FontWeight.Medium);
+                    dc.Glyph(Glyphs.ChevronRight, new RectF(r.Right - 30, r.Y, 22, r.H), 10, dc.InkColor(0.45f));
+                    break;
+                case El.Bt:
+                {
+                    var d = (Wireless.BtDevice)e.Data!;
+                    Ui.HoverFill(dc, r, 12, hover, pressed);
+                    dc.Glyph(BtGlyph, new RectF(r.X + 6, r.Y, 30, r.H), 13, d.Connected ? Ui.Accent : dc.InkColor(0.7f));
+                    dc.Text(d.Name, new RectF(r.X + 42, r.Y, r.W - 150, r.H), 13, dc.InkColor(d.Connected ? 0.97f : 0.8f), weight: d.Connected ? FontWeight.SemiBold : FontWeight.Normal);
+                    if (d.Connected) dc.Text(L.T("connected"), new RectF(r.Right - 110, r.Y, 100, r.H), 11.5f, Ui.Accent, HAlign.Right, FontWeight.Medium);
+                    break;
+                }
+                case El.Link:
+                    Ui.LinkRow(dc, r, Glyphs.Settings, L.T("network.settings"), hover, pressed);
+                    break;
+            }
         }
     }
 
-    private string? Hit(Vector2 p)
+    private Elem? Hit(Vector2 p)
     {
-        var b = Buttons;
-        for (int i = 0; i < b.Count; i++)
+        foreach (var e in Elems())
         {
-            var r = ButtonRect(i);
-            if ((r.Inflate(6, 4) with { H = r.H + 44 }).Contains(p)) return b[i].Key;
+            var r = e.Kind == El.Toggle ? e.R.Inflate(10, 4) with { H = e.R.H + 44 }
+                : e.Kind == El.WifiTitle ? new RectF(e.R.Right - 30, e.R.Y + 1, 28, 28) : e.R;
+            if (e.Kind is El.BtTitle or El.Password) continue;
+            if (e.Kind == El.Notice && e.Key.Length == 0) continue;
+            if (r.Contains(p)) return e;
         }
         return null;
     }
 
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
-        _pressed = Hit(p);
+        var e = Hit(p);
+        if (button == MouseButton.Left && e?.Kind == El.Bright)
+        {
+            _brightDrag = true;
+            Panel.CaptureMouse();
+            SetBrightness(p, e.R);
+            return;
+        }
+        _pressed = e?.Key;
         Invalidate();
+    }
+
+    public override void OnMouseMove(Vector2 p)
+    {
+        base.OnMouseMove(p);
+        if (_brightDrag && Elems().FirstOrDefault(x => x.Kind == El.Bright) is { } b) SetBrightness(p, b.R);
+    }
+
+    private static void SetBrightness(Vector2 p, RectF r) => S.Screen.Set((int)Math.Round((p.X - r.X) / r.W * 100));
+
+    public override void OnMouseWheel(Vector2 p, float notches)
+    {
+        if (Elems().FirstOrDefault(x => x.Kind == El.Bright) is { } b && b.R.Contains(p)) S.Screen.Set(S.Screen.Value + (int)(notches * 5));
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
     {
-        string? hit = Hit(p);
-        bool same = hit is not null && hit == _pressed;
+        if (_brightDrag)
+        {
+            _brightDrag = false;
+            Panel.ReleaseMouse();
+            return;
+        }
+        var e = Hit(p);
+        bool same = e is not null && e.Key == _pressed;
         _pressed = null;
         Invalidate();
-        if (!same) return;
-        App.ClosePopups();
-        switch (hit)
+        if (!same || e is null) return;
+        switch (e.Kind)
         {
-            case "net": SystemStatus.OpenUri("ms-settings:network"); break;
-            case "wifi": SystemStatus.OpenUri("ms-settings:network-wifi"); break;
-            case "quick":
-                // Win+A opens Windows' quick settings.
-                Native.SendKeys((Native.VK_LWIN, false), (Native.VK_A, false), (Native.VK_A, true), (Native.VK_LWIN, true));
+            case El.Toggle:
+                switch (e.Key)
+                {
+                    case "wifi": _ = W.SetWifiAsync(!W.WifiOn).ContinueWith(_ => W.ScanAsync()); break;
+                    case "bt": _ = W.SetBluetoothAsync(!W.BluetoothOn); break;
+                    case "night": S.ToggleNightLight(); break;
+                    case "dnd": S.ToggleDoNotDisturb(); break;
+                }
+                break;
+            case El.WifiTitle:
+                _ = W.ScanAsync();
+                break;
+            case El.Notice when e.Key == "location":
+                App.ClosePopups();
+                SystemStatus.OpenUri("ms-settings:privacy-location");
+                break;
+            case El.Net:
+            {
+                var n = (Wireless.WifiNet)e.Data!;
+                if (S.Network == SystemStatus.NetKind.Wifi && n.Ssid == S.Ssid) { W.Disconnect(); break; }
+                if (_pwFor == n.Ssid) { _pwFor = null; break; }
+                _ = JoinAsync(n);
+                break;
+            }
+            case El.Join:
+                if (_pw.Length > 0) _ = JoinAsync((Wireless.WifiNet)e.Data!, _pw);
+                break;
+            case El.More:
+                App.ClosePopups();
+                SystemStatus.OpenUri("ms-availablenetworks:");
+                break;
+            case El.Bt:
+                App.ClosePopups();
+                SystemStatus.OpenUri("ms-settings:bluetooth");
+                break;
+            case El.Link:
+                App.ClosePopups();
+                SystemStatus.OpenUri("ms-settings:network");
+                break;
+        }
+    }
+
+    /// <summary>Joins straight away if Windows knows the network; otherwise asks for its password.</summary>
+    private async Task JoinAsync(Wireless.WifiNet n, string? password = null)
+    {
+        bool ok = await W.JoinAsync(n, password);
+        if (ok)
+        {
+            _pwFor = null;
+            _pw = "";
+        }
+        else if (n.Secure && password is null)
+        {
+            _pwFor = n.Ssid;
+            _pw = "";
+            Panel.Activate();
+        }
+        Invalidate();
+    }
+
+    public override void OnChar(char c)
+    {
+        if (_pwFor is null || c < ' ' || c == 127 || _pw.Length >= 63) return;
+        _pw += c;
+        _caret = 0;
+        Invalidate();
+    }
+
+    public override void OnKeyDown(int vk)
+    {
+        switch (vk)
+        {
+            case Native.VK_ESCAPE:
+                if (_pwFor is not null) { _pwFor = null; _pw = ""; Invalidate(); }
+                else App.ClosePopups();
+                break;
+            case Native.VK_BACK when _pwFor is not null && _pw.Length > 0:
+                _pw = _pw[..^1];
+                Invalidate();
+                break;
+            case Native.VK_RETURN when _pwFor is not null && _pw.Length > 0:
+                if (W.Networks.FirstOrDefault(n => n.Ssid == _pwFor) is { } net) _ = JoinAsync(net, _pw);
                 break;
         }
     }
@@ -479,16 +840,26 @@ internal sealed class CalendarView : PopupView
     private string? _pressed;
 
     public override float CornerRadius => 28;
-    public override Vector2 Measure() => new(Wd, ClockH + 8 + 36 + 8 + 24 + 6 * CellH + 8 + LinkH + 10);
+    private const float EventH = 40;
+    private int _agendaVersion = -1;
+    private bool _fresh = true;
+    private List<Agenda.Event> Events => App.Status.Agenda.Upcoming;
+    private float EventsH => Events.Count == 0 ? 0 : 12 + 26 + Events.Count * EventH;
+    private float GridBottom => G.Y + ClockH + 8 + 36 + 8 + 24 + 6 * CellH;
+
+    public override Vector2 Measure() => new(Wd, ClockH + 8 + 36 + 8 + 24 + 6 * CellH + EventsH + 8 + LinkH + 10);
 
     public override void OnHidden()
     {
         base.OnHidden();
         _month = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+        _fresh = true;
     }
 
     public override bool Update(float dt)
     {
+        if (_fresh && Panel.IsShown) { _fresh = false; _ = App.Status.Agenda.RefreshAsync(); }
+        if (App.Status.Agenda.Version != _agendaVersion) { _agendaVersion = App.Status.Agenda.Version; Invalidate(); }
         int s = DateTime.Now.Second;
         if (s != _second) { _second = s; Invalidate(); }
         return false;
@@ -549,6 +920,26 @@ internal sealed class CalendarView : PopupView
             else if (Hover(cell)) Ui.Raised(dc, dot, 16, 0.8f);
             var ink = today ? new Color4(1, 1, 1, 1) : dc.InkColor(!inMonth ? 0.24f : weekend ? 0.58f : 0.92f);
             dc.Text(d.Day.ToString(c), cell, 13, ink, HAlign.Center, today ? FontWeight.Bold : FontWeight.Normal);
+        }
+
+        if (Events.Count > 0)
+        {
+            // What's next, from the calendars Windows knows.
+            float ey = GridBottom + 8;
+            Ui.Divider(dc, G.X + Pad, G.Right - Pad, ey);
+            dc.Text(L.T("events"), new RectF(G.X + Pad + 4, ey + 8, G.W - 2 * Pad, 22), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
+            ey += 34;
+            foreach (var ev in Events)
+            {
+                var r = new RectF(G.X + Pad, ey, G.W - 2 * Pad, EventH - 4);
+                Ui.AccentSurface(dc, new RectF(r.X + 4, r.Y + 6, 4, r.H - 12), 2, 1, glow: false);
+                var local = ev.Start.ToLocalTime();
+                string day = local.Date == DateTime.Today ? L.T("today") : local.Date == DateTime.Today.AddDays(1) ? L.T("tomorrow") : local.ToString("ddd d", c);
+                string when = ev.AllDay ? $"{day} · {L.T("allday")}" : $"{day} · {local.ToString("t", c)}";
+                dc.Text(ev.Title, new RectF(r.X + 18, r.Y + 1, r.W - 24, 19), 13, dc.InkColor(0.94f), weight: FontWeight.Medium);
+                dc.Text(when, new RectF(r.X + 18, r.Y + 19, r.W - 24, 16), 11.5f, dc.InkColor(0.55f));
+                ey += EventH;
+            }
         }
 
         Ui.LinkRow(dc, SettingsRect, Glyphs.Calendar, L.T("date.settings"), Hover(SettingsRect), _pressed == "settings");

@@ -14,7 +14,7 @@ namespace Glar;
 /// </summary>
 internal sealed class DockView : PanelView, IDropHandler
 {
-    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock }
+    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock, Trash, Lang, Bell, Desktop }
 
     private sealed class Item
     {
@@ -46,7 +46,7 @@ internal sealed class DockView : PanelView, IDropHandler
     private const float HoverScale = 1.36f;
 
     private readonly List<Item> _items = new();
-    private (int, int, int, bool, bool, int) _stamp = (-1, -1, -1, false, false, -1);
+    private (int, int, int, bool, bool, int, bool) _stamp = (-1, -1, -1, false, false, -1, false);
     private Vector2 _mouse = new(-1000, -1000);
     private Item? _hover, _pressed, _drag;
     private MouseButton _pressButton;
@@ -90,7 +90,9 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         Kind.Launcher or Kind.App => S,
         Kind.Separator => 1,
-        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery => MathF.Round(S * 0.66f),
+        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell => MathF.Round(S * 0.66f),
+        Kind.Lang => MathF.Round(MathF.Max(S * 0.66f, Ui.Measure("ENG", 11.5f, FontWeight.SemiBold) + 14)),
+        Kind.Desktop => MathF.Round(S * 0.2f),
         Kind.Clock => MathF.Max(Ui.Measure(TimeText, 14, FontWeight.SemiBold), Ui.Measure(DateText, 11.5f)) + 12,
         _ => S,
     };
@@ -99,7 +101,8 @@ internal sealed class DockView : PanelView, IDropHandler
     private static float TileH => MathF.Round(S * 0.8f);
     private static bool IsStatus(Item it) => it.Kind is Kind.Network or Kind.Volume or Kind.Battery;
 
-    private static bool Magnifies(Item it) => it.Kind is Kind.App or Kind.Launcher;
+    private static bool Magnifies(Item it) => it.Kind is Kind.App or Kind.Launcher or Kind.Trash;
+    private static bool InStatusPane(Item it) => it.Kind is Kind.Chevron or Kind.Lang or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell;
 
     private static string TimeText => DateTime.Now.ToString("t", L.Culture);
     private static string DateText => DateTime.Now.ToString("ddd d MMM", L.Culture);
@@ -124,11 +127,15 @@ internal sealed class DockView : PanelView, IDropHandler
             if (!seen.Add(w.App.Id)) continue;
             wanted.Add((Kind.App, "app:" + w.App.Id, w.App, false));
         }
+        wanted.Add((Kind.Trash, "trash", null, false));
         wanted.Add((Kind.Chevron, "chevron", null, false));
+        if (App.Status.LayoutCount > 1) wanted.Add((Kind.Lang, "lang", null, false));
         wanted.Add((Kind.Network, "net", null, false));
         wanted.Add((Kind.Volume, "vol", null, false));
         if (App.Status.HasBattery) wanted.Add((Kind.Battery, "bat", null, false));
+        wanted.Add((Kind.Bell, "bell", null, false));
         wanted.Add((Kind.Clock, "clock", null, false));
+        wanted.Add((Kind.Desktop, "desktop", null, false));
 
         var old = _items.ToList();
         var result = new List<Item>();
@@ -154,7 +161,7 @@ internal sealed class DockView : PanelView, IDropHandler
             if (result.Contains(it)) continue;
             it.Removing = true;
             it.Appear.Target = 0;
-            int sep = result.FindIndex(x => x.Key == "chevron");
+            int sep = result.FindIndex(x => x.Key == "trash");
             int at = Math.Min(i, sep < 0 ? result.Count : sep);
             result.Insert(Math.Max(1, at), it);
         }
@@ -167,7 +174,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public override bool Update(float dt)
     {
-        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip);
+        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip, App.Status.LayoutCount > 1);
         if (stamp != _stamp)
         {
             _stamp = stamp;
@@ -210,7 +217,8 @@ internal sealed class DockView : PanelView, IDropHandler
             moving |= it.Shift.Step(dt);
             it.HoverGlow.Target = it == _hover && _drag is null && _drop is null && !Magnifies(it) ? 1 : 0;
             moving |= it.HoverGlow.Step(dt);
-            it.DropGlow.Target = it == _dropItem && _drop is not null && it.App is not null && CanAccept(it.App, _drop) ? 1 : 0;
+            it.DropGlow.Target = it == _dropItem && _drop is not null
+                && ((it.App is not null && CanAccept(it.App, _drop)) || (it.Kind == Kind.Trash && _drop.Paths.Count > 0)) ? 1 : 0;
             moving |= it.DropGlow.Step(dt);
             if (it.LaunchUntil != 0)
             {
@@ -348,6 +356,24 @@ internal sealed class DockView : PanelView, IDropHandler
                 case Kind.Battery:
                     DrawTrayGlyph(dc, it, Glyphs.Battery(App.Status.BatteryPercent, App.Status.Charging), 16, a);
                     break;
+                case Kind.Trash:
+                    DrawTrash(dc, cx, it, a);
+                    break;
+                case Kind.Lang:
+                    DrawTrayText(dc, it, SystemStatus.LayoutCode(App.Status.CurrentLayout), a);
+                    break;
+                case Kind.Bell:
+                    DrawTrayGlyph(dc, it, App.Status.DoNotDisturb ? "\uE708" : "\uEA8F", 15, a);
+                    break;
+                case Kind.Desktop:
+                {
+                    // A sliver at the very end: a hairline, lit on hover. Click to show the desktop.
+                    var r = new RectF(it.X + it.Shift.Value, g.Y, it.W, g.H);
+                    float h = it.HoverGlow.Value;
+                    if (h > 0.01f) Ui.Raised(dc, r.Inflate(-2, -Pad * 0.45f), 6, h, false, it == _pressed);
+                    dc.Line(new Vector2(r.X + 1, g.CenterY - TileH * 0.32f), new Vector2(r.X + 1, g.CenterY + TileH * 0.32f), dc.InkColor(0.22f * a), 1f);
+                    break;
+                }
                 case Kind.Clock:
                 {
                     var r = new RectF(it.X + it.Shift.Value, g.Y, it.W, g.H);
@@ -454,7 +480,7 @@ internal sealed class DockView : PanelView, IDropHandler
         float x0 = float.MaxValue, x1 = float.MinValue, a = 0;
         foreach (var it in _items)
         {
-            if (it.Kind is not (Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery) || it.Appear.Value < 0.02f) continue;
+            if (!InStatusPane(it) || it.Appear.Value < 0.02f) continue;
             x0 = MathF.Min(x0, it.X + it.Shift.Value);
             x1 = MathF.Max(x1, it.X + it.Shift.Value + it.W);
             a = MathF.Max(a, it.Appear.Value);
@@ -475,6 +501,34 @@ internal sealed class DockView : PanelView, IDropHandler
         float d = MathF.Min(r.W + 2, TileH - 8);
         if (h > 0.01f) Ui.Raised(dc, RectF.FromCenter(r.CenterX, r.CenterY, d, d), d / 2, h * (it == _pressed ? 1.4f : 1.1f));
         GlyphS(dc, glyph, r, size, alpha * dim * (it == _pressed ? 0.7f : 1f));
+    }
+
+    private void DrawTrayText(DrawContext dc, Item it, string text, float alpha)
+    {
+        var g = Panel.Glass;
+        var r = new RectF(it.X + it.Shift.Value, g.CenterY - TileH / 2, it.W, TileH);
+        float h = it.HoverGlow.Value;
+        var pill = RectF.FromCenter(r.CenterX, r.CenterY, r.W - 4, TileH - 8);
+        if (h > 0.01f) Ui.Raised(dc, pill, pill.H / 2, h * (it == _pressed ? 1.4f : 1.1f));
+        TextS(dc, text, r, 11.5f, alpha * (it == _pressed ? 0.7f : 0.95f), FontWeight.SemiBold);
+    }
+
+    /// <summary>The Recycle Bin: Windows' own icon (empty or full), magnified like the apps.</summary>
+    private void DrawTrash(DrawContext dc, float cx, Item it, float alpha)
+    {
+        float size = S * it.Mag.Value;
+        var r = RectF.FromCenter(cx, Panel.Glass.CenterY + it.Bounce.Value, size, size);
+        if (it.DropGlow.Value > 0.01f)
+        {
+            float k = it.DropGlow.Value;
+            var glow = r.Inflate(size * 0.10f);
+            dc.FillRound(glow, glow.H * 0.3f, new Color4(0.95f, 0.35f, 0.3f, 0.28f * k * alpha));
+            dc.StrokeRound(glow, glow.H * 0.3f, new Color4(0.95f, 0.35f, 0.3f, 0.85f * k * alpha), 1.5f);
+        }
+        int px = (int)(MathF.Ceiling(S * HoverScale * Panel.Scale / 16f) * 16);
+        var icon = App.Icons.Get(SystemStatus.RecycleBin, px);
+        if (icon is not null) dc.Image(icon, r, alpha * (it == _pressed ? 0.72f : 1f));
+        else Ui.Raised(dc, r.Inflate(-size * 0.08f), size * 0.22f, alpha);
     }
 
     private void DrawLauncher(DrawContext dc, float cx, float baseY, Item it, float alpha)
@@ -752,6 +806,9 @@ internal sealed class DockView : PanelView, IDropHandler
         if (button == MouseButton.Right)
         {
             if (it.Kind == Kind.App) ShowAppMenu(it);
+            else if (it.Kind == Kind.Trash) ShowTrashMenu(it);
+            else if (it.Kind == Kind.Bell) ShowBellMenu(it);
+            else if (it.Kind == Kind.Lang) ShowLangMenu(it);
             else ShowDockMenu(new Vector2(it.CenterX, Panel.Glass.Y));
             return;
         }
@@ -788,7 +845,65 @@ internal sealed class DockView : PanelView, IDropHandler
             case Kind.Clock:
                 App.TogglePopup(App.CalendarPopup, ax);
                 break;
+            case Kind.Trash:
+                SystemStatus.OpenBin();
+                it.Bounce.Velocity = -260;
+                break;
+            case Kind.Lang:
+                App.Status.SetLayout();
+                break;
+            case Kind.Bell:
+                App.ClosePopups();
+                // Windows' notification list (with its own do-not-disturb button), as Win+N opens it.
+                Native.SendKeys((Native.VK_LWIN, false), (0x4E, false), (0x4E, true), (Native.VK_LWIN, true));
+                break;
+            case Kind.Desktop:
+                App.ClosePopups();
+                Native.SendKeys((Native.VK_LWIN, false), (0x44, false), (0x44, true), (Native.VK_LWIN, true));
+                break;
         }
+    }
+
+    private Native.POINT MenuPoint(Item it) => Panel.ToScreen(new Vector2(it.CenterX, Panel.Glass.Y));
+
+    private void ShowTrashMenu(Item it)
+    {
+        var s = App.Status;
+        string count = s.BinItems > 0 ? L.T("bin.items", s.BinItems) : L.T("bin.empty");
+        App.ShowMenuAt(new List<MenuItem>
+        {
+            new(L.T("bin"), Header: true),
+            new(count, Enabled: false),
+            MenuItem.Sep,
+            new(L.T("open"), Glyphs.Open, () => SystemStatus.OpenBin()),
+            new(L.T("bin.empty.action"), "\uE74D", () => s.EmptyBin(), Enabled: s.BinItems > 0, Danger: true),
+        }, MenuPoint(it));
+    }
+
+    private void ShowBellMenu(Item it)
+    {
+        var s = App.Status;
+        App.ShowMenuAt(new List<MenuItem>
+        {
+            new(L.T("notifications"), Header: true),
+            new(s.DoNotDisturb ? L.T("dnd.off") : L.T("dnd.on"), "\uE708", () => s.ToggleDoNotDisturb()),
+            MenuItem.Sep,
+            new(L.T("notification.settings"), Glyphs.Settings, () => SystemStatus.OpenUri("ms-settings:notifications")),
+        }, MenuPoint(it));
+    }
+
+    private void ShowLangMenu(Item it)
+    {
+        var s = App.Status;
+        var items = new List<MenuItem> { new(L.T("keyboard"), Header: true) };
+        foreach (var hkl in SystemStatus.Layouts())
+        {
+            var h = hkl;
+            items.Add(new($"{SystemStatus.LayoutCode(h)}  {SystemStatus.LayoutName(h)}", h == s.CurrentLayout ? "\uE73E" : null, () => s.SetLayout(h)));
+        }
+        items.Add(MenuItem.Sep);
+        items.Add(new(L.T("keyboard.settings"), Glyphs.Settings, () => SystemStatus.OpenUri("ms-settings:keyboard")));
+        App.ShowMenuAt(items, MenuPoint(it));
     }
 
     private void Launch(Item it)
@@ -1019,6 +1134,10 @@ internal sealed class DockView : PanelView, IDropHandler
             }
             return OpenWith.CanOpen(app, _drop) ? DropTarget.DROPEFFECT_COPY : DropTarget.DROPEFFECT_NONE;
         }
+        if (hit is { Kind: Kind.Trash })
+        {
+            return _drop.Paths.Count > 0 ? DropTarget.DROPEFFECT_MOVE : DropTarget.DROPEFFECT_NONE;
+        }
         if (hit is null || hit.Kind == Kind.Launcher)
         {
             return IsPinnable(_drop) ? DropTarget.DROPEFFECT_LINK : DropTarget.DROPEFFECT_NONE;
@@ -1039,6 +1158,12 @@ internal sealed class DockView : PanelView, IDropHandler
         EndDrop();
         if (effect == DropTarget.DROPEFFECT_NONE) return effect;
 
+        if (target is { Kind: Kind.Trash })
+        {
+            App.Status.Recycle(payload.Paths);
+            target.Bounce.Velocity = -260;
+            return DropTarget.DROPEFFECT_MOVE;
+        }
         if (target is { Kind: Kind.App, App: { IsFolder: true } folder })
         {
             // Into the folder, with Windows' own progress, conflict prompts and undo.
@@ -1151,6 +1276,11 @@ internal sealed class DockView : PanelView, IDropHandler
             text = L.T("drop.open", app.Name);
             x = it.CenterX;
         }
+        else if (it is { Kind: Kind.Trash } && _drop.Paths.Count > 0)
+        {
+            text = L.T("bin.drop");
+            x = it.CenterX;
+        }
         else if ((it is null || it.Kind == Kind.Launcher) && IsPinnable(_drop))
         {
             text = L.T("pin");
@@ -1211,6 +1341,10 @@ internal sealed class DockView : PanelView, IDropHandler
             Kind.Volume => App.Status.Muted ? $"{L.T("volume")}: {L.T("mute")}" : $"{L.T("volume")} {(int)Math.Round(App.Status.Volume * 100)} %",
             Kind.Battery => L.T("battery", App.Status.BatteryPercent) + (App.Status.Charging ? $" · {L.T("charging")}" : ""),
             Kind.Clock => DateTime.Now.ToString("D", L.Culture),
+            Kind.Trash => App.Status.BinItems > 0 ? $"{L.T("bin")} · {L.T("bin.items", App.Status.BinItems)}" : L.T("bin"),
+            Kind.Lang => SystemStatus.LayoutName(App.Status.CurrentLayout),
+            Kind.Bell => App.Status.DoNotDisturb ? $"{L.T("notifications")} · {L.T("dnd")}" : L.T("notifications"),
+            Kind.Desktop => L.T("show.desktop"),
             _ => "",
         };
         if (text.Length == 0) return;
