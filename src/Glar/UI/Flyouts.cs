@@ -576,7 +576,7 @@ internal sealed class NetworkView : PopupView
     {
         bool ok = S.Network != SystemStatus.NetKind.None;
         var disc = new RectF(G.X + Pad, G.Y + 20, 52, 52);
-        Ui.Disc(dc, disc, S.NetworkGlyph, ok ? 1 : 0, 21);
+        Ui.Disc(dc, disc, S.NetworkGlyph, Anim("net", ok ? 1 : 0), 21);
         string title = S.Network switch
         {
             SystemStatus.NetKind.Wifi => S.Ssid.Length > 0 ? S.Ssid : "Wi‑Fi",
@@ -610,7 +610,7 @@ internal sealed class NetworkView : PopupView
                 case El.Toggle:
                 {
                     var area = r.Inflate(10, 4) with { H = r.H + 44 };
-                    Ui.DiscAction(dc, r, e.Glyph, e.Text, e.On ? 1 : 0, Hover(area), _pressed == e.Key, r.W + 28);
+                    Ui.DiscAction(dc, r, e.Glyph, e.Text, Anim("t." + e.Key, e.On ? 1 : 0), Hover(area), _pressed == e.Key, r.W + 28);
                     break;
                 }
                 case El.Bright:

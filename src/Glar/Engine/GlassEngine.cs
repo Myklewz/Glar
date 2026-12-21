@@ -48,7 +48,14 @@ internal sealed partial class GlassEngine : IDisposable
         public float RippleAge, GlowCount;
         public fixed float Glow[GlassFx.MaxGlows * 4];
         public fixed float GlowColor[GlassFx.MaxGlows * 4];
+        public float BumpCount, BumpPad1, BumpPad2, BumpPad3;
+        public fixed float BumpRect[MaxBumps * 4];
+        public fixed float BumpShape[MaxBumps * 4];
+        public fixed float BumpTint[MaxBumps * 4];
     }
+
+    /// <summary>Glass shapes per panel: raised buttons and tiles, pressed-in wells.</summary>
+    public const int MaxBumps = 32;
 
     private IDXGIFactory2? _factory;
     private ID3D11Device? _device;
@@ -672,6 +679,7 @@ internal sealed partial class GlassEngine : IDisposable
 
     private void DrawPanel(GlassPanel p, GlassConstants constants, ID3D11RenderTargetView rtv, ID2D1Bitmap1 d2dTarget)
     {
+        CollectBumps(p, ref constants);
         _context!.UpdateSubresource(in constants, _constants!);
         _context.OMSetRenderTargets(rtv);
         _context.RSSetViewport(new Viewport(0, 0, constants.WindowSize.X, constants.WindowSize.Y));
@@ -693,6 +701,9 @@ internal sealed partial class GlassEngine : IDisposable
         _d2d!.Target = d2dTarget;
         _d2d.BeginDraw();
         _d2d.Transform = Matrix3x2.CreateScale(p.Scale);
+        // While a popup glides to a new size, what doesn't fit yet stays hidden.
+        bool clip = p.View is PopupView { Resizing: true };
+        if (clip) dc.PushClip(p.Glass);
         try
         {
             p.View.Draw(dc);
@@ -703,10 +714,60 @@ internal sealed partial class GlassEngine : IDisposable
         }
         finally
         {
+            if (clip) dc.PopClip();
             _d2d.Transform = Matrix3x2.Identity;
             _d2d.EndDraw();
             _d2d.Target = null;
         }
+    }
+
+    /// <summary>
+    /// Asks the view where its controls are (a draw pass that paints nothing), so the
+    /// glass can be raised or pressed in under each one.
+    /// </summary>
+    private unsafe void CollectBumps(GlassPanel p, ref GlassConstants c)
+    {
+        var dc = Draw!;
+        dc.Scale = p.Scale;
+        dc.Ink = p.Ink.Value;
+        dc.BeginCollect();
+        if (p.View is PopupView { Resizing: true }) dc.PushClip(p.Glass);
+        try
+        {
+            p.View.Draw(dc);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"{p.Name}: measuring controls failed: {ex.Message}");
+        }
+        finally
+        {
+            dc.EndCollect();
+        }
+        float s = p.Scale;
+        // The glass is a little thicker than a button is tall; a bump's rounded edge is
+        // about as wide as a fingertip, so wide tiles stay flat on top.
+        int n = 0;
+        foreach (var b in dc.Bumps)
+        {
+            if (n >= MaxBumps) break;
+            var r = b.Rect;
+            float hw = r.W * s / 2, hh = r.H * s / 2, rad = b.Radius * s;
+            float bevel = Math.Max(1, Math.Min(Math.Min(Math.Min(hw, hh), Math.Max(rad, 4 * s)), 10 * s));
+            c.BumpRect[n * 4] = r.CenterX * s;
+            c.BumpRect[n * 4 + 1] = r.CenterY * s;
+            c.BumpRect[n * 4 + 2] = hw;
+            c.BumpRect[n * 4 + 3] = hh;
+            c.BumpShape[n * 4] = rad;
+            c.BumpShape[n * 4 + 1] = b.Lift;
+            c.BumpShape[n * 4 + 2] = bevel;
+            c.BumpShape[n * 4 + 3] = b.TintAmount;
+            c.BumpTint[n * 4] = b.Tint.R;
+            c.BumpTint[n * 4 + 1] = b.Tint.G;
+            c.BumpTint[n * 4 + 2] = b.Tint.B;
+            n++;
+        }
+        c.BumpCount = n;
     }
 
     // ------------------------------------------------------------------ screenshot

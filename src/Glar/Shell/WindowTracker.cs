@@ -17,10 +17,33 @@ internal sealed class TrackedWindow
     public void Activate()
     {
         Native.AllowSetForegroundWindow(-1);
-        if (Native.IsIconic(Handle)) Native.ShowWindow(Handle, Native.SW_RESTORE);
+        bool wasIconic = Native.IsIconic(Handle);
+        if (wasIconic) Native.ShowWindow(Handle, Native.SW_RESTORE);
+        else if (!Native.IsWindowVisible(Handle)) Native.ShowWindow(Handle, Native.SW_SHOW);
         Native.NudgeInput();
         Native.SetForegroundWindow(Handle);
         Flashing = false;
+        if (wasIconic) Task.Delay(350).ContinueWith(_ => EnsureRestored());
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void SwitchToThisWindow(nint hwnd, bool altTab);
+
+    /// <summary>
+    /// Some windows ignore the first restore (consoles while busy, windows of other
+    /// sessions' tools). Try the other ways Windows offers, and log what happened.
+    /// </summary>
+    private void EnsureRestored()
+    {
+        if (!Native.IsWindow(Handle) || !Native.IsIconic(Handle)) return;
+        SwitchToThisWindow(Handle, true);
+        Thread.Sleep(200);
+        if (!Native.IsIconic(Handle)) { Log.Write($"Restored {App.Name} on the second try"); return; }
+        Native.ShowWindowAsync(Handle, Native.SW_RESTORE);
+        Thread.Sleep(200);
+        if (!Native.IsIconic(Handle)) { Log.Write($"Restored {App.Name} on the third try"); return; }
+        bool elevated = Native.IsElevated(ProcessId);
+        Log.Write($"Could not restore {App.Name} ({Native.GetClassName(Handle)}, elevated: {elevated})");
+        if (elevated && !Native.IsElevated((uint)Environment.ProcessId)) Glar.App.Elevated(this);
     }
 
     public void Minimize() => Native.ShowWindow(Handle, Native.SW_MINIMIZE);

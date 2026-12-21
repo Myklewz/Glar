@@ -634,6 +634,11 @@ internal sealed partial class GlassEngine
         _genieConstants?.Dispose(); _genieConstants = null;
         if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
         _genieHideAt = 0;
+        // A window on its way back out must still come back, animation or not.
+        if (run is { Armed: false })
+        {
+            try { run.Done?.Invoke(); } catch (Exception ex) { Log.Write($"Genie finish: {ex.Message}"); }
+        }
         DropOtherScreens();
     }
 }

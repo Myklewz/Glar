@@ -123,21 +123,41 @@ internal sealed class DrawContext : IDisposable
 
     // ------------------------------------------------------------------ shapes
 
-    public void FillRound(RectF r, float radius, Color4 c) =>
+    public void FillRound(RectF r, float radius, Color4 c)
+    {
+        if (Collecting) return;
         _ctx.FillRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), Brush(c));
+    }
 
-    public void StrokeRound(RectF r, float radius, Color4 c, float width = 1f) =>
+    public void StrokeRound(RectF r, float radius, Color4 c, float width = 1f)
+    {
+        if (Collecting) return;
         _ctx.DrawRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), Brush(c), width);
+    }
 
-    public void FillRect(RectF r, Color4 c) => _ctx.FillRectangle(r.Raw, Brush(c));
+    public void FillRect(RectF r, Color4 c)
+    {
+        if (Collecting) return;
+        _ctx.FillRectangle(r.Raw, Brush(c));
+    }
 
-    public void FillCircle(Vector2 center, float radius, Color4 c) =>
+    public void FillCircle(Vector2 center, float radius, Color4 c)
+    {
+        if (Collecting) return;
         _ctx.FillEllipse(new Ellipse(center, radius, radius), Brush(c));
+    }
 
-    public void StrokeCircle(Vector2 center, float radius, Color4 c, float width) =>
+    public void StrokeCircle(Vector2 center, float radius, Color4 c, float width)
+    {
+        if (Collecting) return;
         _ctx.DrawEllipse(new Ellipse(center, radius, radius), Brush(c), width);
+    }
 
-    public void Line(Vector2 a, Vector2 b, Color4 c, float width = 1f) => _ctx.DrawLine(a, b, Brush(c), width);
+    public void Line(Vector2 a, Vector2 b, Color4 c, float width = 1f)
+    {
+        if (Collecting) return;
+        _ctx.DrawLine(a, b, Brush(c), width);
+    }
 
     /// <summary>A vertical gradient brush over the rectangle: stops are (position 0…1, colour).</summary>
     private ID2D1LinearGradientBrush Vertical(RectF r, params (float Pos, Color4 Color)[] stops)
@@ -152,6 +172,7 @@ internal sealed class DrawContext : IDisposable
     /// <summary>A rounded rectangle filled top to bottom.</summary>
     public void FillRoundGradient(RectF r, float radius, params (float Pos, Color4 Color)[] stops)
     {
+        if (Collecting) return;
         using var b = Vertical(r, stops);
         _ctx.FillRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), b);
     }
@@ -159,6 +180,7 @@ internal sealed class DrawContext : IDisposable
     /// <summary>A rounded outline whose colour runs top to bottom (a lit rim).</summary>
     public void StrokeRoundGradient(RectF r, float radius, float width, params (float Pos, Color4 Color)[] stops)
     {
+        if (Collecting) return;
         using var b = Vertical(r, stops);
         _ctx.DrawRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), b, width);
     }
@@ -166,6 +188,7 @@ internal sealed class DrawContext : IDisposable
     /// <summary>A soft halo around a rounded rectangle, made of a few widening layers.</summary>
     public void Glow(RectF r, float radius, Color4 c, float spread = 10, int layers = 6, float dy = 0)
     {
+        if (Collecting) return;
         for (int i = layers; i >= 1; i--)
         {
             float k = i / (float)layers;
@@ -176,8 +199,56 @@ internal sealed class DrawContext : IDisposable
         }
     }
 
-    public void PushClip(RectF r) => _ctx.PushAxisAlignedClip(r.Raw, AntialiasMode.PerPrimitive);
-    public void PopClip() => _ctx.PopAxisAlignedClip();
+    public void PushClip(RectF r)
+    {
+        _clips.Push(r);
+        if (!Collecting) _ctx.PushAxisAlignedClip(r.Raw, AntialiasMode.PerPrimitive);
+    }
+
+    public void PopClip()
+    {
+        if (_clips.Count > 0) _clips.Pop();
+        if (!Collecting) _ctx.PopAxisAlignedClip();
+    }
+
+    // ------------------------------------------------------------------ glass shapes
+    // Controls don't paint their surface: they raise (or press in) the glass itself, and
+    // the glass shader bends light through them. The view draws once with Collecting on
+    // to say where those shapes are, then again for real on top of the glass.
+
+    public readonly record struct BumpShape(RectF Rect, float Radius, float Lift, Color4 Tint, float TintAmount);
+
+    private readonly Stack<RectF> _clips = new();
+    public bool Collecting { get; private set; }
+    public List<BumpShape> Bumps { get; } = new();
+
+    public void BeginCollect()
+    {
+        Collecting = true;
+        Bumps.Clear();
+        _clips.Clear();
+    }
+
+    public void EndCollect()
+    {
+        Collecting = false;
+        _clips.Clear();
+    }
+
+    /// <summary>
+    /// Raises the glass in this shape (lift above 0), or presses a well into it (below 0).
+    /// A tint colours the glass there, like a piece of coloured glass fused in.
+    /// </summary>
+    public void Bump(RectF r, float radius, float lift, Color4 tint = default, float tintAmount = 0)
+    {
+        if (!Collecting || r.W < 2 || r.H < 2 || MathF.Abs(lift) < 0.01f && tintAmount < 0.01f) return;
+        if (_clips.Count > 0)
+        {
+            var c = _clips.Peek();
+            if (r.Right <= c.X || r.X >= c.Right || r.Bottom <= c.Y || r.Y >= c.Bottom) return;
+        }
+        Bumps.Add(new BumpShape(r, Math.Min(radius, Math.Min(r.W, r.H) / 2), lift, tint, tintAmount));
+    }
 
     // ------------------------------------------------------------------ text
 
@@ -235,6 +306,7 @@ internal sealed class DrawContext : IDisposable
     public void Text(string text, RectF r, float size, Color4 c, HAlign align = HAlign.Left,
         FontWeight weight = FontWeight.Normal, bool wrap = false)
     {
+        if (Collecting) return;
         if (string.IsNullOrEmpty(text)) return;
         var (format, _) = Format(size, weight, false, align, wrap);
         // A soft contact shadow lifts light text off the glass (and a faint light edge sets
@@ -257,6 +329,7 @@ internal sealed class DrawContext : IDisposable
     /// <summary>Draws a symbol from the icon font, centred in the rectangle.</summary>
     public void Glyph(string glyph, RectF r, float size, Color4 c)
     {
+        if (Collecting) return;
         var (format, _) = Format(size, FontWeight.Normal, true, HAlign.Center, false);
         _ctx.DrawText(glyph, format, r.Raw, Brush(c), DrawTextOptions.None);
     }
@@ -266,6 +339,7 @@ internal sealed class DrawContext : IDisposable
     /// <summary>An image cut to a rounded rectangle (album art, thumbnails).</summary>
     public void ImageRound(IconImage? icon, RectF r, float radius, float opacity = 1f)
     {
+        if (Collecting) return;
         if (icon is null || r.W <= 0 || r.H <= 0) return;
         var bmp = EnsureBitmap(icon);
         using var brush = _ctx.CreateBitmapBrush(bmp, new BitmapBrushProperties1
@@ -304,7 +378,7 @@ internal sealed class DrawContext : IDisposable
                 handle.Free();
             }
         }
-        if (drawNothing) return;
+        if (drawNothing || Collecting) return;
         _ctx.DrawBitmap(icon.Bitmap, r.Raw, opacity, BitmapInterpolationMode.Linear, null);
     }
 
@@ -314,6 +388,7 @@ internal sealed class DrawContext : IDisposable
     /// </summary>
     public void ImageTilted(IconImage? icon, RectF r, float angle, float opacity = 1f)
     {
+        if (Collecting) return;
         if (icon is null || r.W <= 0 || r.H <= 0) return;
         var bmp = EnsureBitmap(icon);
         var pivot = new System.Numerics.Vector3(r.CenterX, r.Bottom, 0);

@@ -96,7 +96,7 @@ internal sealed class ControlView : PopupView
             bool hover = Hover(r);
             Ui.Raised(dc, r, 20, 0.9f, hover, _pressed == t.Key && hover);
             var disc = new RectF(r.X + 12, r.CenterY - 19, 38, 38);
-            Ui.Disc(dc, disc, t.Glyph, t.On ? 1 : 0, 15);
+            Ui.Disc(dc, disc, t.Glyph, Anim("tile." + t.Key, t.On ? 1 : 0), 15);
             float tx = disc.Right + 10, tw = r.Right - 10 - tx;
             dc.Text(t.Title, new RectF(tx, r.CenterY - 18, tw, 19), 13, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
             dc.Text(t.Sub, new RectF(tx, r.CenterY + 1, tw, 17), 11.5f, dc.InkColor(0.58f));

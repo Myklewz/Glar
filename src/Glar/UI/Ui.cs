@@ -24,6 +24,46 @@ internal abstract class PopupView : PanelView
     public float AnchorGap = 12;
     public Vector2 PlacedSize;
 
+    // Size changes glide: the glass springs from the old size to the new one.
+    internal Spring SizeW = new(0, 420, 40), SizeH = new(0, 420, 40);
+    internal Vector2 WantSize, Envelope;
+    internal bool Resizing;
+
+    private readonly Dictionary<string, Smooth> _anims = new();
+
+    /// <summary>
+    /// A value that glides to <paramref name="target"/> over a few frames, so state changes
+    /// (a toggle turning on, a list opening) ease instead of jumping.
+    /// </summary>
+    protected float Anim(string key, float target, float speed = 14f)
+    {
+        if (!_anims.TryGetValue(key, out var a))
+        {
+            _anims[key] = new Smooth(target, speed);
+            return target;
+        }
+        if (a.Target != target)
+        {
+            a.Target = target;
+            _anims[key] = a;
+        }
+        return a.Value;
+    }
+
+    /// <summary>Advances every <see cref="Anim"/> value. True while any is still moving.</summary>
+    internal bool StepAnims(float dt)
+    {
+        if (_anims.Count == 0) return false;
+        bool moving = false;
+        foreach (var key in _anims.Keys.ToArray())
+        {
+            var a = _anims[key];
+            if (a.Step(dt)) moving = true;
+            _anims[key] = a;
+        }
+        return moving;
+    }
+
     protected Vector2 Mouse = new(-1000, -1000);
     protected bool MouseInside;
 
@@ -114,15 +154,25 @@ internal static class Ui
     private static Color4 Darker(Color4 c, float t) => new(c.R * (1 - t), c.G * (1 - t), c.B * (1 - t), c.A);
 
     // ------------------------------------------------------------------ materials
-    // Two surfaces carry every control. Raised glass: a lighter pane lit from above, with a
-    // bright top rim. Accent: the accent colour, lit the same way, with a soft glow.
+    // Controls are part of the glass: the panel's own glass rises under each one (the shader
+    // bends light through the rounded edge and drops a soft shadow around it). Direct2D only
+    // adds a faint sheen and a crisp rim on top, so the shape stays sharp.
 
-    /// <summary>A raised pane of glass on the glass: light from above, a bright top rim.</summary>
-    public static void Raised(DrawContext dc, RectF r, float radius, float lift = 1f, bool hover = false, bool pressed = false)
+    /// <summary>How far the glass rises under a control: pressed sinks it back in.</summary>
+    private static float LiftOf(float lift, bool hover, bool pressed) =>
+        lift * (pressed ? 0.35f : hover ? 1.3f : 0.9f);
+
+    /// <summary>A raised piece of the glass itself, lit from above, with a bright top rim.</summary>
+    public static void Raised(DrawContext dc, RectF r, float radius, float lift = 1f, bool hover = false, bool pressed = false) =>
+        Raised(dc, r, radius, lift, hover, pressed, true);
+
+    private static void Raised(DrawContext dc, RectF r, float radius, float lift, bool hover, bool pressed, bool bump)
     {
+        if (bump) dc.Bump(r, radius, LiftOf(lift, hover, pressed));
+        if (dc.Collecting) return;
         float k = lift * (pressed ? 1.5f : hover ? 1.35f : 1f);
-        dc.FillRoundGradient(r, radius, (0, dc.InkColor(0.15f * k)), (1, dc.InkColor(0.06f * k)));
-        RaisedRim(dc, r, radius, lift * (hover ? 1.3f : 1f));
+        dc.FillRoundGradient(r, radius, (0, dc.InkColor(0.07f * k)), (1, dc.InkColor(0.02f * k)));
+        RaisedRim(dc, r, radius, lift * (hover ? 1.15f : 0.8f));
     }
 
     /// <summary>The lit edge alone: bright at the top, faint along the sides, a little back at the bottom.</summary>
@@ -140,11 +190,15 @@ internal static class Ui
     {
         if (on <= 0.01f) return;
         var a = Accent;
+        AccentGlass(dc, r, radius, on, hover, pressed);
+        if (dc.Collecting) return;
         if (glow) dc.Glow(r, radius, WithAlpha(a, 0.55f * on * (hover ? 1.2f : 1f)), 12, 6, 2);
         float p = pressed ? 0.12f : 0;
+        // The glass underneath is already tinted; this layer keeps the colour rich and lets
+        // a little of the bent backdrop show through.
         dc.FillRoundGradient(r, radius,
-            (0, WithAlpha(Darker(Lighter(a, hover ? 0.30f : 0.22f), p), on)),
-            (1, WithAlpha(Darker(a, 0.18f + p), on)));
+            (0, WithAlpha(Darker(Lighter(a, hover ? 0.30f : 0.22f), p), 0.62f * on)),
+            (1, WithAlpha(Darker(a, 0.18f + p), 0.72f * on)));
         // Gloss: the top half catches the light.
         var gloss = new RectF(r.X + 1, r.Y + 1, r.W - 2, r.H * 0.55f);
         dc.FillRoundGradient(gloss, Math.Max(0, radius - 1), (0, WithAlpha(White, 0.28f * on)), (1, WithAlpha(White, 0)));
@@ -152,9 +206,15 @@ internal static class Ui
             (0, WithAlpha(White, 0.55f * on)), (0.5f, WithAlpha(White, 0.10f * on)), (1, WithAlpha(White, 0.18f * on)));
     }
 
+    /// <summary>The glass under an accent control: raised and coloured through.</summary>
+    private static void AccentGlass(DrawContext dc, RectF r, float radius, float on, bool hover, bool pressed) =>
+        dc.Bump(r, radius, LiftOf(1f, hover, pressed), Accent, 0.6f * Math.Clamp(on, 0, 1));
+
     /// <summary>A well pressed into the glass (text fields): shaded at the top, lit along the bottom edge.</summary>
     public static void Inset(DrawContext dc, RectF r, float radius, bool focused)
     {
+        dc.Bump(r, radius, -0.55f);
+        if (dc.Collecting) return;
         float l = 1 - dc.Ink;
         dc.FillRoundGradient(r, radius, (0, new Color4(0, 0, 0, 0.10f + 0.08f * l)), (1, new Color4(0, 0, 0, 0.03f + 0.03f * l)));
         dc.StrokeRoundGradient(r.Inflate(-0.5f), Math.Max(0, radius - 0.5f), 1f,
@@ -166,7 +226,9 @@ internal static class Ui
     public static void HoverFill(DrawContext dc, RectF r, float radius, bool hover, bool pressed = false)
     {
         if (!hover && !pressed) return;
-        dc.FillRound(r, radius, dc.InkColor(pressed ? 0.14f : 0.08f));
+        // A hovered row rises a little out of the glass.
+        dc.Bump(r, radius, pressed ? 0.15f : 0.35f);
+        dc.FillRound(r, radius, dc.InkColor(pressed ? 0.10f : 0.05f));
     }
 
     /// <summary>A hairline that fades out at both ends.</summary>
@@ -188,8 +250,14 @@ internal static class Ui
     {
         // anim: 0 = off position, 1 = on position (smoothed by the caller)
         float rad = r.H / 2;
-        dc.FillRoundGradient(r, rad, (0, dc.InkColor(0.20f)), (1, dc.InkColor(0.12f)));
-        AccentSurface(dc, r, rad, anim, glow: anim > 0.5f);
+        dc.Bump(r, rad, -0.45f + 0.9f * anim, Accent, 0.6f * anim);
+        dc.FillRoundGradient(r, rad, (0, dc.InkColor(0.12f)), (1, dc.InkColor(0.06f)));
+        if (!dc.Collecting && anim > 0.01f)
+        {
+            var a = Accent;
+            dc.FillRoundGradient(r, rad, (0, WithAlpha(Lighter(a, 0.2f), 0.6f * anim)), (1, WithAlpha(Darker(a, 0.15f), 0.7f * anim)));
+            dc.StrokeRoundGradient(r.Inflate(-0.5f), rad - 0.5f, 1f, (0, WithAlpha(White, 0.5f * anim)), (1, WithAlpha(White, 0.15f * anim)));
+        }
         if (anim < 0.99f) dc.StrokeRound(r.Inflate(-0.5f), rad, dc.InkColor(0.22f * (1 - anim)), 1f);
         float knobR = rad - 3;
         float x = r.X + rad + (r.W - 2 * rad) * anim;
@@ -199,10 +267,14 @@ internal static class Ui
     /// <summary>A white knob with a contact shadow and a soft top highlight.</summary>
     private static void Knob(DrawContext dc, Vector2 c, float radius)
     {
+        var kr = RectF.FromCenter(c.X, c.Y, radius * 2, radius * 2);
+        dc.Bump(kr, radius, 1.1f, White, 0.75f);
+        if (dc.Collecting) return;
         dc.FillCircle(c + new Vector2(0, 1.5f), radius + 1.2f, new Color4(0, 0, 0, 0.18f));
         dc.FillCircle(c + new Vector2(0, 0.7f), radius + 0.6f, new Color4(0, 0, 0, 0.12f));
         var r = RectF.FromCenter(c.X, c.Y, radius * 2, radius * 2);
-        dc.FillRoundGradient(r, radius, (0, White), (1, new Color4(0.90f, 0.91f, 0.94f, 1)));
+        dc.FillRoundGradient(r, radius, (0, WithAlpha(White, 0.9f)), (1, new Color4(0.90f, 0.91f, 0.94f, 0.8f)));
+        dc.StrokeRoundGradient(r.Inflate(-0.5f), radius - 0.5f, 1f, (0, WithAlpha(White, 1)), (1, new Color4(0, 0, 0, 0.10f)));
     }
 
     /// <summary>A slim slider: a recessed track with an accent fill that glows, and a white knob.</summary>
@@ -211,6 +283,7 @@ internal static class Ui
         value = Math.Clamp(value, 0f, 1f);
         float h = 6;
         var bar = new RectF(track.X, track.CenterY - h / 2, track.W, h);
+        dc.Bump(bar.Inflate(1), h / 2 + 1, -0.5f);
         dc.FillRoundGradient(bar, h / 2, (0, dc.InkColor(0.10f)), (1, dc.InkColor(0.20f)));
         var fill = bar with { W = Math.Max(h, track.W * value) };
         AccentSurface(dc, fill, h / 2, 1, hover, glow: true);
@@ -225,14 +298,21 @@ internal static class Ui
     {
         value = Math.Clamp(value, 0f, 1f);
         float rad = r.H / 2;
-        Raised(dc, r, rad, 1f, hover);
-        // The filled part: bright, nearly white glass, so the glyph inside reads dark.
+        // The track is a groove in the glass; the fill is a bright piece of glass set into it.
+        dc.Bump(r, rad, -0.5f);
+        if (!dc.Collecting)
+        {
+            dc.FillRoundGradient(r, rad, (0, new Color4(0, 0, 0, 0.10f)), (1, dc.InkColor(0.05f)));
+            dc.StrokeRoundGradient(r.Inflate(-0.5f), rad - 0.5f, 1f, (0, new Color4(0, 0, 0, 0.18f)), (0.6f, new Color4(0, 0, 0, 0.03f)), (1, WithAlpha(White, 0.22f * (1 - dc.Ink))));
+        }
         if (value > 0)
         {
             float w = MathF.Max(r.H, r.W * value);
             var f = r with { W = w };
-            float a = dim ? 0.55f : 0.95f;
-            dc.FillRoundGradient(f, rad, (0, new Color4(1, 1, 1, a)), (1, new Color4(0.88f, 0.90f, 0.95f, a * 0.95f)));
+            float a = dim ? 0.5f : 0.82f;
+            dc.Bump(f.Inflate(-2), rad - 2, hover ? 1.1f : 0.9f, White, dim ? 0.45f : 0.8f);
+            dc.FillRoundGradient(f, rad, (0, new Color4(1, 1, 1, a)), (1, new Color4(0.88f, 0.90f, 0.95f, a * 0.9f)));
+            dc.StrokeRoundGradient(f.Inflate(-0.5f), rad - 0.5f, 1f, (0, WithAlpha(White, 1)), (1, new Color4(0, 0, 0, 0.08f)));
             // A darker line where the fill ends reads as its edge.
             if (w < r.W - 2) dc.FillRound(new RectF(f.Right - 10, f.Y + f.H * 0.3f, 3, f.H * 0.4f), 1.5f, new Color4(0.1f, 0.12f, 0.2f, 0.18f));
         }
@@ -279,8 +359,10 @@ internal static class Ui
     public static void Disc(DrawContext dc, RectF r, string glyph, float on, float glyphSize = 15, bool hover = false, bool pressed = false)
     {
         float rad = r.H / 2;
-        if (on < 0.99f) Raised(dc, r, rad, 1 - on, hover, pressed);
-        AccentSurface(dc, r, rad, on, hover, pressed);
+        // One piece of glass that warms into the accent as it turns on.
+        dc.Bump(r, rad, LiftOf(1f, hover, pressed), Accent, 0.6f * Math.Clamp(on, 0, 1));
+        if (on < 0.99f) Raised(dc, r, rad, 1 - on, hover, pressed, false);
+        if (on > 0.01f && !dc.Collecting) AccentSurface(dc, r, rad, on, hover, pressed);
         dc.Glyph(glyph, r, glyphSize, on > 0.5f ? White : dc.InkColor(0.9f));
     }
 

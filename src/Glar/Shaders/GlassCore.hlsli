@@ -127,6 +127,48 @@ float4 GlassPixel(float2 pixel)
         rippleGlow = max(sin(x * 3.14159), 0.0) * env;
     }
 
+    // ---- Shapes raised out of the glass (buttons, tiles) or pressed into it (wells).
+    // Each is a small slab of the same glass with its own rounded edge, so light bends
+    // round it, its rim catches the glint, and it casts a faint contact shadow. ----
+    float bumpShade = 0.0;
+    float bumpTintAmount = 0.0;
+    float3 bumpTint = float3(0.0, 0.0, 0.0);
+    for (int j = 0; j < 32; j++)
+    {
+        if (float(j) >= BumpCount) break;
+        float4 brect = BumpRect[j];
+        float4 bshape = BumpShape[j];
+        float2 bp = pixel - brect.xy;
+        float bd = RoundBoxDistance(bp, brect.zw, bshape.x);
+        if (bd > 0.0)
+        {
+            // Just outside a raised shape: a soft shadow, a little heavier below it.
+            float2 sp = bp - float2(0.0, 1.2 * Scale);
+            float sd = max(RoundBoxDistance(sp, brect.zw, bshape.x), 0.0) / (3.0 * Scale);
+            bumpShade += max(bshape.y, 0.0) * exp(-sd * sd) * inner;
+        }
+        else
+        {
+            float2 bgrad = float2(
+                RoundBoxDistance(bp + e, brect.zw, bshape.x) - RoundBoxDistance(bp - e, brect.zw, bshape.x),
+                RoundBoxDistance(bp + float2(0.0, 0.5), brect.zw, bshape.x) - RoundBoxDistance(bp - float2(0.0, 0.5), brect.zw, bshape.x));
+            float2 bout = bgrad / max(length(bgrad), 0.00001);
+            float bedge = max(bshape.z, 1.0);
+            float bs = saturate(-bd / bedge);
+            float ba = 1.0 - bs;
+            float binner = max(1.0 - pow(ba, 4.0), 0.0005);
+            float bthick = bshape.y * Thickness * 0.5;
+            height += bthick * pow(binner, 0.4);
+            tilt += bout * clamp((bthick / bedge) * 1.6 * pow(ba, 3.0) * pow(binner, -0.6), -40.0, 40.0);
+            float bt = bshape.w * smoothstep(0.0, 1.5 * Scale, -bd);
+            if (bt > bumpTintAmount)
+            {
+                bumpTintAmount = bt;
+                bumpTint = BumpTint[j].rgb;
+            }
+        }
+    }
+
     float3 normal = normalize(float3(tilt.x, tilt.y, 1.0));
 
     // ---- Refraction with dispersion (Cauchy-like spread of the index) ----
@@ -144,6 +186,9 @@ float4 GlassPixel(float2 pixel)
     float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = lerp(float3(luma, luma, luma), col, Saturation);
     col = lerp(col, TintColor, Tint);
+    col *= 1.0 - 0.22 * saturate(bumpShade);
+    // Coloured glass: the light through it takes on its colour, a little deeper in tone.
+    col = lerp(col, bumpTint * (0.55 + 0.45 * luma), bumpTintAmount);
 
     float2 l2 = normalize(LightDir);
 

@@ -320,7 +320,15 @@ internal sealed class App : IDisposable
                 animating = true;
                 p.Dirty = true;
             }
-            if (p.View is PopupView pv && pv.Measure() != pv.PlacedSize) Place(p, pv);
+            if (p.View is PopupView pv)
+            {
+                if (pv.StepAnims(dt))
+                {
+                    animating = true;
+                    p.Dirty = true;
+                }
+                animating |= GlideSize(p, pv, dt);
+            }
         }
 
         foreach (var p in _panels)
@@ -360,9 +368,25 @@ internal sealed class App : IDisposable
         Log.Write(visible ? "Streaming mode: visible to screen capture, glass bends the wallpaper" : "Hidden from screen capture, glass bends the live screen");
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
+
+    /// <summary>Runs an action on the UI thread, on the next pass of the loop.</summary>
+    public static void Post(Action a) => Current._posted.Enqueue(a);
+
+    /// <summary>
+    /// A window running as administrator can't be restored by a program that isn't: Windows
+    /// keeps them apart. Say so instead of failing silently.
+    /// </summary>
+    public static void Elevated(TrackedWindow w) => Post(() =>
+        Osd.Show(Glyphs.Shield, w.App.Name, L.T("needs.admin"), false));
+
     private void Timers()
     {
         long t = Environment.TickCount64;
+        while (_posted.TryDequeue(out var a))
+        {
+            try { a(); } catch (Exception ex) { Log.Write($"Posted action: {ex.Message}"); }
+        }
         UpdateDockVisibility(t);
         CheckHoverPreview(t);
 
@@ -934,7 +958,18 @@ internal sealed class App : IDisposable
             app._dockView.Receive(w.App);
         });
         if (!ok) app._genieRestoring = 0;
-        else app._dockView.GenieOpen(w.App);
+        else
+        {
+            app._dockView.GenieOpen(w.App);
+            // Whatever happens to the animation, the window comes back.
+            Task.Delay(1500).ContinueWith(_ => Post(() =>
+            {
+                if (!Native.IsIconic(w.Handle)) return;
+                Log.Write($"Genie restore of {w.App.Name} didn't finish: restoring it directly");
+                app._genieRestoring = 0;
+                w.Activate();
+            }));
+        }
         return ok;
     }
 
@@ -1050,11 +1085,53 @@ internal sealed class App : IDisposable
         panel.Show();
     }
 
+    /// <summary>
+    /// Lets the glass spring to the view's new size. The window takes the larger of the old
+    /// and new size for the whole glide, so only the glass moves, not the window.
+    /// </summary>
+    private bool GlideSize(GlassPanel panel, PopupView view, float dt)
+    {
+        var want = view.Measure();
+        if (view.PlacedSize == Vector2.Zero)
+        {
+            Place(panel, view);
+            return false;
+        }
+        if (want != view.WantSize)
+        {
+            view.WantSize = want;
+            view.SizeW.Target = want.X;
+            view.SizeH.Target = want.Y;
+            view.Envelope = Vector2.Max(view.Resizing ? view.Envelope : view.PlacedSize, want) + new Vector2(6, 6);
+            view.Resizing = true;
+        }
+        if (!view.Resizing) return false;
+        bool moving = view.SizeW.Step(dt) | view.SizeH.Step(dt);
+        var size = Vector2.Min(new Vector2(view.SizeW, view.SizeH), view.Envelope);
+        if (!moving)
+        {
+            view.Resizing = false;
+            Place(panel, view, want, want);
+            return false;
+        }
+        Place(panel, view, size, view.Envelope);
+        return true;
+    }
+
+    /// <summary>Places a popup at its measured size, with no glide (opening, re-anchoring).</summary>
     private void Place(GlassPanel panel, PopupView view)
     {
-        float s = Scale, m = PopupView.Margin;
         var size = view.Measure();
-        view.PlacedSize = size;
+        view.WantSize = size;
+        view.SizeW.Snap(size.X);
+        view.SizeH.Snap(size.Y);
+        view.Resizing = false;
+        Place(panel, view, size, size);
+    }
+
+    private (float X, float Y, Vector2 Origin) Locate(PopupView view, Vector2 size)
+    {
+        float s = Scale;
         float monL = _monitor.Left / s, monT = _monitor.Top / s, monR = _monitor.Right / s, monB = _monitor.Bottom / s;
         float gx, gy;
         Vector2 origin;
@@ -1085,9 +1162,17 @@ internal sealed class App : IDisposable
         gx = Math.Clamp(gx, monL + 8, MathF.Max(monL + 8, monR - 8 - size.X));
         gy = Math.Clamp(gy, monT + 8, MathF.Max(monT + 8, monB - 8 - size.Y));
         if (view.Placement == Placement.AboveDock) origin.X = view.Anchor.X / s - gx;
+        return (gx, gy, origin);
+    }
 
-        int left = (int)MathF.Floor((gx - m) * s), top = (int)MathF.Floor((gy - m) * s);
-        int w = (int)MathF.Ceiling((size.X + 2 * m) * s), h = (int)MathF.Ceiling((size.Y + 2 * m) * s);
+    private void Place(GlassPanel panel, PopupView view, Vector2 size, Vector2 envelope)
+    {
+        float s = Scale, m = PopupView.Margin;
+        view.PlacedSize = size;
+        var (ex, ey, _) = Locate(view, envelope);
+        var (gx, gy, origin) = Locate(view, size);
+        int left = (int)MathF.Floor((ex - m) * s), top = (int)MathF.Floor((ey - m) * s);
+        int w = (int)MathF.Ceiling((envelope.X + 2 * m) * s), h = (int)MathF.Ceiling((envelope.Y + 2 * m) * s);
         panel.SetBounds(new Native.RECT(left, top, left + w, top + h));
         float offX = gx - left / s, offY = gy - top / s;
         panel.SetGlass(new RectF(offX, offY, size.X, size.Y), view.CornerRadius);

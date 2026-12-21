@@ -496,6 +496,26 @@ internal static unsafe class Native
         }
     }
 
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(nint process, uint access, out nint token);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(nint token, int cls, out int info, int size, out int returned);
+
+    /// <summary>Does the process run as administrator? (False when it can't be told.)</summary>
+    public static bool IsElevated(uint pid)
+    {
+        nint h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == 0) return false;
+        try
+        {
+            if (!OpenProcessToken(h, 0x0008 /* TOKEN_QUERY */, out nint token)) return false;
+            try { return GetTokenInformation(token, 20 /* TokenElevation */, out int e, 4, out _) && e != 0; }
+            finally { CloseHandle(token); }
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
     public static bool IsCloaked(nint hwnd) =>
         DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
 
