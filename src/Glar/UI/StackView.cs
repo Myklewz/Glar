@@ -91,8 +91,7 @@ internal sealed class StackView : PopupView
             bool hover = Hover(c);
             if (hover || i == _pressed)
             {
-                dc.FillRound(c.Inflate(-3), Ui.CardRadius, dc.InkColor(i == _pressed ? 0.16f : 0.11f));
-                dc.StrokeRound(c.Inflate(-3.5f), Ui.CardRadius, dc.InkColor(0.14f), 1f);
+                Ui.Raised(dc, c.Inflate(-3), Ui.CardRadius, 1f, true, i == _pressed);
             }
             var box = new RectF(c.X + (c.W - 56) / 2, c.Y + 8, 56, 56);
             var thumb = App.Icons.Get("thumb:" + f.FullName, px) ?? App.Icons.Get(f.FullName, px);

@@ -40,12 +40,12 @@ internal sealed class TrayView : PopupView
         var icons = Icons;
         int hover = MouseInside ? Hit(Mouse) : -1;
         float hx = G.X + Pad + 4;
-        dc.Text(L.T("bg.apps"), new RectF(hx, G.Y + 10, G.W * 0.5f, 22), 15, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
+        dc.Text(L.T("bg.apps"), new RectF(hx, G.Y + 12, G.W * 0.5f, 24), 17, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
         if (icons.Count > 0)
         {
             // A count badge, or the full name of the tile under the mouse (names on tiles are short).
             string right = hover >= 0 && hover < icons.Count ? icons[hover].Name : icons.Count.ToString(CultureInfo.CurrentCulture);
-            dc.Text(right, new RectF(G.X + G.W * 0.42f, G.Y + 10, G.W * 0.58f - Pad - 4, 22), 12, dc.InkColor(0.6f), HAlign.Right);
+            dc.Text(right, new RectF(G.X + G.W * 0.42f, G.Y + 13, G.W * 0.58f - Pad - 4, 22), 12, dc.InkColor(0.55f), HAlign.Right);
         }
         if (icons.Count == 0)
         {
@@ -56,8 +56,8 @@ internal sealed class TrayView : PopupView
         {
             var r = Row(i);
             bool over = i == hover;
-            dc.FillRound(r, 18, dc.InkColor(over ? (_pressed == i ? 0.16f : 0.12f) : 0.055f));
-            if (over) dc.StrokeRound(r.Inflate(-0.5f), 18, dc.InkColor(0.12f), 1f);
+            // Icons sit on the glass; the tile under the mouse rises.
+            if (over) Ui.Raised(dc, r, 18, 1f, true, _pressed == i);
             var ic = icons[i];
             var big = AppIcon(ic);
             if (big is not null)
@@ -68,12 +68,12 @@ internal sealed class TrayView : PopupView
             {
                 // A system icon (speakers, microphone…): drawn at its own pixel size on a soft disc,
                 // never stretched, so it stays sharp.
-                var disc = RectF.FromCenter(r.CenterX, r.Y + 31, 34, 34);
-                dc.FillRound(disc, 17, dc.InkColor(0.10f));
+                var disc = RectF.FromCenter(r.CenterX, r.Y + 31, 36, 36);
+                Ui.Raised(dc, disc, 18, 0.9f);
                 float px = ic.Icon is null ? 20 : MathF.Min(24, ic.Icon.Width / Panel.Scale);
                 if (ic.Icon is not null) dc.Image(ic.Icon, RectF.FromCenter(r.CenterX, r.Y + 31, px, px));
             }
-            dc.Text(ShortName(ic.Name), new RectF(r.X + 6, r.Bottom - 28, r.W - 12, 20), 11.5f, dc.InkColor(0.86f), HAlign.Center);
+            dc.Text(ShortName(ic.Name), new RectF(r.X + 6, r.Bottom - 28, r.W - 12, 20), 11.5f, dc.InkColor(over ? 0.96f : 0.78f), HAlign.Center);
         }
     }
 
@@ -153,24 +153,23 @@ internal sealed class TrayView : PopupView
 
 internal sealed class VolumeView : PopupView
 {
-    private const float Wd = 372, Pad = 16, HeadH = 44, VolH = 68, MediaH = 112, LinkH = 44, Gap = 10;
+    private const float Wd = 360, Pad = 18, HeadH = 70, CapH = 50, MediaH = 108, LinkH = 40, Gap = 14;
     private bool _dragging;
     private string? _pressed;
     private int _version = -1;
 
     private bool HasMedia => App.Status.Media is { } m && (m.Title.Length > 0 || m.Artist.Length > 0);
 
-    public override float CornerRadius => 26;
-    public override Vector2 Measure() => new(Wd, HeadH + VolH + Gap + (HasMedia ? MediaH + Gap : 0) + LinkH + Pad);
+    public override float CornerRadius => 28;
+    public override Vector2 Measure() => new(Wd, HeadH + CapH + Gap + (HasMedia ? MediaH + Gap : 0) + LinkH + 10);
 
-    private RectF VolCard => new(G.X + Pad, G.Y + HeadH, G.W - 2 * Pad, VolH);
-    private RectF MuteRect => new(VolCard.X + 14, VolCard.CenterY - 20, 40, 40);
-    private RectF SliderRect => new(VolCard.X + 70, VolCard.Y + 14, VolCard.W - 70 - 58, VolCard.H - 28);
-    private RectF MediaRect => new(G.X + Pad, VolCard.Bottom + Gap, G.W - 2 * Pad, MediaH);
-    private RectF PrevRect => new(MediaRect.X + 100, MediaRect.Bottom - 48, 36, 36);
-    private RectF PlayRect => new(PrevRect.Right + 8, PrevRect.Y - 2, 40, 40);
-    private RectF NextRect => new(PlayRect.Right + 8, PrevRect.Y, 36, 36);
-    private RectF SettingsRect => new(G.X + Pad, G.Bottom - Pad - LinkH, G.W - 2 * Pad, LinkH);
+    private RectF SliderRect => new(G.X + Pad, G.Y + HeadH, G.W - 2 * Pad, CapH);
+    private RectF MuteRect => new(SliderRect.X, SliderRect.Y, CapH + 4, CapH);
+    private RectF MediaRect => new(G.X + Pad, SliderRect.Bottom + Gap, G.W - 2 * Pad, MediaH);
+    private RectF PrevRect => new(MediaRect.X + 98, MediaRect.Bottom - 46, 34, 34);
+    private RectF PlayRect => new(PrevRect.Right + 6, PrevRect.Y - 3, 40, 40);
+    private RectF NextRect => new(PlayRect.Right + 6, PrevRect.Y, 34, 34);
+    private RectF SettingsRect => new(G.X + 10, G.Bottom - 10 - LinkH, G.W - 20, LinkH);
 
     public override bool Update(float dt)
     {
@@ -181,35 +180,38 @@ internal sealed class VolumeView : PopupView
     public override void Draw(DrawContext dc)
     {
         var s = App.Status;
-        dc.Text(L.T("volume"), new RectF(G.X + Pad + 4, G.Y + 10, 140, 26), 16, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
-        dc.Text(s.AudioDevice, new RectF(G.X + Pad + 120, G.Y + 12, G.W - 2 * Pad - 124, 24), 11.5f, dc.InkColor(0.55f), HAlign.Right);
+        dc.Text(L.T("volume"), new RectF(G.X + Pad + 2, G.Y + 16, G.W - 2 * Pad, 26), 17, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
+        dc.Text(s.AudioDevice, new RectF(G.X + Pad + 2, G.Y + 40, G.W - 2 * Pad, 20), 12, dc.InkColor(0.55f));
 
-        Ui.Card(dc, VolCard);
-        // The speaker is a disc that lights up while sound is on; click it to mute.
-        Ui.Disc(dc, MuteRect, s.VolumeGlyph, s.Muted ? 0 : 1, 16, Hover(MuteRect));
         var sr = SliderRect;
-        Ui.Slider(dc, sr, s.Muted ? 0 : s.Volume, Hover(sr.Inflate(0, 6)) || _dragging);
-        dc.Text($"{(int)Math.Round(s.Volume * 100)}", new RectF(sr.Right + 6, sr.Y, 44, sr.H), 15, dc.InkColor(s.Muted ? 0.45f : 0.92f), HAlign.Right, FontWeight.SemiBold);
+        Ui.Capsule(dc, sr, s.Muted ? 0 : s.Volume, s.VolumeGlyph, s.Muted ? "—" : $"{(int)Math.Round(s.Volume * 100)}",
+            Hover(sr) || _dragging, s.Muted);
 
         if (HasMedia)
         {
             var m = s.Media!;
             var card = MediaRect;
-            Ui.Card(dc, card);
-            var art = new RectF(card.X + 12, card.Y + 12, 76, 76);
+            Ui.Card(dc, card, 20);
+            var art = new RectF(card.X + 14, card.Y + 14, 72, 72);
+            dc.Glow(art, 14, new Color4(0, 0, 0, 0.35f), 8, 5, 3);
             if (m.Art is not null) dc.ImageRound(m.Art, art, 14);
             else
             {
-                dc.FillRound(art, 14, dc.InkColor(0.12f));
-                dc.Glyph(Glyphs.Music, art, 24, dc.InkColor(0.7f));
+                dc.FillRoundGradient(art, 14, (0, Ui.WithAlpha(Ui.Accent, 0.9f)), (1, Ui.WithAlpha(Ui.Accent, 0.55f)));
+                dc.Glyph(Glyphs.Music, art, 26, new Color4(1, 1, 1, 0.95f));
             }
-            dc.Text(m.Title, new RectF(card.X + 100, card.Y + 12, card.W - 112, 22), 14, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
-            dc.Text(m.Artist, new RectF(card.X + 100, card.Y + 34, card.W - 112, 20), 12, dc.InkColor(0.6f));
+            Ui.RaisedRim(dc, art, 14, 0.8f);
+            float tx = card.X + 100, tw = card.W - 114;
+            dc.Text(m.Title, new RectF(tx, card.Y + 14, tw, 22), 14.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
+            dc.Text(m.Artist, new RectF(tx, card.Y + 35, tw, 20), 12, dc.InkColor(0.6f));
             if (m.Duration > 0)
             {
-                var bar = new RectF(card.X + 100, card.Bottom - 8, card.W - 112, 3);
-                dc.FillRound(bar, 1.5f, dc.InkColor(0.15f));
-                dc.FillRound(bar with { W = Math.Max(3, bar.W * (float)m.Progress) }, 1.5f, dc.InkColor(0.8f));
+                var bar = new RectF(tx + 132, PrevRect.CenterY - 2, card.Right - 14 - (tx + 132), 4);
+                if (bar.W > 20)
+                {
+                    dc.FillRound(bar, 2, dc.InkColor(0.16f));
+                    dc.FillRound(bar with { W = Math.Max(4, bar.W * (float)m.Progress) }, 2, dc.InkColor(0.85f));
+                }
             }
             Ui.RoundButton(dc, PrevRect, Glyphs.Previous, 13, Hover(PrevRect), _pressed == "prev");
             Ui.RoundButton(dc, PlayRect, m.Playing ? Glyphs.Pause : Glyphs.Play, 15, Hover(PlayRect), _pressed == "play", accent: true);
@@ -235,7 +237,7 @@ internal sealed class VolumeView : PopupView
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
         if (button != MouseButton.Left) return;
-        if (SliderRect.Inflate(4, 6).Contains(p))
+        if (SliderRect.Contains(p) && !MuteRect.Contains(p))
         {
             _dragging = true;
             Panel.CaptureMouse();
@@ -293,7 +295,7 @@ internal sealed class VolumeView : PopupView
 
 internal sealed class NetworkView : PopupView
 {
-    private const float Wd = 372, Pad = 16, HeadH = 44, StatusH = 80, TileH = 92, Gap = 10;
+    private const float Wd = 360, Pad = 18, StatusH = 92, DiscD = 52;
     private string? _pressed;
     private int _version = -1;
 
@@ -309,17 +311,18 @@ internal sealed class NetworkView : PopupView
         }
     }
 
-    public override float CornerRadius => 26;
-    public override Vector2 Measure() => new(Wd, HeadH + StatusH + Gap + TileH + Pad);
-
-    private RectF StatusRect => new(G.X + Pad, G.Y + HeadH, G.W - 2 * Pad, StatusH);
+    public override float CornerRadius => 28;
+    public override Vector2 Measure() => new(Wd, StatusH + 18 + DiscD + 46 + Pad);
 
     private RectF ButtonRect(int i)
     {
         int n = Buttons.Count;
-        float w = (G.W - 2 * Pad - (n - 1) * Gap) / n;
-        return new RectF(G.X + Pad + i * (w + Gap), StatusRect.Bottom + Gap, w, TileH);
+        float slot = (G.W - 2 * Pad) / n;
+        float cx = G.X + Pad + slot * (i + 0.5f);
+        return new RectF(cx - DiscD / 2, G.Y + StatusH + 18, DiscD, DiscD);
     }
+
+    private float LabelW => (G.W - 2 * Pad) / Buttons.Count - 6;
 
     public override bool Update(float dt)
     {
@@ -330,13 +333,9 @@ internal sealed class NetworkView : PopupView
     public override void Draw(DrawContext dc)
     {
         var s = App.Status;
-        dc.Text(L.T("network"), new RectF(G.X + Pad + 4, G.Y + 10, G.W - 2 * Pad, 26), 16, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
-
-        var card = StatusRect;
-        Ui.Card(dc, card);
         bool ok = s.Network != SystemStatus.NetKind.None;
-        var disc = new RectF(card.X + 14, card.CenterY - 24, 48, 48);
-        Ui.Disc(dc, disc, s.NetworkGlyph, ok ? 1 : 0, 20);
+        var disc = new RectF(G.X + Pad, G.Y + 20, 52, 52);
+        Ui.Disc(dc, disc, s.NetworkGlyph, ok ? 1 : 0, 21);
 
         string title = s.Network switch
         {
@@ -346,32 +345,50 @@ internal sealed class NetworkView : PopupView
         };
         string sub = !ok ? L.T("network") : !s.Internet ? L.T("no.internet")
             : s.Network == SystemStatus.NetKind.Wifi ? L.T("signal", s.SignalBars) : L.T("connected.to", s.Ssid);
-        float tx = disc.Right + 14;
-        dc.Text(title, new RectF(tx, card.Y + 17, card.Right - tx - 56, 24), 15, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
-        dc.Text(sub, new RectF(tx, card.Y + 41, card.Right - tx - 56, 20), 12, dc.InkColor(0.6f));
+        float tx = disc.Right + 14, tw = G.Right - Pad - tx - (s.Network == SystemStatus.NetKind.Wifi ? 40 : 0);
+        dc.Text(title, new RectF(tx, disc.Y + 4, tw, 24), 16.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
+        // A status light: green when online, amber without internet.
+        float sx = tx + 4;
+        if (ok)
+        {
+            var light = s.Internet ? new Color4(0.24f, 0.86f, 0.52f, 1) : new Color4(1f, 0.72f, 0.25f, 1);
+            var dot = RectF.FromCenter(sx, disc.Y + 38, 7, 7);
+            dc.Glow(dot, 3.5f, Ui.WithAlpha(light, 0.8f), 5, 4);
+            dc.FillRound(dot, 3.5f, light);
+            sx += 9;
+        }
+        else sx -= 4;
+        dc.Text(sub, new RectF(sx, disc.Y + 28, G.Right - Pad - sx, 20), 12, dc.InkColor(0.6f));
 
         if (s.Network == SystemStatus.NetKind.Wifi)
         {
-            float bx = card.Right - 46, by = card.CenterY + 11;
+            float bx = G.Right - Pad - 28, by = disc.CenterY + 10;
             for (int i = 0; i < 5; i++)
             {
-                float h = 6 + i * 4;
-                dc.FillRound(new RectF(bx + i * 6, by - h, 4, h), 1.5f, i < s.SignalBars ? dc.InkColor(0.9f) : dc.InkColor(0.2f));
+                float h = 5 + i * 4;
+                dc.FillRound(new RectF(bx + i * 6, by - h, 4, h), 2, i < s.SignalBars ? dc.InkColor(0.92f) : dc.InkColor(0.18f));
             }
         }
+
+        Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Y + StatusH + 2);
 
         var buttons = Buttons;
         for (int i = 0; i < buttons.Count; i++)
         {
             var r = ButtonRect(i);
-            Ui.Tile(dc, r, buttons[i].Glyph, buttons[i].Text, 0, Hover(r), _pressed == buttons[i].Key && Hover(r), action: true);
+            bool hover = Hover(r.Inflate(6, 4) with { H = r.H + 44 });
+            Ui.DiscAction(dc, r, buttons[i].Glyph, buttons[i].Text, 0, hover, _pressed == buttons[i].Key && hover, LabelW);
         }
     }
 
     private string? Hit(Vector2 p)
     {
         var b = Buttons;
-        for (int i = 0; i < b.Count; i++) if (ButtonRect(i).Contains(p)) return b[i].Key;
+        for (int i = 0; i < b.Count; i++)
+        {
+            var r = ButtonRect(i);
+            if ((r.Inflate(6, 4) with { H = r.H + 44 }).Contains(p)) return b[i].Key;
+        }
         return null;
     }
 
@@ -405,15 +422,13 @@ internal sealed class NetworkView : PopupView
 
 internal sealed class CalendarView : PopupView
 {
-    private const float Wd = 372, Pad = 16, ClockH = 92, Gap = 10, CellW = 44, CellH = 38, LinkH = 44;
+    private const float Wd = 360, Pad = 18, ClockH = 104, CellW = 46, CellH = 38, LinkH = 40;
     private DateTime _month = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private int _second = -1;
     private string? _pressed;
 
-    public override float CornerRadius => 26;
-    public override Vector2 Measure() => new(Wd, Pad + ClockH + Gap + MonthH + Gap + LinkH + Pad);
-
-    private const float MonthH = 12 + 36 + 8 + 24 + 6 * CellH + 10;
+    public override float CornerRadius => 28;
+    public override Vector2 Measure() => new(Wd, ClockH + 8 + 36 + 8 + 24 + 6 * CellH + 8 + LinkH + 10);
 
     public override void OnHidden()
     {
@@ -428,46 +443,47 @@ internal sealed class CalendarView : PopupView
         return false;
     }
 
-    private RectF ClockRect => new(G.X + Pad, G.Y + Pad, G.W - 2 * Pad, ClockH);
-    private RectF MonthRect => new(G.X + Pad, ClockRect.Bottom + Gap, G.W - 2 * Pad, MonthH);
-    private float GridX => MonthRect.X + (MonthRect.W - 7 * CellW) / 2;
-    private float NavY => MonthRect.Y + 12;
-    private RectF PrevRect => new(MonthRect.Right - 12 - 76, NavY, 36, 36);
-    private RectF NextRect => new(MonthRect.Right - 12 - 36, NavY, 36, 36);
-    private RectF TitleRect => new(MonthRect.X + 8, NavY, 200, 36);
-    private RectF SettingsRect => new(G.X + Pad, G.Bottom - Pad - LinkH, G.W - 2 * Pad, LinkH);
+    private float GridX => G.X + (G.W - 7 * CellW) / 2;
+    private float NavY => G.Y + ClockH + 8;
+    private RectF PrevRect => new(G.Right - Pad - 70, NavY, 34, 34);
+    private RectF NextRect => new(G.Right - Pad - 34, NavY, 34, 34);
+    private RectF TitleRect => new(GridX - 2, NavY, 200, 34);
+    private RectF SettingsRect => new(G.X + 10, G.Bottom - 10 - LinkH, G.W - 20, LinkH);
 
     public override void Draw(DrawContext dc)
     {
         var now = DateTime.Now;
         var c = L.Culture;
 
-        var clock = ClockRect;
-        Ui.Card(dc, clock);
-        dc.Text(now.ToString("T", c), new RectF(clock.X + 18, clock.Y + 10, clock.W - 36, 46), 34, dc.InkColor(0.97f), weight: FontWeight.SemiLight);
+        // The time, large and light, straight on the glass; the date under it in the accent.
+        string time = now.ToString("t", c);
+        // Seconds trail the time, quieter; 12-hour clocks end in AM/PM, so they go without.
+        string secs = c.DateTimeFormat.ShortTimePattern.Contains('t') ? "" : now.ToString(":ss", c);
+        float tw = dc.MeasureText(time, 44, FontWeight.SemiLight);
+        dc.Text(time, new RectF(G.X + Pad, G.Y + 12, tw + 4, 58), 44, dc.InkColor(0.97f), weight: FontWeight.SemiLight);
+        dc.Text(secs, new RectF(G.X + Pad + tw + 2, G.Y + 32, 60, 30), 17, dc.InkColor(0.42f), weight: FontWeight.Normal);
         string longDate = now.ToString("D", c);
         if (longDate.Length > 0) longDate = char.ToUpper(longDate[0], c) + longDate[1..];
-        dc.Text(longDate, new RectF(clock.X + 19, clock.Y + 56, clock.W - 36, 24), 13, Ui.Accent, weight: FontWeight.SemiBold);
+        dc.Text(longDate, new RectF(G.X + Pad + 2, G.Y + 68, G.W - 2 * Pad, 22), 13.5f, Ui.Accent, weight: FontWeight.SemiBold);
+        Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Y + ClockH);
 
-        var card = MonthRect;
-        Ui.Card(dc, card);
         string month = _month.ToString("Y", c);
         if (month.Length > 0) month = char.ToUpper(month[0], c) + month[1..];
         Ui.HoverFill(dc, TitleRect, 10, Hover(TitleRect), _pressed == "title");
-        dc.Text(month, TitleRect.Offset(8, 0), 14.5f, dc.InkColor(0.95f), weight: FontWeight.SemiBold);
+        dc.Text(month, TitleRect.Offset(10, 0), 14.5f, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
         Ui.RoundButton(dc, PrevRect, Glyphs.ChevronUp, 11, Hover(PrevRect), _pressed == "prev");
         Ui.RoundButton(dc, NextRect, "\uE70D", 11, Hover(NextRect), _pressed == "next");
 
         // Weekday header, starting on the culture's first day.
         var first = c.DateTimeFormat.FirstDayOfWeek;
-        float y = NavY + 44;
+        float y = NavY + 40;
         for (int i = 0; i < 7; i++)
         {
             var day = (DayOfWeek)(((int)first + i) % 7);
-            string name = c.DateTimeFormat.GetShortestDayName(day);
-            dc.Text(name, new RectF(GridX + i * CellW, y, CellW, 22), 11, dc.InkColor(0.5f), HAlign.Center, FontWeight.SemiBold);
+            string name = c.DateTimeFormat.GetShortestDayName(day).ToUpper(c);
+            dc.Text(name, new RectF(GridX + i * CellW, y, CellW, 22), 10.5f, dc.InkColor(0.42f), HAlign.Center, FontWeight.SemiBold);
         }
-        y += 24;
+        y += 26;
         int offset = ((int)_month.DayOfWeek - (int)first + 7) % 7;
         var start = _month.AddDays(-offset);
         for (int i = 0; i < 42; i++)
@@ -476,11 +492,12 @@ internal sealed class CalendarView : PopupView
             var cell = new RectF(GridX + (i % 7) * CellW, y + (i / 7) * CellH, CellW, CellH);
             bool inMonth = d.Month == _month.Month;
             bool today = d.Date == DateTime.Today;
-            var pill = RectF.FromCenter(cell.CenterX, cell.CenterY, CellW - 6, CellH - 6);
-            if (today) dc.FillRound(pill, 12, Ui.Accent);
-            else if (Hover(cell)) dc.FillRound(pill, 12, dc.InkColor(0.09f));
-            var ink = today ? new Color4(1, 1, 1, 1) : dc.InkColor(inMonth ? 0.92f : 0.32f);
-            dc.Text(d.Day.ToString(c), cell, 13, ink, HAlign.Center, today ? FontWeight.SemiBold : FontWeight.Normal);
+            bool weekend = d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+            var dot = RectF.FromCenter(cell.CenterX, cell.CenterY, 32, 32);
+            if (today) Ui.AccentSurface(dc, dot, 16);
+            else if (Hover(cell)) Ui.Raised(dc, dot, 16, 0.8f);
+            var ink = today ? new Color4(1, 1, 1, 1) : dc.InkColor(!inMonth ? 0.24f : weekend ? 0.58f : 0.92f);
+            dc.Text(d.Day.ToString(c), cell, 13, ink, HAlign.Center, today ? FontWeight.Bold : FontWeight.Normal);
         }
 
         Ui.LinkRow(dc, SettingsRect, Glyphs.Calendar, L.T("date.settings"), Hover(SettingsRect), _pressed == "settings");
@@ -575,7 +592,7 @@ internal sealed class PreviewView : PopupView
     private void DrawMedia(DrawContext dc, SystemStatus.MediaInfo m)
     {
         var card = MediaRect;
-        dc.FillRound(card, 16, dc.InkColor(0.07f));
+        Ui.Card(dc, card, 16);
         var art = new RectF(card.X + 10, card.Y + 10, card.H - 20, card.H - 20);
         if (m.Art is not null) dc.ImageRound(m.Art, art, 10);
         else
@@ -710,14 +727,14 @@ internal sealed class PreviewView : PopupView
             var c = Card(i);
             var w = _cards[i].Window;
             bool hover = Hover(c);
-            dc.FillRound(c, 14, dc.InkColor(hover ? 0.13f : 0.06f));
-            if (w.Handle == App.Windows.Foreground) dc.StrokeRound(c.Inflate(-0.75f), 14, Ui.WithAlpha(Ui.Accent, 0.9f), 1.5f);
+            Ui.Raised(dc, c, 16, hover ? 1f : 0.7f, hover);
+            if (w.Handle == App.Windows.Foreground) dc.StrokeRound(c.Inflate(-0.75f), 16, Ui.WithAlpha(Ui.Accent, 0.9f), 1.5f);
             var icon = App.Icons.Get(w.App.IconSource, 32);
             if (icon is not null) dc.Image(icon, new RectF(c.X + 10, c.Y + 9, 18, 18));
             dc.Text(string.IsNullOrWhiteSpace(w.Title) ? w.App.Name : w.Title, new RectF(c.X + 34, c.Y + 4, c.W - 72, 28), 12, dc.InkColor(0.92f));
             // Under the live thumbnail, in case DWM can't draw one (minimised UWP apps, for example).
             var thumbArea = new RectF(c.X + 8, c.Y + 38, c.W - 16, ThumbH);
-            dc.FillRound(thumbArea, 8, dc.InkColor(0.05f));
+            Ui.Inset(dc, thumbArea, 10, false);
             if (Still(w) is { } still)
             {
                 float k = MathF.Min(thumbArea.W / still.Width, thumbArea.H / still.Height);
@@ -727,7 +744,8 @@ internal sealed class PreviewView : PopupView
             if (hover)
             {
                 var cr = CloseRect(i);
-                dc.FillRound(cr, 8, Hover(cr) ? new Color4(0.86f, 0.2f, 0.18f, 0.95f) : dc.InkColor(0.1f));
+                if (Hover(cr)) dc.FillRoundGradient(cr, 9, (0, new Color4(0.95f, 0.32f, 0.28f, 1)), (1, new Color4(0.80f, 0.16f, 0.14f, 1)));
+                else Ui.Raised(dc, cr, 9, 1f);
                 dc.Glyph(Glyphs.Close, cr, 10, Hover(cr) ? new Color4(1, 1, 1, 1) : dc.InkColor(0.9f));
             }
         }
@@ -979,8 +997,7 @@ internal sealed class SettingsView : PopupView
             dc.Text(L.T(col == 0 ? "settings.general" : "settings.look").ToUpperInvariant(), new RectF(x + 4, G.Y + TitleH - 2, ColW, SectionH - 6),
                 11, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
             var card = CardRect(els, col);
-            dc.FillRound(card, 18, dc.InkColor(0.055f));
-            dc.StrokeRound(card.Inflate(-0.5f), 18, dc.InkColor(0.07f), 1f);
+            Ui.Card(dc, card);
         }
 
         foreach (var e in els)
@@ -998,7 +1015,7 @@ internal sealed class SettingsView : PopupView
                     DrawRowLabel(dc, e, e.Rect.Y, e.Rect.H);
                     var ctl = LanguageRect(e.Rect);
                     bool over = Hover(ctl);
-                    dc.FillRound(ctl, 11, dc.InkColor(over ? 0.13f : 0.075f));
+                    Ui.Raised(dc, ctl, 11, 0.9f, over);
                     dc.Glyph(Glyphs.ChevronLeft, new RectF(ctl.X, ctl.Y, 30, ctl.H), 9, dc.InkColor(0.7f));
                     dc.Glyph(Glyphs.ChevronRight, new RectF(ctl.Right - 30, ctl.Y, 30, ctl.H), 9, dc.InkColor(0.7f));
                     dc.Text(L.LanguageName(App.Settings.Language), ctl.Inflate(-30, 0), 13, dc.InkColor(0.95f), HAlign.Center, FontWeight.SemiBold);
@@ -1049,7 +1066,7 @@ internal sealed class SettingsView : PopupView
     {
         var opts = e.Options!;
         var bar = SegmentsRect(e.Rect);
-        dc.FillRound(bar, 12, dc.InkColor(0.07f));
+        Ui.Inset(dc, bar, 12, false);
         int cur = SegmentValue(e.Key);
         if (cur >= 0)
         {
@@ -1057,8 +1074,7 @@ internal sealed class SettingsView : PopupView
             float pos = Anim("seg." + e.Key);
             var a = SegmentRect(e.Rect, 0, opts.Length);
             var sel = a with { X = a.X + pos * a.W };
-            dc.FillRound(sel, 9, dc.InkColor(0.16f));
-            dc.StrokeRound(sel.Inflate(-0.5f), 9, dc.InkColor(0.12f), 1f);
+            Ui.Raised(dc, sel.Inflate(-1), 9, 1.3f);
         }
         for (int i = 0; i < opts.Length; i++)
         {

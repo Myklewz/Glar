@@ -139,6 +139,43 @@ internal sealed class DrawContext : IDisposable
 
     public void Line(Vector2 a, Vector2 b, Color4 c, float width = 1f) => _ctx.DrawLine(a, b, Brush(c), width);
 
+    /// <summary>A vertical gradient brush over the rectangle: stops are (position 0…1, colour).</summary>
+    private ID2D1LinearGradientBrush Vertical(RectF r, params (float Pos, Color4 Color)[] stops)
+    {
+        var gs = new GradientStop[stops.Length];
+        for (int i = 0; i < stops.Length; i++) gs[i] = new GradientStop { Position = stops[i].Pos, Color = stops[i].Color };
+        using var collection = _ctx.CreateGradientStopCollection(gs);
+        return _ctx.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties { StartPoint = new Vector2(r.X, r.Y), EndPoint = new Vector2(r.X, r.Bottom) }, collection);
+    }
+
+    /// <summary>A rounded rectangle filled top to bottom.</summary>
+    public void FillRoundGradient(RectF r, float radius, params (float Pos, Color4 Color)[] stops)
+    {
+        using var b = Vertical(r, stops);
+        _ctx.FillRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), b);
+    }
+
+    /// <summary>A rounded outline whose colour runs top to bottom (a lit rim).</summary>
+    public void StrokeRoundGradient(RectF r, float radius, float width, params (float Pos, Color4 Color)[] stops)
+    {
+        using var b = Vertical(r, stops);
+        _ctx.DrawRoundedRectangle(new RoundedRectangle(r.Raw, radius, radius), b, width);
+    }
+
+    /// <summary>A soft halo around a rounded rectangle, made of a few widening layers.</summary>
+    public void Glow(RectF r, float radius, Color4 c, float spread = 10, int layers = 6, float dy = 0)
+    {
+        for (int i = layers; i >= 1; i--)
+        {
+            float k = i / (float)layers;
+            float grow = spread * k;
+            var g = new RectF(r.X - grow, r.Y - grow + dy, r.W + 2 * grow, r.H + 2 * grow);
+            _ctx.FillRoundedRectangle(new RoundedRectangle(g.Raw, radius + grow, radius + grow),
+                Brush(new Color4(c.R, c.G, c.B, c.A * (1 - k) * (1 - k) / layers * 2.2f)));
+        }
+    }
+
     public void PushClip(RectF r) => _ctx.PushAxisAlignedClip(r.Raw, AntialiasMode.PerPrimitive);
     public void PopClip() => _ctx.PopAxisAlignedClip();
 

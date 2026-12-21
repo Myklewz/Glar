@@ -215,8 +215,7 @@ internal sealed class LauncherView : PopupView
     {
         // Search box
         var sr = SearchRect;
-        dc.FillRound(sr, 16, dc.InkColor(0.07f));
-        dc.StrokeRound(sr.Inflate(-0.5f), 16, _query.Length > 0 ? Ui.WithAlpha(Ui.Accent, 0.55f) : dc.InkColor(0.08f), 1f);
+        Ui.Inset(dc, sr, 16, _query.Length > 0);
         dc.Glyph(Glyphs.Search, new RectF(sr.X + 6, sr.Y, 40, sr.H), 16, dc.InkColor(0.7f));
         var textRect = new RectF(sr.X + 46, sr.Y, sr.W - 60, sr.H);
         if (_query.Length == 0)
@@ -263,9 +262,12 @@ internal sealed class LauncherView : PopupView
             bool chosen = selected && (_keyboardNav || _query.Length > 0);
             if (hover || selected)
             {
-                dc.FillRound(cell, Ui.CardRadius, dc.InkColor(_pressedCell == i ? 0.16f : hover ? 0.11f : 0.07f));
-                if (chosen) dc.FillRound(cell, Ui.CardRadius, Ui.WithAlpha(Ui.Accent, 0.16f));
-                dc.StrokeRound(cell.Inflate(-0.5f), Ui.CardRadius, chosen ? Ui.WithAlpha(Ui.Accent, 0.6f) : dc.InkColor(0.14f), 1f);
+                Ui.Raised(dc, cell, Ui.CardRadius, hover ? 1f : 0.7f, hover, _pressedCell == i);
+                if (chosen)
+                {
+                    dc.FillRound(cell, Ui.CardRadius, Ui.WithAlpha(Ui.Accent, 0.14f));
+                    dc.StrokeRound(cell.Inflate(-0.5f), Ui.CardRadius, Ui.WithAlpha(Ui.Accent, 0.7f), 1.2f);
+                }
             }
             var iconRect = RectF.FromCenter(c.CenterX, c.Y + 36, 46, 46);
             var icon = App.Icons.Get(app.IconSource, px);

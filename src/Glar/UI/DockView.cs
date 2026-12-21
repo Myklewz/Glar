@@ -322,6 +322,7 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         var g = Panel.Glass;
         float baseY = g.Bottom - Pad;
+        DrawStatusTray(dc);
         foreach (var it in _items)
         {
             if (it.Appear.Value < 0.02f || it == _drag) continue;
@@ -354,7 +355,7 @@ internal sealed class DockView : PanelView, IDropHandler
                     var top = new RectF(r.X, g.CenterY - 18, r.W, 20);
                     var bottom = new RectF(r.X, g.CenterY + 1, r.W, 16);
                     TextS(dc, TimeText, top, 14, a, FontWeight.SemiBold);
-                    TextS(dc, DateText, bottom, 11.5f, a * 0.85f, FontWeight.Normal);
+                    TextS(dc, DateText, bottom, 11.5f, a * 0.62f, FontWeight.Normal);
                     break;
                 }
             }
@@ -381,13 +382,13 @@ internal sealed class DockView : PanelView, IDropHandler
         if (h < 0.01f) return;
         var g = Panel.Glass;
         float size = S + Pad * 0.9f;
-        dc.FillRound(RectF.FromCenter(cx, g.CenterY, size, size), size * 0.28f, dc.InkColor((it == _pressed ? 0.16f : 0.10f) * h));
+        Ui.Raised(dc, RectF.FromCenter(cx, g.CenterY, size, size), size * 0.28f, h * 0.9f, false, it == _pressed);
     }
 
     private void DrawHover(DrawContext dc, Item it, RectF r)
     {
         float h = it.HoverGlow.Value;
-        if (h > 0.01f) dc.FillRound(r.Inflate(0, -Pad * 0.45f), 12, dc.InkColor(0.12f * h));
+        if (h > 0.01f) Ui.Raised(dc, r.Inflate(0, -Pad * 0.45f), 12, h, false, it == _pressed);
     }
 
     /// <summary>
@@ -444,12 +445,35 @@ internal sealed class DockView : PanelView, IDropHandler
         dc.FillRound(r, r.H / 2, color);
     }
 
+    /// <summary>
+    /// The status icons (more, network, volume, battery) share one raised pane of glass, so
+    /// they read as a single control group instead of loose symbols.
+    /// </summary>
+    private void DrawStatusTray(DrawContext dc)
+    {
+        float x0 = float.MaxValue, x1 = float.MinValue, a = 0;
+        foreach (var it in _items)
+        {
+            if (it.Kind is not (Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery) || it.Appear.Value < 0.02f) continue;
+            x0 = MathF.Min(x0, it.X + it.Shift.Value);
+            x1 = MathF.Max(x1, it.X + it.Shift.Value + it.W);
+            a = MathF.Max(a, it.Appear.Value);
+        }
+        if (x0 >= x1) return;
+        var g = Panel.Glass;
+        float h = TileH - 2;
+        var r = new RectF(x0 - 5, g.CenterY - h / 2, x1 - x0 + 10, h);
+        Ui.Raised(dc, r, h / 2, 0.85f * Math.Clamp(a, 0, 1));
+    }
+
     private void DrawTrayGlyph(DrawContext dc, Item it, string glyph, float size, float alpha, float dim = 1f)
     {
         var g = Panel.Glass;
         var r = new RectF(it.X + it.Shift.Value, g.CenterY - TileH / 2, it.W, TileH);
         float h = it.HoverGlow.Value;
-        if (h > 0.01f) dc.FillRound(r.Inflate(-1, -2), 10, dc.InkColor((it == _pressed ? 0.18f : 0.12f) * h));
+        // Inside the status pane: a round lift under the hovered symbol.
+        float d = MathF.Min(r.W + 2, TileH - 8);
+        if (h > 0.01f) Ui.Raised(dc, RectF.FromCenter(r.CenterX, r.CenterY, d, d), d / 2, h * (it == _pressed ? 1.4f : 1.1f));
         GlyphS(dc, glyph, r, size, alpha * dim * (it == _pressed ? 0.7f : 1f));
     }
 
@@ -457,17 +481,20 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         float size = S * it.Mag.Value;
         var r = RectF.FromCenter(cx, Panel.Glass.CenterY + it.Bounce.Value, size, size);
-        // A small glass tile with a 3×3 grid of dots.
-        dc.FillRound(r.Inflate(-size * 0.04f), size * 0.26f, dc.InkColor(0.10f * alpha));
-        dc.StrokeRound(r.Inflate(-size * 0.04f - 0.5f), size * 0.26f, dc.InkColor(0.16f * alpha), 1f);
-        float step = size * 0.17f, dot = size * 0.045f;
-        var shadow = dc.Ink > 0.5f ? new Color4(1, 1, 1, 0.3f * alpha) : new Color4(0, 0, 0, 0.3f * alpha);
+        // An app icon of its own: a lit accent tile with a gloss, and a 3×3 grid of
+        // small white squares, so it sits among the app icons as their equal.
+        var tile = r.Inflate(-size * 0.05f);
+        float rad = size * 0.25f;
+        dc.Glow(tile, rad, new Color4(0, 0, 0, 0.30f * alpha), size * 0.10f, 5, size * 0.05f);
+        Ui.AccentSurface(dc, tile, rad, alpha, it.HoverGlow.Value > 0.5f, it == _pressed, glow: false);
+        float step = size * 0.17f, sq = size * 0.105f;
+        var ink = new Color4(1, 1, 1, (it == _pressed ? 0.75f : 0.97f) * alpha);
         for (int i = -1; i <= 1; i++)
         for (int j = -1; j <= 1; j++)
         {
-            var c = new Vector2(r.CenterX + i * step, r.CenterY + j * step);
-            dc.FillCircle(c + new Vector2(0, 0.8f), dot, shadow);
-            dc.FillCircle(c, dot, dc.InkColor((it == _pressed ? 0.7f : 0.95f) * alpha));
+            var c = RectF.FromCenter(r.CenterX + i * step, r.CenterY + j * step, sq, sq);
+            dc.FillRound(c.Offset(0, size * 0.012f), sq * 0.32f, new Color4(0, 0, 0, 0.18f * alpha));
+            dc.FillRound(c, sq * 0.32f, ink);
         }
     }
 

@@ -100,51 +100,155 @@ internal static class Ui
 
     public static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);
 
+    private static readonly Color4 White = new(1, 1, 1, 1);
+
+    private static Color4 Mix(Color4 a, Color4 b, float t) =>
+        new(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t, a.A + (b.A - a.A) * t);
+
+    /// <summary>The accent a little lighter (top of a lit surface) or darker (its base).</summary>
+    private static Color4 Lighter(Color4 c, float t) => Mix(c, White, t);
+    private static Color4 Darker(Color4 c, float t) => new(c.R * (1 - t), c.G * (1 - t), c.B * (1 - t), c.A);
+
+    // ------------------------------------------------------------------ materials
+    // Two surfaces carry every control. Raised glass: a lighter pane lit from above, with a
+    // bright top rim. Accent: the accent colour, lit the same way, with a soft glow.
+
+    /// <summary>A raised pane of glass on the glass: light from above, a bright top rim.</summary>
+    public static void Raised(DrawContext dc, RectF r, float radius, float lift = 1f, bool hover = false, bool pressed = false)
+    {
+        float k = lift * (pressed ? 1.5f : hover ? 1.35f : 1f);
+        dc.FillRoundGradient(r, radius, (0, dc.InkColor(0.15f * k)), (1, dc.InkColor(0.06f * k)));
+        RaisedRim(dc, r, radius, lift * (hover ? 1.3f : 1f));
+    }
+
+    /// <summary>The lit edge alone: bright at the top, faint along the sides, a little back at the bottom.</summary>
+    public static void RaisedRim(DrawContext dc, RectF r, float radius, float strength = 1f)
+    {
+        float l = 1 - dc.Ink; // highlights only read on dark glass; on bright glass the edge is ink
+        var top = l > 0.5f ? WithAlpha(White, 0.42f * strength) : dc.InkColor(0.16f * strength);
+        var mid = l > 0.5f ? WithAlpha(White, 0.07f * strength) : dc.InkColor(0.08f * strength);
+        var bot = l > 0.5f ? WithAlpha(White, 0.16f * strength) : dc.InkColor(0.12f * strength);
+        dc.StrokeRoundGradient(r.Inflate(-0.5f), Math.Max(0, radius - 0.5f), 1f, (0, top), (0.45f, mid), (1, bot));
+    }
+
+    /// <summary>The accent surface: lit gradient, glossy top, soft coloured glow. on: 0…1.</summary>
+    public static void AccentSurface(DrawContext dc, RectF r, float radius, float on = 1f, bool hover = false, bool pressed = false, bool glow = true)
+    {
+        if (on <= 0.01f) return;
+        var a = Accent;
+        if (glow) dc.Glow(r, radius, WithAlpha(a, 0.55f * on * (hover ? 1.2f : 1f)), 12, 6, 2);
+        float p = pressed ? 0.12f : 0;
+        dc.FillRoundGradient(r, radius,
+            (0, WithAlpha(Darker(Lighter(a, hover ? 0.30f : 0.22f), p), on)),
+            (1, WithAlpha(Darker(a, 0.18f + p), on)));
+        // Gloss: the top half catches the light.
+        var gloss = new RectF(r.X + 1, r.Y + 1, r.W - 2, r.H * 0.55f);
+        dc.FillRoundGradient(gloss, Math.Max(0, radius - 1), (0, WithAlpha(White, 0.28f * on)), (1, WithAlpha(White, 0)));
+        dc.StrokeRoundGradient(r.Inflate(-0.5f), Math.Max(0, radius - 0.5f), 1f,
+            (0, WithAlpha(White, 0.55f * on)), (0.5f, WithAlpha(White, 0.10f * on)), (1, WithAlpha(White, 0.18f * on)));
+    }
+
+    /// <summary>A well pressed into the glass (text fields): shaded at the top, lit along the bottom edge.</summary>
+    public static void Inset(DrawContext dc, RectF r, float radius, bool focused)
+    {
+        float l = 1 - dc.Ink;
+        dc.FillRoundGradient(r, radius, (0, new Color4(0, 0, 0, 0.10f + 0.08f * l)), (1, new Color4(0, 0, 0, 0.03f + 0.03f * l)));
+        dc.StrokeRoundGradient(r.Inflate(-0.5f), Math.Max(0, radius - 0.5f), 1f,
+            (0, new Color4(0, 0, 0, 0.22f)), (0.5f, new Color4(0, 0, 0, 0.04f)), (1, WithAlpha(White, 0.20f * l)));
+        if (focused) dc.StrokeRound(r.Inflate(-0.5f), radius - 0.5f, WithAlpha(Accent, 0.75f), 1.3f);
+    }
+
     /// <summary>Soft highlight behind a hovered row or button.</summary>
     public static void HoverFill(DrawContext dc, RectF r, float radius, bool hover, bool pressed = false)
     {
         if (!hover && !pressed) return;
-        dc.FillRound(r, radius, dc.InkColor(pressed ? 0.18f : 0.10f));
+        dc.FillRound(r, radius, dc.InkColor(pressed ? 0.14f : 0.08f));
     }
 
-    /// <summary>A hairline that reads on both light and dark glass.</summary>
-    public static void Divider(DrawContext dc, float x1, float x2, float y) =>
-        dc.Line(new Vector2(x1, y), new Vector2(x2, y), dc.InkColor(0.12f), 1f);
+    /// <summary>A hairline that fades out at both ends.</summary>
+    public static void Divider(DrawContext dc, float x1, float x2, float y)
+    {
+        float w = x2 - x1, f = MathF.Min(40, w * 0.2f);
+        var c = dc.InkColor(0.13f);
+        dc.Line(new Vector2(x1 + f, y), new Vector2(x2 - f, y), c, 1f);
+        for (int i = 0; i < 8; i++)
+        {
+            float t0 = i / 8f, t1 = (i + 1) / 8f;
+            var ci = dc.InkColor(0.13f * (i + 0.5f) / 8f);
+            dc.Line(new Vector2(x1 + f * t0, y), new Vector2(x1 + f * t1, y), ci, 1f);
+            dc.Line(new Vector2(x2 - f * t1, y), new Vector2(x2 - f * t0, y), ci, 1f);
+        }
+    }
 
     public static void Toggle(DrawContext dc, RectF r, bool on, float anim)
     {
         // anim: 0 = off position, 1 = on position (smoothed by the caller)
         float rad = r.H / 2;
-        var track = on ? Accent : dc.InkColor(0.18f);
-        dc.FillRound(r, rad, track);
-        if (!on) dc.StrokeRound(r.Inflate(-0.5f), rad, dc.InkColor(0.35f), 1f);
-        float knobR = rad - 4;
+        dc.FillRoundGradient(r, rad, (0, dc.InkColor(0.20f)), (1, dc.InkColor(0.12f)));
+        AccentSurface(dc, r, rad, anim, glow: anim > 0.5f);
+        if (anim < 0.99f) dc.StrokeRound(r.Inflate(-0.5f), rad, dc.InkColor(0.22f * (1 - anim)), 1f);
+        float knobR = rad - 3;
         float x = r.X + rad + (r.W - 2 * rad) * anim;
-        dc.FillCircle(new Vector2(x, r.CenterY), knobR, on ? new Color4(1, 1, 1, 1) : dc.InkColor(0.85f));
+        Knob(dc, new Vector2(x, r.CenterY), knobR);
     }
 
+    /// <summary>A white knob with a contact shadow and a soft top highlight.</summary>
+    private static void Knob(DrawContext dc, Vector2 c, float radius)
+    {
+        dc.FillCircle(c + new Vector2(0, 1.5f), radius + 1.2f, new Color4(0, 0, 0, 0.18f));
+        dc.FillCircle(c + new Vector2(0, 0.7f), radius + 0.6f, new Color4(0, 0, 0, 0.12f));
+        var r = RectF.FromCenter(c.X, c.Y, radius * 2, radius * 2);
+        dc.FillRoundGradient(r, radius, (0, White), (1, new Color4(0.90f, 0.91f, 0.94f, 1)));
+    }
+
+    /// <summary>A slim slider: a recessed track with an accent fill that glows, and a white knob.</summary>
     public static void Slider(DrawContext dc, RectF track, float value, bool hover)
     {
         value = Math.Clamp(value, 0f, 1f);
-        float h = 4;
+        float h = 6;
         var bar = new RectF(track.X, track.CenterY - h / 2, track.W, h);
-        dc.FillRound(bar, h / 2, dc.InkColor(0.18f));
-        dc.FillRound(bar with { W = Math.Max(h, track.W * value) }, h / 2, Accent);
-        var knob = new Vector2(track.X + track.W * value, track.CenterY);
-        dc.FillCircle(knob, hover ? 9.5f : 8.5f, new Color4(1, 1, 1, 1));
-        dc.FillCircle(knob, hover ? 5f : 4f, Accent);
+        dc.FillRoundGradient(bar, h / 2, (0, dc.InkColor(0.10f)), (1, dc.InkColor(0.20f)));
+        var fill = bar with { W = Math.Max(h, track.W * value) };
+        AccentSurface(dc, fill, h / 2, 1, hover, glow: true);
+        Knob(dc, new Vector2(track.X + track.W * value, track.CenterY), hover ? 10f : 9f);
     }
 
-    /// <summary>A rounded button with a glyph and/or text. Returns its rectangle for hit testing.</summary>
+    /// <summary>
+    /// The big capsule slider (volume): a raised glass track that fills with light from the
+    /// left, a glyph inside the fill. Returns the glyph's hit area.
+    /// </summary>
+    public static RectF Capsule(DrawContext dc, RectF r, float value, string glyph, string? label, bool hover, bool dim = false)
+    {
+        value = Math.Clamp(value, 0f, 1f);
+        float rad = r.H / 2;
+        Raised(dc, r, rad, 1f, hover);
+        // The filled part: bright, nearly white glass, so the glyph inside reads dark.
+        if (value > 0)
+        {
+            float w = MathF.Max(r.H, r.W * value);
+            var f = r with { W = w };
+            float a = dim ? 0.55f : 0.95f;
+            dc.FillRoundGradient(f, rad, (0, new Color4(1, 1, 1, a)), (1, new Color4(0.88f, 0.90f, 0.95f, a * 0.95f)));
+            // A darker line where the fill ends reads as its edge.
+            if (w < r.W - 2) dc.FillRound(new RectF(f.Right - 10, f.Y + f.H * 0.3f, 3, f.H * 0.4f), 1.5f, new Color4(0.1f, 0.12f, 0.2f, 0.18f));
+        }
+        var icon = new RectF(r.X + 4, r.Y, r.H, r.H);
+        bool onFill = r.W * value > r.H * 0.75f;
+        dc.Glyph(glyph, icon, r.H * 0.40f, onFill ? new Color4(0.08f, 0.10f, 0.16f, 0.88f) : dc.InkColor(0.9f));
+        if (label is not null)
+        {
+            bool labelOnFill = r.W * value > r.W - 54;
+            dc.Text(label, new RectF(r.Right - 64, r.Y, 48, r.H), 14, labelOnFill ? new Color4(0.08f, 0.10f, 0.16f, 0.85f) : dc.InkColor(0.92f), HAlign.Right, FontWeight.SemiBold);
+        }
+        return icon;
+    }
+
+    /// <summary>A rounded button with a glyph and/or text.</summary>
     public static void Button(DrawContext dc, RectF r, string? glyph, string? text, bool hover, bool accent = false, float radius = 10)
     {
-        if (accent) dc.FillRound(r, radius, WithAlpha(Accent, hover ? 1f : 0.88f));
-        else
-        {
-            dc.FillRound(r, radius, dc.InkColor(hover ? 0.16f : 0.08f));
-            dc.StrokeRound(r.Inflate(-0.5f), radius, dc.InkColor(0.10f), 1f);
-        }
-        var ink = accent ? new Color4(1, 1, 1, 1) : dc.InkColor(0.95f);
+        if (accent) AccentSurface(dc, r, radius, 1, hover);
+        else Raised(dc, r, radius, 1, hover);
+        var ink = accent ? White : dc.InkColor(0.95f);
         if (glyph is not null && string.IsNullOrEmpty(text))
         {
             dc.Glyph(glyph, r, 15, ink);
@@ -152,75 +256,74 @@ internal static class Ui
         else if (glyph is not null)
         {
             dc.Glyph(glyph, new RectF(r.X + 8, r.Y, 24, r.H), 14, ink);
-            dc.Text(text!, new RectF(r.X + 36, r.Y, r.W - 44, r.H), 13, ink);
+            dc.Text(text!, new RectF(r.X + 36, r.Y, r.W - 44, r.H), 13, ink, weight: FontWeight.Medium);
         }
         else if (text is not null)
         {
-            dc.Text(text, r, 13, ink, HAlign.Center);
+            dc.Text(text, r, 13, ink, HAlign.Center, FontWeight.SemiBold);
         }
     }
 
     // ------------------------------------------------------------------ the tile look
-    // Shared by every panel: rounded tiles and cards, icon discs that fill with the accent
-    // colour when something is on, and link rows at the bottom.
 
     public const float CardRadius = 18;
 
-    /// <summary>A quiet rounded card that groups related controls.</summary>
-    public static void Card(DrawContext dc, RectF r, float radius = CardRadius)
-    {
-        dc.FillRound(r, radius, dc.InkColor(0.055f));
-        dc.StrokeRound(r.Inflate(-0.5f), radius, dc.InkColor(0.07f), 1f);
-    }
+    /// <summary>A raised pane that groups related controls.</summary>
+    public static void Card(DrawContext dc, RectF r, float radius = CardRadius) => Raised(dc, r, radius, 0.75f);
 
-    /// <summary>A round icon: filled with the accent colour when on (0…1), a soft disc when off.</summary>
-    public static void Disc(DrawContext dc, RectF r, string glyph, float on, float glyphSize = 15, bool hover = false)
+    /// <summary>A round icon: the lit accent when on (0…1), raised glass when off.</summary>
+    public static void Disc(DrawContext dc, RectF r, string glyph, float on, float glyphSize = 15, bool hover = false, bool pressed = false)
     {
         float rad = r.H / 2;
-        dc.FillRound(r, rad, dc.InkColor((hover ? 0.16f : 0.10f) * (1 - on)));
-        if (on > 0.01f) dc.FillRound(r, rad, WithAlpha(Accent, on * (hover ? 1f : 0.94f)));
-        dc.Glyph(glyph, r, glyphSize, on > 0.5f ? new Color4(1, 1, 1, 1) : dc.InkColor(0.85f));
+        if (on < 0.99f) Raised(dc, r, rad, 1 - on, hover, pressed);
+        AccentSurface(dc, r, rad, on, hover, pressed);
+        dc.Glyph(glyph, r, glyphSize, on > 0.5f ? White : dc.InkColor(0.9f));
     }
 
     /// <summary>
-    /// A tile: icon disc at the top left, a (wrapping) label under it. Action tiles show a
-    /// small arrow, toggles glow in the accent colour when on.
+    /// A tile: icon disc at the top left, a (wrapping) label under it. Toggles light up in
+    /// the accent colour when on.
     /// </summary>
     public static void Tile(DrawContext dc, RectF r, string glyph, string label, float on, bool hover, bool pressed, bool action = false, string? sub = null)
     {
-        dc.FillRound(r, CardRadius, dc.InkColor(pressed ? 0.16f : hover ? 0.11f : 0.055f));
-        if (on > 0.01f) dc.FillRound(r, CardRadius, WithAlpha(Accent, 0.16f * on));
-        dc.StrokeRound(r.Inflate(-0.5f), CardRadius, hover ? dc.InkColor(0.14f) : on > 0.01f ? WithAlpha(Accent, 0.35f * on) : dc.InkColor(0.07f), 1f);
-        Disc(dc, new RectF(r.X + 12, r.Y + 12, 34, 34), glyph, on);
-        if (action) dc.Glyph(Glyphs.Open, new RectF(r.Right - 34, r.Y + 12, 22, 22), 11, dc.InkColor(0.45f));
+        Raised(dc, r, CardRadius, 0.8f, hover, pressed);
+        if (on > 0.01f) dc.FillRound(r, CardRadius, WithAlpha(Accent, 0.10f * on));
+        Disc(dc, new RectF(r.X + 12, r.Y + 12, 36, 36), glyph, on, 15);
         if (sub is null)
         {
-            dc.Text(label, new RectF(r.X + 12, r.Y + 52, r.W - 20, r.H - 56), 12.5f, dc.InkColor(0.93f), weight: FontWeight.SemiBold, wrap: true);
+            dc.Text(label, new RectF(r.X + 13, r.Y + 54, r.W - 22, r.H - 58), 12.5f, dc.InkColor(0.94f), weight: FontWeight.SemiBold, wrap: true);
         }
         else
         {
-            dc.Text(label, new RectF(r.X + 12, r.Y + 52, r.W - 20, 20), 12.5f, dc.InkColor(0.93f), weight: FontWeight.SemiBold);
-            dc.Text(sub, new RectF(r.X + 12, r.Y + 71, r.W - 20, 18), 11, dc.InkColor(0.55f));
+            dc.Text(label, new RectF(r.X + 13, r.Y + 54, r.W - 22, 20), 12.5f, dc.InkColor(0.94f), weight: FontWeight.SemiBold);
+            dc.Text(sub, new RectF(r.X + 13, r.Y + 73, r.W - 22, 18), 11, dc.InkColor(0.55f));
         }
     }
 
-    /// <summary>A full-width row that opens something (a Windows settings page): glyph, text, arrow.</summary>
+    /// <summary>A round action with its name underneath (Control Center style). r is the disc.</summary>
+    public static void DiscAction(DrawContext dc, RectF r, string glyph, string label, float on, bool hover, bool pressed, float labelW)
+    {
+        Disc(dc, r, glyph, on, r.H * 0.36f, hover, pressed);
+        dc.Text(label, new RectF(r.CenterX - labelW / 2, r.Bottom + 6, labelW, 34), 12, dc.InkColor(hover ? 0.96f : 0.78f), HAlign.Center, FontWeight.Medium, wrap: true);
+    }
+
+    /// <summary>A quiet link at the foot of a panel: glyph, text and a chevron, lit on hover.</summary>
     public static void LinkRow(DrawContext dc, RectF r, string glyph, string text, bool hover, bool pressed)
     {
-        dc.FillRound(r, 14, dc.InkColor(pressed ? 0.15f : hover ? 0.10f : 0.045f));
-        dc.StrokeRound(r.Inflate(-0.5f), 14, dc.InkColor(hover ? 0.13f : 0.06f), 1f);
-        dc.Glyph(glyph, new RectF(r.X + 8, r.Y, 32, r.H), 14, dc.InkColor(0.8f));
-        dc.Text(text, new RectF(r.X + 42, r.Y, r.W - 80, r.H), 13, dc.InkColor(0.9f), weight: FontWeight.SemiBold);
-        dc.Glyph(Glyphs.Open, new RectF(r.Right - 34, r.Y, 24, r.H), 11, dc.InkColor(0.45f));
+        HoverFill(dc, r, 12, hover, pressed);
+        var ink = dc.InkColor(hover ? 0.95f : 0.66f);
+        dc.Glyph(glyph, new RectF(r.X + 6, r.Y, 28, r.H), 13, ink);
+        dc.Text(text, new RectF(r.X + 36, r.Y, r.W - 70, r.H), 13, ink, weight: FontWeight.Medium);
+        dc.Glyph(Glyphs.ChevronRight, new RectF(r.Right - 30, r.Y, 22, r.H), 10, dc.InkColor(hover ? 0.8f : 0.4f));
     }
 
     /// <summary>A round button (media controls and the like).</summary>
     public static void RoundButton(DrawContext dc, RectF r, string glyph, float glyphSize, bool hover, bool pressed, bool accent = false)
     {
         float rad = r.H / 2;
-        if (accent) dc.FillRound(r, rad, WithAlpha(Accent, pressed ? 0.8f : hover ? 1f : 0.92f));
-        else dc.FillRound(r, rad, dc.InkColor(pressed ? 0.18f : hover ? 0.13f : 0.07f));
-        dc.Glyph(glyph, r, glyphSize, accent ? new Color4(1, 1, 1, 1) : dc.InkColor(0.92f));
+        if (accent) AccentSurface(dc, r, rad, 1, hover, pressed);
+        else HoverFill(dc, r, rad, hover, pressed);
+        dc.Glyph(glyph, r, glyphSize, accent ? White : dc.InkColor(hover ? 1f : 0.88f));
     }
 
     /// <summary>Lower-case, accent-free, for search.</summary>
