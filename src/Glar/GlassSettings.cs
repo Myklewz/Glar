@@ -114,7 +114,8 @@ internal sealed class AppSettings
     /// <summary>Minimised windows pour into their dock icon (Windows' own minimise animation is off meanwhile).</summary>
     public bool GenieMinimize { get; set; } = true;
     /// <summary>The Recycle Bin sits at the end of the apps, behind a divider.</summary>
-    public bool ShowRecycleBin { get; set; } = true;
+    /// <summary>Off unless turned on (a new name, so earlier saved settings start off too).</summary>
+    public bool RecycleBinOnDock { get; set; }
     /// <summary>Start elevated at sign-in, so windows running as administrator can be restored.</summary>
     public bool RunAsAdmin { get; set; }
     /// <summary>Apps last opened from the launcher, newest first.</summary>

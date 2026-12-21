@@ -139,7 +139,7 @@ internal sealed class DockView : PanelView, IDropHandler
             if (!seen.Add(w.App.Id)) continue;
             wanted.Add((Kind.App, "app:" + w.App.Id, w.App, false));
         }
-        if (App.Settings.ShowRecycleBin)
+        if (App.Settings.RecycleBinOnDock)
         {
             wanted.Add((Kind.Trash, "trash", null, false));
         }
@@ -188,7 +188,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public override bool Update(float dt)
     {
-        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip * (App.Settings.ShowRecycleBin ? 1 : -1), App.Status.LayoutCount > 1);
+        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip * (App.Settings.RecycleBinOnDock ? 1 : -1), App.Status.LayoutCount > 1);
         if (stamp != _stamp)
         {
             _stamp = stamp;

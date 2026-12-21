@@ -75,11 +75,11 @@ in between.
 
 <p align="center"><img src="docs/dock.png" alt="The dock" width="78%"></p>
 
-- Pinned and running apps, a launcher button, the Recycle Bin, background apps, keyboard layout, and the clock,
+- Pinned and running apps, a launcher button, background apps, keyboard layout, and the clock,
   with a sliver at the end that shows the desktop.
 - Network, volume and battery sit together as one button that opens Control Center: Wi‑Fi, Bluetooth,
   do not disturb, night light, brightness and volume, with arrows into the Wi‑Fi list and the sound panel.
-- Drop files on the Recycle Bin to delete them; right-click it to empty it.
+- The Recycle Bin can be added in settings: drop files on it to delete them; right-click it to empty it.
 - Icons magnify in a wave under the pointer. A dot marks a running app, a bar the active one.
 - Rest on an app to see live previews of its windows. Scroll over it to flip between them.
 - The player you're listening to wears its album art and a progress bar on its icon.
