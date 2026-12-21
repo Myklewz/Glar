@@ -83,7 +83,9 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         if (i >= _items.Count - 1) return 0;
         var it = _items[i];
-        float g = InStatusPane(it) && InStatusPane(_items[i + 1]) ? MathF.Round(S * 0.04f) : Gap;
+        var next = _items[i + 1];
+        float g = IsStatus(it) && IsStatus(next) ? MathF.Round(S * 0.02f)
+            : InStatusPane(it) && InStatusPane(next) ? MathF.Round(S * 0.09f) : Gap;
         return g * it.Appear.Value;
     }
     private static float HPad => Pad + 3;
@@ -147,7 +149,6 @@ internal sealed class DockView : PanelView, IDropHandler
         wanted.Add((Kind.Network, "net", null, false));
         wanted.Add((Kind.Volume, "vol", null, false));
         if (App.Status.HasBattery) wanted.Add((Kind.Battery, "bat", null, false));
-        wanted.Add((Kind.Control, "control", null, false));
         wanted.Add((Kind.Clock, "clock", null, false));
         wanted.Add((Kind.Desktop, "desktop", null, false));
 
@@ -511,13 +512,42 @@ internal sealed class DockView : PanelView, IDropHandler
         float h = TileH - 2;
         var r = new RectF(x0 - 5, g.CenterY - h / 2, x1 - x0 + 10, h);
         Ui.Raised(dc, r, h / 2, 0.85f * Math.Clamp(a, 0, 1));
+
+        // Network, sound and battery: one pill that lifts as a whole on hover.
+        var (gx0, gx1) = StatusGroup();
+        if (gx1 > gx0)
+        {
+            float glow = 0;
+            bool pressed = false;
+            foreach (var it in _items)
+                if (IsStatus(it)) { glow = MathF.Max(glow, it.HoverGlow.Value); pressed |= it == _pressed; }
+            if (glow > 0.01f)
+            {
+                var pill = new RectF(gx0 + 1, r.Y + 4, gx1 - gx0 - 2, r.H - 8);
+                Ui.Raised(dc, pill, pill.H / 2, glow * (pressed ? 1.4f : 1.1f));
+            }
+        }
+    }
+
+    /// <summary>Left and right edge of the network · sound · battery group.</summary>
+    private (float X0, float X1) StatusGroup()
+    {
+        float x0 = float.MaxValue, x1 = float.MinValue;
+        foreach (var it in _items)
+        {
+            if (!IsStatus(it) || it.Appear.Value < 0.02f) continue;
+            x0 = MathF.Min(x0, it.X + it.Shift.Value);
+            x1 = MathF.Max(x1, it.X + it.Shift.Value + it.W);
+        }
+        return x0 < x1 ? (x0, x1) : (0, 0);
     }
 
     private void DrawTrayGlyph(DrawContext dc, Item it, string glyph, float size, float alpha, float dim = 1f)
     {
         var g = Panel.Glass;
         var r = new RectF(it.X + it.Shift.Value, g.CenterY - TileH / 2, it.W, TileH);
-        float h = it.HoverGlow.Value;
+        // The grouped symbols light up together (see DrawStatusTray).
+        float h = IsStatus(it) ? 0 : it.HoverGlow.Value;
         // Inside the status pane: a round lift under the hovered symbol.
         float d = MathF.Min(r.W + 2, TileH - 8);
         if (h > 0.01f) Ui.Raised(dc, RectF.FromCenter(r.CenterX, r.CenterY, d, d), d / 2, h * (it == _pressed ? 1.4f : 1.1f));
@@ -857,14 +887,14 @@ internal sealed class DockView : PanelView, IDropHandler
                 App.TogglePopup(App.TrayPopup, ax);
                 break;
             case Kind.Network:
-                App.TogglePopup(App.NetworkPopup, ax);
-                break;
             case Kind.Volume:
-                App.TogglePopup(App.VolumePopup, ax);
-                break;
             case Kind.Battery:
-                SystemStatus.OpenUri("ms-settings:batterysaver");
+            {
+                // Network, sound and battery are one control: it opens Control Center.
+                var (gx0, gx1) = StatusGroup();
+                App.TogglePopup(App.ControlPopup, Panel.ToScreen(new Vector2((gx0 + gx1) / 2, Panel.Glass.Y)).X);
                 break;
+            }
             case Kind.Clock:
                 App.TogglePopup(App.CalendarPopup, ax);
                 break;

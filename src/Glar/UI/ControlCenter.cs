@@ -6,7 +6,8 @@ namespace Glar;
 
 /// <summary>
 /// Control Center: the switches people reach for (Wi‑Fi, Bluetooth, do not disturb, night
-/// light) as large tiles, then screen brightness. Sound lives in its own panel.
+/// light) as large tiles, then screen brightness and volume. Arrows lead to the full
+/// Wi‑Fi / Bluetooth list and the sound panel (devices, microphone, what's playing).
 /// </summary>
 internal sealed class ControlView : PopupView
 {
@@ -51,12 +52,20 @@ internal sealed class ControlView : PopupView
 
     private float BrightTop => TilesBottom + 12;
     private RectF BrightRect => new(G.X + Pad, BrightTop + LabelH, G.W - 2 * Pad, CapH);
+    private float SoundTop => S.Screen.Available ? BrightRect.Bottom + 10 : TilesBottom + 12;
+    private RectF VolumeRect => new(G.X + Pad, SoundTop + LabelH, G.W - 2 * Pad - CapH - 8, CapH);
+    private RectF SoundMore => new(VolumeRect.Right + 8, VolumeRect.Y, CapH, CapH);
+
+    /// <summary>The arrow at the right of a Wi‑Fi or Bluetooth tile: opens the list.</summary>
+    private static RectF MoreRect(RectF tile) => new(tile.Right - 30, tile.Y + 8, 24, tile.H - 16);
+    private static bool HasMore(string key) => key is "wifi" or "bt";
 
     public override float CornerRadius => 28;
     public override Vector2 Measure()
     {
         float h = Pad + TileRows * (TileH + TileGap) - TileGap;
         if (S.Screen.Available) h += 12 + LabelH + CapH;
+        h += (S.Screen.Available ? 10 : 12) + LabelH + CapH;
         return new(Wd, h + Pad);
     }
 
@@ -90,7 +99,13 @@ internal sealed class ControlView : PopupView
             Ui.Raised(dc, r, 20, 0.9f, hover, _pressed == t.Key && hover);
             var disc = new RectF(r.X + 12, r.CenterY - 19, 38, 38);
             Ui.Disc(dc, disc, t.Glyph, Anim("tile." + t.Key, t.On ? 1 : 0), 15);
-            float tx = disc.Right + 10, tw = r.Right - 10 - tx;
+            float tx = disc.Right + 10, tw = r.Right - (HasMore(t.Key) ? 32 : 10) - tx;
+            if (HasMore(t.Key))
+            {
+                var more = MoreRect(r);
+                Ui.HoverFill(dc, more, 8, Hover(more), _pressed == t.Key + ".more");
+                dc.Glyph("\uE76C", more, 10, dc.InkColor(Hover(more) ? 0.95f : 0.6f));
+            }
             dc.Text(t.Title, new RectF(tx, r.CenterY - 18, tw, 19), 13, dc.InkColor(0.96f), weight: FontWeight.SemiBold);
             dc.Text(t.Sub, new RectF(tx, r.CenterY + 1, tw, 17), 11.5f, dc.InkColor(0.58f));
         }
@@ -100,18 +115,35 @@ internal sealed class ControlView : PopupView
             dc.Text(L.T("display"), new RectF(G.X + Pad + 4, BrightTop, G.W, LabelH), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
             Ui.Capsule(dc, BrightRect, S.Screen.Value / 100f, SunGlyph, $"{S.Screen.Value}", Hover(BrightRect) || _drag == "bright");
         }
+        dc.Text(L.T("volume"), new RectF(G.X + Pad + 4, SoundTop, G.W, LabelH), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
+        Ui.Capsule(dc, VolumeRect, S.Muted ? 0 : S.Volume, S.VolumeGlyph, S.Muted ? "—" : $"{(int)Math.Round(S.Volume * 100)}",
+            Hover(VolumeRect) || _drag == "vol", S.Muted);
+        // Devices, microphone and what's playing: the full sound panel.
+        Ui.Raised(dc, SoundMore, CapH / 2, 1f, Hover(SoundMore), _pressed == "sound");
+        dc.Glyph("\uE76C", SoundMore, 12, dc.InkColor(0.9f));
     }
 
     private string? Hit(Vector2 p)
     {
         var tiles = Tiles();
-        for (int i = 0; i < tiles.Count; i++) if (TileRect(i).Contains(p)) return tiles[i].Key;
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            var r = TileRect(i);
+            if (!r.Contains(p)) continue;
+            return HasMore(tiles[i].Key) && MoreRect(r).Contains(p) ? tiles[i].Key + ".more" : tiles[i].Key;
+        }
+        if (SoundMore.Contains(p)) return "sound";
         return null;
     }
 
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
         if (button == MouseButton.Left && S.Screen.Available && BrightRect.Contains(p)) { _drag = "bright"; Panel.CaptureMouse(); DragTo(p); return; }
+        if (button == MouseButton.Left && VolumeRect.Contains(p))
+        {
+            if (p.X < VolumeRect.X + CapH) { _pressed = "mute"; return; }
+            _drag = "vol"; Panel.CaptureMouse(); DragTo(p); return;
+        }
         _pressed = Hit(p);
         Invalidate();
     }
@@ -125,12 +157,14 @@ internal sealed class ControlView : PopupView
     private void DragTo(Vector2 p)
     {
         if (_drag == "bright") S.Screen.Set((int)Math.Round((p.X - BrightRect.X) / BrightRect.W * 100));
+        else if (_drag == "vol") S.SetVolume((p.X - VolumeRect.X) / VolumeRect.W);
         Invalidate();
     }
 
     public override void OnMouseWheel(Vector2 p, float notches)
     {
-        if (S.Screen.Available) S.Screen.Set(S.Screen.Value + (int)(notches * 5));
+        if (S.Screen.Available && BrightRect.Contains(p)) S.Screen.Set(S.Screen.Value + (int)(notches * 5));
+        else S.SetVolume(S.Volume + notches * 0.02f);
         Invalidate();
     }
 
@@ -140,6 +174,13 @@ internal sealed class ControlView : PopupView
         {
             _drag = null;
             Panel.ReleaseMouse();
+            return;
+        }
+        if (_pressed == "mute" && VolumeRect.Contains(p) && p.X < VolumeRect.X + CapH)
+        {
+            _pressed = null;
+            S.ToggleMute();
+            Osd.Volume();
             return;
         }
         string? hit = Hit(p);
@@ -159,9 +200,15 @@ internal sealed class ControlView : PopupView
                 _ = W.SetBluetoothAsync(bt);
                 Osd.Show(BtGlyph, "Bluetooth", bt ? L.T("on") : L.T("off"), bt);
                 break;
+            case "wifi.more":
+            case "bt.more":
             case "net":
                 App.ClosePopups();
                 App.TogglePopup(App.NetworkPopup, Panel.ToScreen(new Vector2(G.CenterX, 0)).X);
+                break;
+            case "sound":
+                App.ClosePopups();
+                App.TogglePopup(App.VolumePopup, Panel.ToScreen(new Vector2(G.CenterX, 0)).X);
                 break;
             case "dnd":
                 S.ToggleDoNotDisturb();
