@@ -1252,7 +1252,7 @@ internal sealed class SettingsView : PopupView
 
     private static string[] Tiles(int col) => col == 0
         ? ["startup", "taskbar", "winkey", "tray", "capture", "updates"]
-        : ["living", "genie", "bin", "advanced"];
+        : ["living", "genie", "bin", "admin", "advanced"];
 
     private static string[] CardRows(int col) => col == 0
         ? ["language", "monitor", "autohide"]
@@ -1268,6 +1268,7 @@ internal sealed class SettingsView : PopupView
         "updates" => (L.T("updates"), Glyphs.Restart, UpdateHint(), Kind.Action),
         "living" => (L.T("living"), Glyphs.Color, L.T("living.hint"), Kind.Toggle),
         "genie" => (L.T("genie"), Glyphs.Genie, L.T("genie.hint"), Kind.Toggle),
+        "admin" => (L.T("run.as.admin"), Glyphs.Shield, L.T("admin.hint"), Kind.Toggle),
         "bin" => (L.T("bin.on.dock"), "\uE74D", null, Kind.Toggle),
         _ => (L.T("advanced.look").TrimEnd('…', '.'), Glyphs.Settings, null, Kind.Action),
     };
@@ -1366,6 +1367,7 @@ internal sealed class SettingsView : PopupView
         "living" => App.Settings.LivingGlass,
         "genie" => App.Settings.GenieMinimize,
         "bin" => App.Settings.ShowRecycleBin,
+        "admin" => App.Settings.RunAsAdmin,
         _ => false,
     };
 
@@ -1597,6 +1599,7 @@ internal sealed class SettingsView : PopupView
             case "living": s.LivingGlass = !s.LivingGlass; App.MarkAllDirty(); break;
             case "genie": s.GenieMinimize = !s.GenieMinimize; break;
             case "bin": s.ShowRecycleBin = !s.ShowRecycleBin; App.RelayoutDock(); break;
+            case "admin": App.SetRunAsAdmin(!s.RunAsAdmin); return;
             case "updates":
                 if (Updater.State == Updater.UpdateState.Ready) App.RestartToUpdate();
                 else Updater.CheckAsync();

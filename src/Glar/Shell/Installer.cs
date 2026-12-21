@@ -101,6 +101,7 @@ internal static class Installer
             run?.DeleteValue("Glar", throwOnMissingValue: false);
         }
         catch { }
+        try { Elevation.DeleteTask(); } catch { }
         try { File.Delete(StartMenuLink); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false); } catch { }
         // The running exe can't delete itself: a hidden command does it a moment after we exit.

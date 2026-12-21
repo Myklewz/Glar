@@ -115,6 +115,8 @@ internal sealed class AppSettings
     public bool GenieMinimize { get; set; } = true;
     /// <summary>The Recycle Bin sits at the end of the apps, behind a divider.</summary>
     public bool ShowRecycleBin { get; set; } = true;
+    /// <summary>Start elevated at sign-in, so windows running as administrator can be restored.</summary>
+    public bool RunAsAdmin { get; set; }
     /// <summary>Apps last opened from the launcher, newest first.</summary>
     public List<string> RecentApps { get; set; } = [];
     /// <summary>"follow": push the mouse to the bottom of another monitor and the dock moves there. "primary": main monitor only.</summary>

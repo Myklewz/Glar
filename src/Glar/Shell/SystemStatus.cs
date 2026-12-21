@@ -464,8 +464,12 @@ internal sealed partial class SystemStatus : IDisposable
     {
         try
         {
+            // As administrator, a sign-in task starts Glar instead (the Run key can't elevate).
+            bool admin = on && App.Settings.RunAsAdmin;
+            if (admin && Elevation.IsSelfElevated) Elevation.CreateTask();
+            else if (!admin && Elevation.IsSelfElevated) Elevation.DeleteTask();
             using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
-            if (on && Environment.ProcessPath is { } exe) key.SetValue("Glar", $"\"{exe}\"");
+            if (on && !admin && Environment.ProcessPath is { } exe) key.SetValue("Glar", $"\"{exe}\"");
             else key.DeleteValue("Glar", throwOnMissingValue: false);
         }
         catch (Exception ex)

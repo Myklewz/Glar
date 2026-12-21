@@ -143,7 +143,7 @@ internal sealed class App : IDisposable
         _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher;
         _hooks.Start();
         // Only the installed copy starts with Windows: a copy tried from Downloads mustn't register itself.
-        if (Installer.RunningInstalled || !_settings.StartWithWindows) SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
+        if (Installer.RunningInstalled || !_settings.StartWithWindows || _settings.RunAsAdmin && Elevation.IsSelfElevated) SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
 
         _dock.Show(animate: true);
         long now0 = Environment.TickCount64;
@@ -1547,6 +1547,31 @@ internal sealed class App : IDisposable
         SaveSettings();
         Installer.RelaunchInstalled();
         Quit();
+    }
+
+    /// <summary>
+    /// Turns running as administrator on or off. Turning it on from a normal Glar asks UAC
+    /// once, starts the elevated copy (which sets up the sign-in task) and closes this one.
+    /// </summary>
+    public static void SetRunAsAdmin(bool on)
+    {
+        Settings.RunAsAdmin = on;
+        if (on && !Elevation.IsSelfElevated)
+        {
+            SaveSettings();
+            if (Elevation.RelaunchElevated())
+            {
+                Quit();
+                return;
+            }
+            Settings.RunAsAdmin = false;
+            SaveSettings();
+            Current.Toast(L.T("admin.declined"));
+            return;
+        }
+        SaveSettings();
+        SystemStatus.SetStartWithWindows(Settings.StartWithWindows);
+        Osd.Show(Glyphs.Shield, L.T("run.as.admin"), L.T(on ? "on" : "off"), on);
     }
 
     /// <summary>Swaps in the downloaded update and restarts.</summary>
