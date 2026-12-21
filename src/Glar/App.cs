@@ -1102,7 +1102,9 @@ internal sealed class App : IDisposable
             view.WantSize = want;
             view.SizeW.Target = want.X;
             view.SizeH.Target = want.Y;
-            view.Envelope = Vector2.Max(view.Resizing ? view.Envelope : view.PlacedSize, want) + new Vector2(6, 6);
+            var room = Vector2.Max(view.Envelope, view.PlacedSize);
+            if (Vector2.Max(room, want) != room) room = Vector2.Max(room, want) + new Vector2(6, 6);
+            view.Envelope = room;
             view.Resizing = true;
         }
         if (!view.Resizing) return false;
@@ -1110,8 +1112,11 @@ internal sealed class App : IDisposable
         var size = Vector2.Min(new Vector2(view.SizeW, view.SizeH), view.Envelope);
         if (!moving)
         {
+            // Keep the window as it is: resizing it again here flashes the old frame for a
+            // moment. The extra room is see-through and lets clicks pass, and the window
+            // goes back to its snug size the next time the panel opens.
             view.Resizing = false;
-            Place(panel, view, want, want);
+            Place(panel, view, want, view.Envelope);
             return false;
         }
         Place(panel, view, size, view.Envelope);
@@ -1126,6 +1131,7 @@ internal sealed class App : IDisposable
         view.SizeW.Snap(size.X);
         view.SizeH.Snap(size.Y);
         view.Resizing = false;
+        view.Envelope = size;
         Place(panel, view, size, size);
     }
 
