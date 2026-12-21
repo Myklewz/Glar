@@ -119,8 +119,7 @@ internal sealed class ControlView : PopupView
         Ui.Capsule(dc, VolumeRect, S.Muted ? 0 : S.Volume, S.VolumeGlyph, S.Muted ? "—" : $"{(int)Math.Round(S.Volume * 100)}",
             Hover(VolumeRect) || _drag == "vol", S.Muted);
         // Devices, microphone and what's playing: the full sound panel.
-        Ui.Raised(dc, SoundMore, CapH / 2, 1f, Hover(SoundMore), _pressed == "sound");
-        dc.Glyph("\uE76C", SoundMore, 12, dc.InkColor(0.9f));
+        Ui.LightButton(dc, SoundMore, "\uE76C", 13, Hover(SoundMore), _pressed == "sound");
     }
 
     private string? Hit(Vector2 p)

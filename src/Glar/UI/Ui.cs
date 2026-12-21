@@ -327,6 +327,20 @@ internal static class Ui
         return icon;
     }
 
+    /// <summary>
+    /// A round button made of the same bright glass as a slider's fill, with a dark glyph,
+    /// so it reads on any background.
+    /// </summary>
+    public static void LightButton(DrawContext dc, RectF r, string glyph, float glyphSize, bool hover, bool pressed)
+    {
+        float rad = MathF.Min(r.W, r.H) / 2;
+        dc.Bump(r.Inflate(-2), rad - 2, pressed ? 0.4f : hover ? 1.2f : 0.9f, White, 0.8f);
+        float a = pressed ? 0.7f : hover ? 0.95f : 0.85f;
+        dc.FillRoundGradient(r, rad, (0, new Color4(1, 1, 1, a)), (1, new Color4(0.88f, 0.90f, 0.95f, a * 0.9f)));
+        dc.StrokeRoundGradient(r.Inflate(-0.5f), rad - 0.5f, 1f, (0, WithAlpha(White, 1)), (1, new Color4(0, 0, 0, 0.10f)));
+        dc.Glyph(glyph, r, glyphSize, new Color4(0.08f, 0.10f, 0.16f, 0.85f));
+    }
+
     /// <summary>A rounded button with a glyph and/or text.</summary>
     public static void Button(DrawContext dc, RectF r, string? glyph, string? text, bool hover, bool accent = false, float radius = 10)
     {
