@@ -550,15 +550,22 @@ internal sealed class PreviewView : PopupView
     private string? _pressedButton;
     private int _progressPx = -1;
 
+    private float RowW => Math.Max(1, PerRow) * CardW + (Math.Max(1, PerRow) - 1) * Gap;
+
+    // With a now-playing strip the panel is at least wide enough for the track and artist.
     public override Vector2 Measure() =>
-        new(Math.Max(1, PerRow) * CardW + (Math.Max(1, PerRow) - 1) * Gap + 2 * Pad,
+        new(Math.Max(RowW, Media is null ? 0 : 340) + 2 * Pad,
             Top + Math.Max(1, RowsCount) * CardH + (Math.Max(1, RowsCount) - 1) * Gap + 2 * Pad);
 
     private RectF Card(int i)
     {
         int row = i / Math.Max(1, PerRow), col = i % Math.Max(1, PerRow);
-        return new RectF(G.X + Pad + col * (CardW + Gap), G.Y + Pad + Top + row * (CardH + Gap), CardW, CardH);
+        float x0 = G.X + (G.W - RowW) / 2;
+        return new RectF(x0 + col * (CardW + Gap), G.Y + Pad + Top + row * (CardH + Gap), CardW, CardH);
     }
+
+    /// <summary>The kept picture of a minimised window, where Windows has no live preview.</summary>
+    private static IconImage? Still(TrackedWindow w) => Native.IsIconic(w.Handle) ? App.Engine.GeniePreview(w.Handle, 440) : null;
 
     private RectF MediaRect => new(G.X + Pad, G.Y + Pad, G.W - 2 * Pad, MediaH);
     private RectF NextRect => new(MediaRect.Right - 44, MediaRect.Y + 18, 36, 36);
@@ -661,8 +668,9 @@ internal sealed class PreviewView : PopupView
         float s = Panel.Scale;
         for (int i = 0; i < _cards.Count; i++)
         {
-            var (_, thumb) = _cards[i];
+            var (win, thumb) = _cards[i];
             if (thumb == 0) continue;
+            bool still = Still(win) is not null;
             var area = Card(i);
             var dest = new RectF(area.X + 8, area.Y + 38, area.W - 16, ThumbH);
             if (Native.DwmQueryThumbnailSourceSize(thumb, out var src) == 0 && src.cx > 0 && src.cy > 0)
@@ -676,7 +684,7 @@ internal sealed class PreviewView : PopupView
                 dwFlags = Native.DWM_TNP_RECTDESTINATION | Native.DWM_TNP_VISIBLE | Native.DWM_TNP_OPACITY | Native.DWM_TNP_SOURCECLIENTAREAONLY,
                 rcDestination = new Native.RECT((int)(dest.X * s), (int)(dest.Y * s), (int)(dest.Right * s), (int)(dest.Bottom * s)),
                 opacity = 255,
-                fVisible = visible ? 1 : 0,
+                fVisible = visible && !still ? 1 : 0,
                 fSourceClientAreaOnly = 0,
             };
             Native.DwmUpdateThumbnailProperties(thumb, ref props);
@@ -710,7 +718,12 @@ internal sealed class PreviewView : PopupView
             // Under the live thumbnail, in case DWM can't draw one (minimised UWP apps, for example).
             var thumbArea = new RectF(c.X + 8, c.Y + 38, c.W - 16, ThumbH);
             dc.FillRound(thumbArea, 8, dc.InkColor(0.05f));
-            if (icon is not null) dc.Image(icon, RectF.FromCenter(thumbArea.CenterX, thumbArea.CenterY, 40, 40), 0.6f);
+            if (Still(w) is { } still)
+            {
+                float k = MathF.Min(thumbArea.W / still.Width, thumbArea.H / still.Height);
+                dc.ImageRound(still, RectF.FromCenter(thumbArea.CenterX, thumbArea.CenterY, still.Width * k, still.Height * k), 6);
+            }
+            else if (icon is not null) dc.Image(icon, RectF.FromCenter(thumbArea.CenterX, thumbArea.CenterY, 40, 40), 0.6f);
             if (hover)
             {
                 var cr = CloseRect(i);

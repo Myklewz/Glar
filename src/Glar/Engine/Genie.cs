@@ -311,9 +311,42 @@ internal sealed partial class GlassEngine
 
     public bool GenieHasSnapshot(nint hwnd) => _snaps.ContainsKey(hwnd);
 
+    private readonly Dictionary<nint, (GenieSnapshot Snap, IconImage Image)> _previews = new();
+
+    /// <summary>
+    /// A small picture of a minimised window, from the one kept for its genie. Windows draws
+    /// no live preview of a minimised window, so the hover preview shows this instead.
+    /// </summary>
+    public IconImage? GeniePreview(nint hwnd, int maxWidth)
+    {
+        if (!_snaps.TryGetValue(hwnd, out var snap) || snap.Pixels is null || snap.W <= 0 || snap.H <= 0) return null;
+        if (_previews.TryGetValue(hwnd, out var cached) && ReferenceEquals(cached.Snap, snap)) return cached.Image;
+        int f = Math.Max(1, (int)Math.Ceiling(snap.W / (double)maxWidth));
+        int w = Math.Max(1, snap.W / f), h = Math.Max(1, snap.H / f);
+        var px = new byte[w * h * 4];
+        var src = snap.Pixels;
+        int row = snap.W * 4, n = f * f;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int b = 0, g = 0, r = 0;
+                for (int dy = 0; dy < f; dy++)
+                {
+                    int o = (y * f + dy) * row + x * f * 4;
+                    for (int dx = 0; dx < f; dx++, o += 4) { b += src[o]; g += src[o + 1]; r += src[o + 2]; }
+                }
+                int d = (y * w + x) * 4;
+                px[d] = (byte)(b / n); px[d + 1] = (byte)(g / n); px[d + 2] = (byte)(r / n); px[d + 3] = 255;
+            }
+        var image = new IconImage(w, h, px);
+        _previews[hwnd] = (snap, image);
+        return image;
+    }
+
     /// <summary>The window came back some other way (Alt+Tab, the taskbar…): its picture is stale.</summary>
     public void GenieForget(nint hwnd)
     {
+        _previews.Remove(hwnd);
         if (_snaps.Remove(hwnd, out var s) && !IsRunning(s)) s.Dispose();
         _snapOrder.Remove(hwnd);
     }
