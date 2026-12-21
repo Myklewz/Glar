@@ -6,6 +6,13 @@
 
 A dock for Windows, made of glass that actually bends light.
 
+<a href="https://github.com/myklewz/glar/releases/latest"><img src="https://img.shields.io/github/v/release/myklewz/glar?style=flat-square&label=release&color=4d8fff" alt="Latest release"></a>
+<a href="https://github.com/myklewz/glar/releases"><img src="https://img.shields.io/github/downloads/myklewz/glar/total?style=flat-square&color=4d8fff" alt="Downloads"></a>
+<img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-4d8fff?style=flat-square" alt="Windows 10 and 11">
+<img src="https://img.shields.io/badge/languages-5-4d8fff?style=flat-square" alt="Five languages">
+
+<br><br>
+
 <a href="https://github.com/myklewz/glar/releases/latest"><b>Download</b></a>
 &nbsp;&nbsp;·&nbsp;&nbsp;
 <a href="#the-glass">How the glass works</a>
@@ -28,6 +35,19 @@ Windows slide underneath it, the rim lenses and flips what passes below, and the
 spectrum the way real glass does.
 
 Around that sits everything a taskbar should do, and a few things it never did.
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>Real refraction</b><br><sub>The live screen bent through a glass slab on the GPU, with dispersion and Fresnel reflection. Not a blur.</sub></td>
+<td width="33%" valign="top"><b>Controls made of glass</b><br><sub>Buttons and sliders rise out of the panel's own glass and bend the light at their edges.</sub></td>
+<td width="33%" valign="top"><b>Minimise into the dock</b><br><sub>Windows pour into their icon, which opens like a lid, and come back out of it.</sub></td>
+</tr>
+<tr>
+<td valign="top"><b>Control Center</b><br><sub>Wi‑Fi, Bluetooth, do not disturb, night light, brightness and volume, one click from the dock.</sub></td>
+<td valign="top"><b>A launcher that knows Windows</b><br><sub>Apps, files, maths, and settings found by what you type: <i>gpu</i>, <i>hz</i>, <i>uninstall</i>.</sub></td>
+<td valign="top"><b>Invisible to games</b><br><sub>Fullscreen means Glar is gone: no capture, no hooks, nothing for an anti-cheat to see.</sub></td>
+</tr>
+</table>
 
 <br>
 
@@ -60,6 +80,29 @@ something behind the glass or on it changes; when nothing moves, it draws nothin
 
 <br>
 
+## Controls made of glass
+
+<table>
+<tr>
+<td width="50%"><img src="docs/control-center.png" alt="Control Center: glass tiles, switches and sliders over a window and the wallpaper"></td>
+<td valign="top">
+
+Most apps draw their buttons on top of the glass. In Glar the buttons are the glass.
+
+Every panel tells the shader where its controls are, and the slab rises under each one: a rounded step with its own
+bevel, so light bends at the button's edge exactly as it does at the panel's rim, and a soft shadow falls on the glass
+around it. Switches that are on turn the glass itself into the accent colour. Text fields and slider tracks do the
+opposite and sink in.
+
+<img src="docs/controls.png" alt="Close-up: a switch and a tile raised out of the glass, with the window behind bent along their edges">
+<sub>Up close: the window behind bends along the edge of each tile and switch.</sub>
+
+</td>
+</tr>
+</table>
+
+<br>
+
 ## Minimise
 
 <img src="docs/genie.png" alt="A window pouring into its dock icon, in four steps" width="100%">
@@ -75,10 +118,12 @@ in between.
 
 <p align="center"><img src="docs/dock.png" alt="The dock" width="78%"></p>
 
-- Pinned and running apps, a launcher button, background apps, keyboard layout, and the clock,
-  with a sliver at the end that shows the desktop.
-- Network, volume and battery sit together as one button that opens Control Center: Wi‑Fi, Bluetooth,
+- Pinned and running apps, a launcher button, background apps, keyboard layout and the clock, with a sliver at the
+  end that shows the desktop.
+- Network, volume and battery sit together as one button that opens **Control Center**: Wi‑Fi, Bluetooth,
   do not disturb, night light, brightness and volume, with arrows into the Wi‑Fi list and the sound panel.
+- Switching keyboard layout, turning a switch on or off, changing the audio device or ejecting a drive shows a short
+  confirmation in the glass above the dock.
 - The Recycle Bin can be added in settings: drop files on it to delete them; right-click it to empty it.
 - Icons magnify in a wave under the pointer. A dot marks a running app, a bar the active one.
 - Rest on an app to see live previews of its windows. Scroll over it to flip between them.
@@ -99,13 +144,12 @@ and the DirectX diagnostic tool; "hz" the refresh rate; "uninstall" Installed ap
 
 ## Panels
 
-Volume, network, calendar, background apps and settings all open as glass panels in the same material as the dock,
-built from the same tiles, cards and controls.
+Every panel is the same glass as the dock, and glides to its new size when a list opens or closes.
 
+- **Control Center:** Wi‑Fi, Bluetooth, do not disturb and night light as tiles, screen brightness and volume.
 - **Sound:** volume, the output device and the microphone (mute it, or pick another), and the song playing, with a
   position you can drag.
-- **Network:** Wi‑Fi, Bluetooth, night light and do not disturb toggles, screen brightness, nearby Wi‑Fi networks to
-  join (with a password field) and your paired Bluetooth devices.
+- **Wi‑Fi and Bluetooth:** nearby networks to join, with a password field, and your paired devices.
 - **Calendar:** the month, and your next appointments where Windows shares them.
 - **Background apps:** tray apps, and USB drives with an Eject button.
 
@@ -143,7 +187,9 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 
 ## Settings
 
-Right-click the dock and choose *Settings*. Everything is stored in `%APPDATA%\Glar`. The file `glass.json` there
+Right-click the dock and choose *Settings*. Among the switches there: the Recycle Bin on the dock, the minimise
+animation, and *Run as administrator*, which starts Glar elevated at sign-in so it can also restore windows that run
+as administrator (Windows doesn't let a normal app touch those). Everything is stored in `%APPDATA%\Glar`. The file `glass.json` there
 describes the glass itself and is reloaded the moment it changes, so the look can be tuned live:
 
 <details>
