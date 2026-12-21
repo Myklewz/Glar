@@ -128,15 +128,19 @@ internal sealed class LauncherView : PopupView
         {
             list.Add(new SearchResult(ResultKind.Window, string.IsNullOrWhiteSpace(w.Title) ? w.App.Name : w.Title, L.T("kind.window", w.App.Name), App: w.App, Window: w));
         }
+        // Settings pages and Windows tools, by name or by what people type ("gpu", "hz").
+        // A tool that is also a Start menu app (listed above) isn't shown twice.
+        var shown = new HashSet<string>(list.Select(r => Ui.Fold(r.Title)));
         var pages = SettingsCatalog.Pages
             .Select(pg => (P: pg, Score: Math.Max(Score(Ui.Fold(SettingsCatalog.Name(pg)), q),
-                Math.Max(Score(Ui.Fold(pg.En), q) - 5, KeywordScore(pg.Keywords, q)))))
-            .Where(x => x.Score > 0)
+                Math.Max(Score(Ui.Fold(pg.En), q) - 5, KeywordScore(pg, q)))))
+            .Where(x => x.Score > 0 && !shown.Contains(Ui.Fold(SettingsCatalog.Name(x.P))))
             .OrderByDescending(x => x.Score)
-            .Take(4);
+            .ThenBy(x => x.P.IsTool)
+            .Take(5);
         foreach (var (pg, _) in pages)
         {
-            list.Add(new SearchResult(ResultKind.Setting, SettingsCatalog.Name(pg), L.T("kind.setting"), Uri: pg.Uri));
+            list.Add(new SearchResult(ResultKind.Setting, SettingsCatalog.Name(pg), L.T(pg.IsTool ? "kind.tool" : "kind.setting"), Uri: pg.Uri));
         }
         if (q.Length >= 2)
         {
@@ -154,10 +158,26 @@ internal sealed class LauncherView : PopupView
         _list = list;
     }
 
-    private static int KeywordScore(string keywords, string q)
+    private static readonly Dictionary<SettingsCatalog.Page, string[]> _words = new();
+
+    /// <summary>
+    /// Matches what someone types against a page's search words (in every language): each
+    /// word of the query has to start one of them ("graph card" finds Graphics). Two-letter
+    /// words count only when they match a whole word ("ip").
+    /// </summary>
+    private static int KeywordScore(SettingsCatalog.Page page, string q)
     {
-        if (q.Length < 3 || keywords.Length == 0) return 0;
-        return Ui.Fold(keywords).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(k => k.StartsWith(q, StringComparison.Ordinal)) ? 50 : 0;
+        if (q.Length < 2) return 0;
+        if (!_words.TryGetValue(page, out var words))
+        {
+            string text = string.Join(' ', page.Keywords, page.En, page.Fr, page.Es, page.Pt, page.De);
+            words = Ui.Fold(text).Split(new[] { ' ', '-', '(', ')', '&', ',' }, StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+            _words[page] = words;
+        }
+        var parts = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool all = parts.All(p => words.Any(w => p.Length >= 3 ? w.StartsWith(p, StringComparison.Ordinal) : w == p));
+        if (!all) return 0;
+        return parts.Any(p => words.Contains(p)) ? 55 : 50;
     }
 
     private static string ShortFolder(string path)

@@ -93,7 +93,9 @@ in between.
 
 The Windows key opens it, reliably, without Start appearing, and with every other Windows shortcut left working.
 It shows all your apps; typing turns it into a single ranked list of apps (by name, word or initials), open
-windows, Windows settings pages, recent and personal files, a calculator answer and a web search.
+windows, Windows settings pages and tools, recent and personal files, a calculator answer and a web search.
+Settings are found by what you type, the way Windows search finds them: "gpu" brings up Graphics, Device Manager
+and the DirectX diagnostic tool; "hz" the refresh rate; "uninstall" Installed apps.
 
 ## Panels
 
