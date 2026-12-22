@@ -1,0 +1,29 @@
+name: Try it
+
+# Starts Glar on a real Windows desktop, uses it, and keeps screenshots and the log.
+on:
+  push:
+    branches: [dev]
+    paths: ["src/**", "tools/try.ps1", ".github/workflows/try.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet build src/Glar/Glar.csproj -c Release -o out
+      - run: ./tools/try.ps1 -Exe out/Glar.exe
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: try
+          path: try-out

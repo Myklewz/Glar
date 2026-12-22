@@ -951,6 +951,10 @@ internal sealed class DockView : PanelView, IDropHandler
     }
 
     /// <summary>The screen rectangle (physical px) of the app's icon, for the minimise animation.</summary>
+    /// <summary>Where each item is on screen (its middle), for tools/try.ps1.</summary>
+    public IEnumerable<string> Trace() => _items.Where(i => !i.Removing).Select(i =>
+        $"{i.Kind}\t{i.App?.Name ?? i.Key}\t{Panel.Bounds.Left + (int)(i.CenterX * Panel.Scale)}\t{Panel.Bounds.Top + (int)(Panel.Glass.CenterY * Panel.Scale)}");
+
     public bool IconScreenRect(AppEntry app, out Native.RECT rect)
     {
         rect = default;
@@ -1027,7 +1031,9 @@ internal sealed class DockView : PanelView, IDropHandler
         else if (wins.Count == 1)
         {
             var w = wins[0];
-            if (w.Handle == App.Windows.Foreground && !Native.IsIconic(w.Handle)) App.MinimizeWindow(w);
+            bool active = App.Windows.IsActive(w), iconic = Native.IsIconic(w.Handle);
+            Log.Write($"Click on {it.App!.Name}: {(iconic ? "minimised, restoring" : active ? "in front, minimising" : "behind, bringing forward")}");
+            if (active && !iconic) App.MinimizeWindow(w);
             else Bring(w);
         }
     }

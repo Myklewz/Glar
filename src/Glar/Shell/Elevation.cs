@@ -45,7 +45,9 @@ internal static class Elevation
     public static bool CreateTask()
     {
         if (Environment.ProcessPath is not { } exe) return false;
-        string user = $"{Environment.UserDomainName}\\{Environment.UserName}";
+        // The account's SID: names of Microsoft and work accounts don't always resolve.
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        string user = identity.User?.Value ?? $"{Environment.UserDomainName}\\{Environment.UserName}";
         string xml = $"""
             <?xml version="1.0" encoding="UTF-16"?>
             <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -85,6 +87,29 @@ internal static class Elevation
         }
     }
 
+    /// <summary>
+    /// Starts Glar through its sign-in task, which gives it administrator rights without a
+    /// prompt. Only if the task starts this very program.
+    /// </summary>
+    public static bool StartTask()
+    {
+        if (Environment.ProcessPath is not { } exe) return false;
+        return Schtasks($"/Query /TN \"{TaskName}\" /XML", log: false, mustContain: SecurityElement.Escape(exe))
+            && Schtasks($"/Run /TN \"{TaskName}\"");
+    }
+
+    /// <summary>
+    /// "Run as administrator" is on, but this copy was started the ordinary way (a double
+    /// click): hand over to an elevated one. True if this one should exit.
+    /// </summary>
+    public static bool HandOver()
+    {
+        if (IsSelfElevated || !AppSettings.Load().RunAsAdmin) return false;
+        if (StartTask() || RelaunchElevated()) return true;
+        Log.Write("Administrator rights were declined: running without them");
+        return false;
+    }
+
     public static bool TaskExists() => Schtasks($"/Query /TN \"{TaskName}\"", log: false);
 
     public static void DeleteTask()
@@ -104,7 +129,7 @@ internal static class Elevation
         foreach (var m in messages) ChangeWindowMessageFilterEx(hwnd, m, 1 /* MSGFLT_ALLOW */, 0);
     }
 
-    private static bool Schtasks(string args, bool log = true)
+    private static bool Schtasks(string args, bool log = true, string? mustContain = null)
     {
         try
         {
@@ -116,11 +141,11 @@ internal static class Elevation
                 RedirectStandardError = true,
             };
             using var p = Process.Start(psi)!;
-            string err = p.StandardError.ReadToEnd();
-            p.StandardOutput.ReadToEnd();
+            var errors = p.StandardError.ReadToEndAsync();
+            string output = p.StandardOutput.ReadToEnd(), err = errors.Result;
             p.WaitForExit(10000);
             if (p.ExitCode != 0 && log) Log.Write($"schtasks {args.Split(' ')[0]} failed: {err.Trim()}");
-            return p.ExitCode == 0;
+            return p.ExitCode == 0 && (mustContain is null || output.Contains(mustContain, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex)
         {

@@ -1347,7 +1347,7 @@ internal sealed class SettingsView : PopupView
         "living" => App.Settings.LivingGlass,
         "genie" => App.Settings.GenieMinimize,
         "bin" => App.Settings.RecycleBinOnDock,
-        "admin" => App.Settings.RunAsAdmin,
+        "admin" => App.RunsAsAdmin,
         _ => false,
     };
 
@@ -1579,7 +1579,7 @@ internal sealed class SettingsView : PopupView
             case "living": s.LivingGlass = !s.LivingGlass; App.MarkAllDirty(); break;
             case "genie": s.GenieMinimize = !s.GenieMinimize; break;
             case "bin": s.RecycleBinOnDock = !s.RecycleBinOnDock; App.RelayoutDock(); break;
-            case "admin": App.SetRunAsAdmin(!s.RunAsAdmin); return;
+            case "admin": App.SetRunAsAdmin(!App.RunsAsAdmin); return;
             case "updates":
                 if (Updater.State == Updater.UpdateState.Ready) App.RestartToUpdate();
                 else Updater.CheckAsync();

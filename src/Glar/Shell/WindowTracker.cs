@@ -52,8 +52,19 @@ internal sealed class TrackedWindow
 
     public void Minimize()
     {
-        _restore++;
+        int attempt = ++_restore;
         Native.ShowWindow(Handle, Native.SW_MINIMIZE);
+        Task.Delay(250).ContinueWith(_ =>
+        {
+            if (attempt != _restore || !Native.IsWindow(Handle) || Native.IsIconic(Handle)) return;
+            // Ask the way its own minimise button does.
+            Native.PostMessageW(Handle, 0x0112 /* WM_SYSCOMMAND */, 0xF020 /* SC_MINIMIZE */, 0);
+            Thread.Sleep(250);
+            if (attempt != _restore || !Native.IsWindow(Handle) || Native.IsIconic(Handle)) return;
+            bool elevated = Native.IsElevated(ProcessId);
+            Log.Write($"Could not minimise {App.Name} ({Native.GetClassName(Handle)}, elevated: {elevated})");
+            if (elevated && !Elevation.IsSelfElevated) Glar.App.Elevated(this);
+        });
     }
     public void Close() => Native.PostMessageW(Handle, Native.WM_CLOSE, 0, 0);
 }
@@ -77,6 +88,20 @@ internal sealed class WindowTracker
 
     public List<TrackedWindow> Windows { get; private set; } = new();
     public nint Foreground { get; private set; }
+
+    private nint _lastActive; // the last foreground window that wasn't ours
+
+    /// <summary>
+    /// Is this the window in use? Asked fresh, and not fooled when one of its dialogs, or one
+    /// of Glar's own windows, holds the focus at the moment.
+    /// </summary>
+    public bool IsActive(TrackedWindow w)
+    {
+        nint fg = Native.GetForegroundWindow();
+        Native.GetWindowThreadProcessId(fg, out uint pid);
+        if (fg == 0 || pid == _ownPid) fg = _lastActive;
+        return fg == w.Handle || (fg != 0 && Native.GetAncestor(fg, 3 /* GA_ROOTOWNER */) == w.Handle);
+    }
     public int Version { get; private set; }
 
     public WindowTracker(AppCatalog catalog) => _catalog = catalog;
@@ -169,6 +194,8 @@ internal sealed class WindowTracker
         if (fg != Foreground)
         {
             Foreground = fg;
+            Native.GetWindowThreadProcessId(fg, out uint fgPid);
+            if (fg != 0 && fgPid != _ownPid) _lastActive = fg;
             if (_known.TryGetValue(fg, out var f)) f.Flashing = false;
             changed = true;
         }

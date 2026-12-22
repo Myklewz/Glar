@@ -30,6 +30,8 @@ internal static class Program
             try { System.Diagnostics.Process.GetProcessById(oldPid).WaitForExit(15000); } catch { /* already gone */ }
         }
 
+        if (Elevation.HandOver()) return 0;
+
         Mutex singleInstance;
         bool isFirst;
         try

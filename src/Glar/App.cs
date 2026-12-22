@@ -470,6 +470,7 @@ internal sealed class App : IDisposable
         }
         if (t >= _nextFileCheck)
         {
+            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _dockView.Trace());
             _nextFileCheck = t + 1000;
             ReloadFiles();
         }
@@ -488,6 +489,8 @@ internal sealed class App : IDisposable
     /// <summary>Looks for background apps whose tray icon hasn't reached us.</summary>
     public static void FindTrayApps() =>
         Current._tray?.FindMissing(Windows.Windows.Select(w => w.ExePath).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+    private static readonly bool _tracing = Environment.GetEnvironmentVariable("GLAR_TRACE") == "1";
 
     private void ReloadFiles()
     {
@@ -1564,28 +1567,42 @@ internal sealed class App : IDisposable
         Quit();
     }
 
+    /// <summary>Is Glar set to run as administrator, and does it really?</summary>
+    public static bool RunsAsAdmin => Settings.RunAsAdmin && Elevation.IsSelfElevated;
+
     /// <summary>
-    /// Turns running as administrator on or off. Turning it on from a normal Glar asks UAC
-    /// once, starts the elevated copy (which sets up the sign-in task) and closes this one.
+    /// Turns running as administrator on or off. Either way Glar restarts with the rights
+    /// asked for: up through one UAC prompt (the elevated copy sets up the sign-in task),
+    /// down with the desktop's own rights.
     /// </summary>
     public static void SetRunAsAdmin(bool on)
     {
         Settings.RunAsAdmin = on;
-        if (on && !Elevation.IsSelfElevated)
+        SaveSettings();
+        if (on == Elevation.IsSelfElevated)
         {
-            SaveSettings();
-            if (Elevation.RelaunchElevated())
-            {
-                Quit();
-                return;
-            }
+            SystemStatus.SetStartWithWindows(Settings.StartWithWindows);
+            return;
+        }
+        if (on)
+        {
+            if (Elevation.RelaunchElevated()) { Quit(); return; }
             Settings.RunAsAdmin = false;
             SaveSettings();
             Current.Toast(L.T("admin.declined"));
             return;
         }
-        SaveSettings();
-        SystemStatus.SetStartWithWindows(Settings.StartWithWindows);
+        Elevation.DeleteTask();
+        if (Environment.ProcessPath is not { } exe) return;
+        try
+        {
+            UserLaunch.Program(exe, new[] { "--wait-for", Environment.ProcessId.ToString() }, null);
+            Quit();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Could not restart without administrator rights: {ex.Message}");
+        }
     }
 
     /// <summary>Swaps in the downloaded update and restarts.</summary>
