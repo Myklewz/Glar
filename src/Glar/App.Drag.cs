@@ -17,8 +17,10 @@ internal sealed partial class App
         var a = Current;
         a.EndAppDrag(false);
         int size = (int)(52 * a.Scale);
+        // In the sizes the launcher shows them, which are loaded already.
+        IconImage? Loaded(int dip) => Icons.Get(app.IconSource, (int)(MathF.Ceiling(dip * a.Scale / 16f) * 16));
         a._appDrag = new DropPayload([], [], app);
-        a._ghost = new DragGhost(Icons.Get(app.IconSource, (int)(MathF.Ceiling(size / 16f) * 16)), size, a._settings.VisibleInCapture);
+        a._ghost = new DragGhost(Loaded(48) ?? Loaded(32), size, a._settings.VisibleInCapture);
         MoveAppDrag();
     }
 

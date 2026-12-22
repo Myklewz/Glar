@@ -507,8 +507,13 @@ internal sealed class LauncherView : PopupView
     public override void OnMouseMove(Vector2 p)
     {
         if (Vector2.DistanceSquared(p, Mouse) > 4) _keyboardNav = false;
+        if (App.DraggingApp)
+        {
+            base.OnMouseMove(new Vector2(-1000, -1000)); // nothing lights up on the way
+            App.MoveAppDrag();
+            return;
+        }
         base.OnMouseMove(p);
-        if (App.DraggingApp) { App.MoveAppDrag(); return; }
         if (!_canDrag || _pressedCell < 0 || Vector2.Distance(p, _pressPos) < 7 || Native.GetKeyState(0x01) >= 0) return;
         // Dragged: an app goes onto the dock, a file anywhere.
         int cell = _pressedCell;

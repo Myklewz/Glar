@@ -210,7 +210,7 @@ Play "crush"; Burst "c-crush" 5 200; Start-Sleep 2
 
 if ($Part -eq "apps") {
 # Search by program name, and dragging a result onto the dock
-function Type($t) { foreach ($c in $t.ToUpper().ToCharArray()) { [W]::keybd_event([byte]$c,0,0,[UIntPtr]::Zero); [W]::keybd_event([byte]$c,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 } }
+function TypeIn($t) { foreach ($c in $t.ToUpper().ToCharArray()) { [W]::keybd_event([byte]$c,0,0,[UIntPtr]::Zero); [W]::keybd_event([byte]$c,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 } }
 function Found { Get-Content "$dir\trace.txt" | Where-Object { $_ -match "^Found" } }
 function Drag($from, $to, $shot) {
   [W]::SetCursorPos($from.X, $from.Y) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 200
@@ -224,7 +224,7 @@ $pins = (Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json).Pinned; "pinn
 Check "an app dragged from the launcher is pinned" (@($pins).Count -eq 1)
 Check "the launcher stays open" ((Found).Count -gt 0)
 $before = (Get-Process cmd -ErrorAction SilentlyContinue).Count
-Type "cmd"; Start-Sleep 2; Shot "e-cmd"; Found
+TypeIn "cmd"; Start-Sleep 2; Shot "e-cmd"; Found
 Check "cmd finds Command Prompt first" ((Found)[0] -match "^Found0 Command Prompt")
 Drag (Item "^Found0") (Item "^Chevron") "e-list"
 [W]::keybd_event(27,0,0,[UIntPtr]::Zero); [W]::keybd_event(27,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2
