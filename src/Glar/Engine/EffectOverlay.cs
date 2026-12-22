@@ -203,7 +203,7 @@ internal sealed partial class GlassEngine
         if (_fxSwap is not null && (_fxSwap.Description1.Width != w || _fxSwap.Description1.Height != h)) ReleaseEffectSurface();
         if (_fxSwap is not null) return;
         // In streaming mode people watching should see it; otherwise it must stay out of our own capture.
-        Native.SetWindowDisplayAffinity(_fxWindow, StreamingMode ? 0 : Native.WDA_EXCLUDEFROMCAPTURE);
+        Native.SetWindowDisplayAffinity(_fxWindow, StreamingMode || App._tracing ? 0 : Native.WDA_EXCLUDEFROMCAPTURE);
         _fxSwap = _factory!.CreateSwapChainForComposition(_device!, new SwapChainDescription1
         {
             Width = (uint)w, Height = (uint)h, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),

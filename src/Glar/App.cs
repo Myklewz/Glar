@@ -511,7 +511,7 @@ internal sealed partial class App : IDisposable
     public static void FindTrayApps() =>
         Current._tray?.FindMissing(Windows.Windows.Select(w => w.ExePath).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
 
-    private static readonly bool _tracing = Environment.GetEnvironmentVariable("GLAR_TRACE") == "1";
+    internal static readonly bool _tracing = Environment.GetEnvironmentVariable("GLAR_TRACE") == "1";
 
     private void ReloadFiles()
     {

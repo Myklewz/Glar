@@ -118,7 +118,7 @@ in between.
 
 Ordinary things have consequences.
 
-<img src="docs/effects.png" alt="A closed window shattering, another crushed into a ball, a file in the shredder, and the desktop pulled into a black hole" width="100%">
+<img src="docs/effects.png" alt="A closed window shattering, the desktop torn into a black hole at shutdown, a frozen app turned to stone, and a deleted photo in the shredder" width="100%">
 
 | You | It |
 | --- | --- |

@@ -152,6 +152,20 @@ Check "the bin got the file" (-not (Test-Path "$env:USERPROFILE\Desktop\try.txt"
 Play "crush"; Burst "a-crush" 6 170; Start-Sleep 2
 Check "force quit ends it" (-not [W]::IsWindow($h2))
 
+# The same with the live picture of the desktop, as it is without screen recording
+(Get-Content "$dir\settings.json" -Raw) -replace '"VisibleInCapture":\s*true', '"VisibleInCapture": false' | Set-Content "$dir\settings.json"; Start-Sleep 4
+$cm = Start-Process charmap -PassThru; Start-Sleep 3; $cm.Refresh(); $h3 = $cm.MainWindowHandle
+[W]::SetForegroundWindow($h3) | Out-Null; Start-Sleep 1; $a = Rect $h3
+[W]::Click($a.Rt - 30, $a.T + 14); Burst "c-shatter" 5 90; Start-Sleep 2
+[W]::Keys(0x11, 0x12, 0x5A); Burst "c-undo" 5 150; Start-Sleep 3
+$h3 = [W]::GetForegroundWindow(); $c = Rect $h3
+Check "live: undo puts it back" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]::Abs($a.T - $c.T) -lt 12))
+"x" | Set-Content "$env:USERPROFILE\Desktop\try.txt"
+Play "swallow"; Start-Sleep -Milliseconds 350; Burst "c-hole" 5 200; Start-Sleep 2
+Play "shutdown"; Burst "c-shutdown" 8 350; Start-Sleep 3
+Play "crush"; Burst "c-crush" 5 200; Start-Sleep 2
+Check "no effect failed" (-not (Select-String -Path "$dir\log.txt" -Pattern "Effects failed|could not start|Effects:|Screen picture" -Quiet))
+
 schtasks /Query /TN Glar /FO LIST | Out-Host
 Check "sign-in task" ($LASTEXITCODE -eq 0)
 Check "still runs" (-not $p.HasExited)
