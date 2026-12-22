@@ -219,12 +219,13 @@ internal sealed partial class SystemStatus
     }
 
     /// <summary>Empties the bin (Windows asks first).</summary>
-    public void EmptyBin()
+    public void EmptyBin(Action? emptied = null)
     {
         Task.Run(() =>
         {
-            SHEmptyRecycleBinW(0, null, 0);
+            int hr = SHEmptyRecycleBinW(0, null, 4 /* no sound: ours goes with it */);
             PollBin();
+            if (hr == 0 && BinItems == 0 && emptied is not null) App.Post(emptied);
         });
     }
 

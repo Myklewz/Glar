@@ -24,6 +24,7 @@ internal sealed class InputHooks : IDisposable
     public const uint WM_HOOK_MOUSEUP = Native.WM_APP + 27;
     /// <summary>Win+1…9, 0: wParam is the slot (0-based).</summary>
     public const uint WM_HOOK_WINNUM = Native.WM_APP + 22;
+    public const uint WM_HOOK_ALTF4 = Native.WM_APP + 28;
     private const ushort MaskKey = 0xE8;
 
     private readonly nint _target;
@@ -114,6 +115,7 @@ internal sealed class InputHooks : IDisposable
 
             if (!injected)
             {
+                if (down && k.vkCode == 0x73 /* F4 */ && Native.GetAsyncKeyState(Native.VK_MENU) < 0) Native.PostMessageW(_target, WM_HOOK_ALTF4, 0, 0);
                 if (isWin && down)
                 {
                     if (!_winDown) { _winDown = true; _otherKey = false; }

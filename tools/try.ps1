@@ -16,6 +16,16 @@ public static class W {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
   public static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassNameW(h, s, 200); return s.ToString(); }
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  public static void Keys(params byte[] ks) { foreach (var k in ks) { keybd_event(k,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(40); } for (int i = ks.Length-1; i >= 0; i--) keybd_event(ks[i],0,2,UIntPtr.Zero); }
+  public static void Fling(int x, int y, int dx, int dy, int steps) {
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(200); mouse_event(2,0,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(80);
+    for (int i = 1; i <= steps; i++) { mouse_event(0x8001 , (uint)((x + dx*i/steps) * 65536 / W0 + 1), (uint)((y + dy*i/steps) * 65536 / H0 + 1), 0, UIntPtr.Zero); System.Threading.Thread.Sleep(12); }
+    mouse_event(4,0,0,0,UIntPtr.Zero); }
+  public static int W0 = 1024, H0 = 768;
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(250); mouse_event(1,1,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(150);
     mouse_event(2,0,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4,0,0,0,UIntPtr.Zero); }
 }
@@ -29,6 +39,9 @@ function Shot($name) {
   try { $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size) } catch { "shot: $_" }
   $bmp.Save("$out\$name.png"); $g.Dispose(); $bmp.Dispose()
 }
+function Burst($name, $n, $ms) { for ($k = 1; $k -le $n; $k++) { Shot "$name-$k"; Start-Sleep -Milliseconds $ms } }
+function Rect($h) { $r = New-Object W+R; [W]::GetWindowRect($h, [ref]$r) | Out-Null; $r }
+function Play($what) { Start-Process (Resolve-Path $Exe) -ArgumentList "--play", $what -Wait }
 function Check($what, $ok) { if ($ok) { "PASS  $what" } else { "FAIL  $what"; $script:failed += $what } }
 function Item($name) {
   $l = Get-Content "$dir\trace.txt" | Where-Object { $_ -match $name } | Select-Object -First 1
@@ -64,6 +77,43 @@ if ($i) {
   }
   Shot "3-restored"
 } else { Check "the app is on the dock" $false }
+
+# Throwing a window
+[W]::W0 = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width; [W]::H0 = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
+[W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+$a = Rect $h
+[W]::Fling($a.L + 150, $a.T + 14, 170, 30, 7); $b = Rect $h
+Burst "4-throw" 4 60
+Start-Sleep 2; $c = Rect $h
+"thrown: $($a.L),$($a.T) let go at $($b.L),$($b.T) came to rest at $($c.L),$($c.T)"
+Check "a thrown window keeps going" ([Math]::Abs($c.L - $b.L) + [Math]::Abs($c.T - $b.T) -gt 40)
+
+# Closing it, and undoing that
+[W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+$a = Rect $h
+[W]::Click($a.Rt - 30, $a.T + 14); Burst "5-shatter" 6 90
+Start-Sleep 2
+Check "it closed" (-not [W]::IsWindow($h))
+[W]::Keys(0x11, 0x12, 0x5A); Burst "6-undo" 7 120
+Start-Sleep 3; Shot "6-undone"
+$again = Get-Process charmap -ErrorAction SilentlyContinue
+Check "undo opens it again" ($null -ne $again)
+if ($again) { $c = Rect $again.MainWindowHandle; "was at $($a.L),$($a.T), is at $($c.L),$($c.T)"; Check "in the same place" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]::Abs($a.T - $c.T) -lt 12)) }
+
+# An app that stops answering
+$hang = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', 'Add-Type -A System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = \"Stuck\"; $f.Width = 520; $f.Height = 360; $f.StartPosition = \"CenterScreen\"; $l = New-Object Windows.Forms.Label; $l.Text = \"This app is about to hang\"; $l.AutoSize = $true; $l.Font = New-Object Drawing.Font(\"Segoe UI\", 20); $l.Top = 100; $l.Left = 60; $f.Controls.Add($l); $f.Add_Shown({ $f.Activate(); $t = New-Object Windows.Forms.Timer; $t.Interval = 1500; $t.Add_Tick({ $t.Stop(); Start-Sleep 16 }); $t.Start() }); [Windows.Forms.Application]::Run($f)'
+Start-Sleep 12; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
+Start-Sleep 5; Burst "7-wakes" 4 120
+Stop-Process -Id $hang.Id -Force -ErrorAction SilentlyContinue
+
+# Deleting a file
+"hello" | Set-Content "$env:USERPROFILE\Desktop\letter.txt"
+Add-Type -AssemblyName Microsoft.VisualBasic
+[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$env:USERPROFILE\Desktop\letter.txt", "OnlyErrorDialogs", "SendToRecycleBin")
+Start-Sleep -Milliseconds 900; Burst "8-shredder" 4 250
+
+Play "panel"; Start-Sleep 2; Shot "9-panel"; [W]::Click(5, 400); Start-Sleep 1
+foreach ($e in "lockdown", "shutdown") { Play $e; Start-Sleep -Milliseconds 900; Shot "9-$e"; Start-Sleep 7 }
 
 schtasks /Query /TN Glar /FO LIST | Out-Host
 Check "sign-in task" ($LASTEXITCODE -eq 0)

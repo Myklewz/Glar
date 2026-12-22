@@ -14,10 +14,10 @@ internal sealed class BlackHole(Vector2 middle, IReadOnlyList<(EffectPicture Pic
     public override void Draw(EffectRenderer r)
     {
         float s = r.Scale, t = Time;
-        float open = Out(t / 0.32f), shut = Step(1.32f, 1.62f, t);
+        float open = Out(t / 0.32f), shut = Step(1.30f, 1.60f, t);
         float feed = MathF.Exp(-MathF.Pow((t - 1.02f) * 7, 2)); // it swells as it swallows
-        float radius = (30 * open + 9 * feed) * (1 - shut) * s;
-        float reach = 330 * s * open * (1 - 0.6f * shut);
+        float radius = (44 * open + 13 * feed) * (1 - shut) * s;
+        float reach = 480 * s * open * (1 - 0.6f * shut);
         float strength = open * (1 - shut * shut);
         if (radius > 0.3f)
             r.Quad("PSHole", middle.X - reach, middle.Y - reach, middle.X + reach, middle.Y + reach, null, t,
@@ -52,10 +52,10 @@ internal sealed class BlackHole(Vector2 middle, IReadOnlyList<(EffectPicture Pic
                 at = c + (at - c) * (1 + 0.05f * MathF.Sin(t * 26) * Step(0.1f, 0.35f, t) * (1 - Step(0.35f, 0.5f, t)));
                 var d = at - middle;
                 float dist = d.Length();
-                float start = 0.36f + 0.24f * dist / far, k = Math.Clamp((t - start) / 0.50f, 0, 1);
+                float start = 0.26f + 0.30f * dist / far, k = Math.Clamp((t - start) / 0.62f, 0, 1);
                 float fall = k * k * (0.35f + 0.65f * k);
                 float nr = dist * (1 - fall) + radius * 0.15f * fall;
-                float ang = MathF.Atan2(d.Y, d.X) + fall * fall * 4.2f;
+                float ang = MathF.Atan2(d.Y, d.X) + fall * fall * 5.0f;
                 p[x, y] = middle + new Vector2(MathF.Cos(ang), MathF.Sin(ang)) * nr;
                 gone[x, y] = Math.Clamp((nr - radius * 0.75f) / (radius * 0.55f + 1), 0, 1);
             }
@@ -81,7 +81,9 @@ internal sealed class BlackHole(Vector2 middle, IReadOnlyList<(EffectPicture Pic
 /// <summary>Shutting down: a hole opens in the middle of the screen and takes everything, the wallpaper last.</summary>
 internal sealed class Drain : Effect
 {
-    public override float Length => 3.5f;
+    /// <summary>Stay dark afterwards: the PC is about to switch off.</summary>
+    public bool Hold;
+    public override float Length => Hold ? 14 : 3.5f;
     public override string[] Shaders => ["PSDrain"];
 
     public override void Draw(EffectRenderer r)
@@ -117,7 +119,7 @@ internal sealed class Lockdown : Effect
         float gap = after < 0 ? (1 - k * k * k) * r.Width : 9 * s * MathF.Abs(MathF.Sin(after * 26)) * MathF.Exp(-after * 13);
         float blow = after < 0 ? 0 : MathF.Exp(-after * 7);
         float run = after < 0 ? 0 : Out(after / 0.35f);
-        float bolts = Step(0.62f, 0.95f, t);
+        float bolts = Step(0.60f, 1.35f, t);
         r.Quad("PSSlabs", 0, 0, r.Width, r.Height, null, t, new Vector4(gap, blow, run, bolts));
         if (after < 0) return;
         if (_sparks is null)

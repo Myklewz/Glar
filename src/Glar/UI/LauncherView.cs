@@ -667,12 +667,12 @@ internal sealed class LauncherView : PopupView
     {
         var items = new List<MenuItem>
         {
-            new(L.T("lock"), Glyphs.Lock, () => { App.ClosePopups(); SystemStatus.Lock(); }),
+            new(L.T("lock"), Glyphs.Lock, () => App.PowerOff(App.Power.Lock)),
             new(L.T("sleep"), Glyphs.Sleep, () => { App.ClosePopups(); SystemStatus.Sleep(); }),
             new(L.T("sign.out"), Glyphs.SignOut, () => { App.ClosePopups(); SystemStatus.SignOut(); }),
             MenuItem.Sep,
-            new(L.T("restart"), Glyphs.Restart, () => { App.ClosePopups(); SystemStatus.Restart(); }),
-            new(L.T("shut.down"), Glyphs.Power, () => { App.ClosePopups(); SystemStatus.ShutDown(); }, Danger: true),
+            new(L.T("restart"), Glyphs.Restart, () => App.PowerOff(App.Power.Restart)),
+            new(L.T("shut.down"), Glyphs.Power, () => App.PowerOff(App.Power.ShutDown), Danger: true),
         };
         var pr = PowerRect;
         App.ShowMenuAt(items, Panel.ToScreen(new Vector2(pr.X, pr.Y)));

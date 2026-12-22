@@ -178,9 +178,11 @@ internal sealed class Petrify(EffectPicture picture, RectF at, Vector2 from) : E
     /// <summary>For the pictures: ends by itself after a while.</summary>
     public float DemoEnd = -1;
 
+    /// <summary>Taken away without a sound (the window went behind another).</summary>
+    public bool Cancelled;
     public bool Ending => _end != End.None;
     public void Finish(End how) { if (_end == End.None) { _end = how; _endAt = Time; } }
-    public override float Length => _end != End.None ? _endAt + 1.9f : DemoEnd > 0 ? DemoEnd + 1.9f : float.MaxValue;
+    public override float Length => Cancelled ? 0 : _end != End.None ? _endAt + 1.9f : DemoEnd > 0 ? DemoEnd + 1.9f : float.MaxValue;
     public override string[] Shaders => ["PSStone", "PSShard", "PSShadow", "PSPuff"];
     public override void Dispose() => picture.Dispose();
 
@@ -252,7 +254,9 @@ internal sealed class Dust : Effect
 {
     private readonly EffectPicture _pic;
     private readonly RectF _at;
-    private const int N = 52;
+    private const int N = 56;
+    private const float Rise = 0.55f; // it is lifted out and grows first, so there is something to see
+    private readonly float _grow = 3.2f;
     private readonly (float Start, float Lift, float Drift, float Phase, float Size)[,] _g = new (float, float, float, float, float)[N, N];
     public Dust(EffectPicture picture, RectF at)
     {
@@ -262,24 +266,25 @@ internal sealed class Dust : Effect
             for (int y = 0; y < N; y++)
             {
                 float edge = 0.5f * MathF.Sin(y * 0.33f) + 0.5f * MathF.Sin(y * 0.13f + 2);
-                _g[x, y] = (0.12f + 1.05f * (0.78f * x / N + 0.16f * (1 - (float)y / N)) + 0.06f * edge + Fx.Rand(rnd, 0, 0.12f),
+                _g[x, y] = (Rise + 0.22f + 1.05f * (0.78f * x / N + 0.16f * (1 - (float)y / N)) + 0.06f * edge + Fx.Rand(rnd, 0, 0.12f),
                     Fx.Rand(rnd, 0.5f, 1.3f), Fx.Rand(rnd, 0.6f, 1.5f), Fx.Rand(rnd, 0, 6.28f), Fx.Rand(rnd, 0.5f, 1.25f));
             }
     }
-    public override float Length => 2.9f;
+    public override float Length => 3.7f;
     public override string[] Shaders => ["PSSprite"];
     public override void Dispose() => _pic.Dispose();
 
     public override void Draw(EffectRenderer r)
     {
-        float s = r.Scale, cell = _at.W / N;
+        float s = r.Scale, up = Out(Time / Rise), size = _at.W * (1 + (_grow - 1) * up), cell = size / N;
+        float left = _at.CenterX - size / 2, top = _at.CenterY - size / 2 - 118 * s * up + 3 * s * MathF.Sin(Time * 3.1f) * up;
         var v = new List<EffectVertex>(N * N * 6);
         for (int x = 0; x < N; x++)
             for (int y = 0; y < N; y++)
             {
                 var g = _g[x, y];
                 float t = Time - g.Start;
-                var p = new Vector2(_at.X + (x + 0.5f) * cell, _at.Y + (y + 0.5f) * cell);
+                var p = new Vector2(left + (x + 0.5f) * cell, top + (y + 0.5f) * cell);
                 float half = cell * 0.5f, a = 1, heat = 0;
                 if (t > 0)
                 {
@@ -317,7 +322,7 @@ internal sealed class Stamp(EffectPicture icon, RectF at) : Effect
     public override void Draw(EffectRenderer r)
     {
         float s = r.Scale, t = Time, after = t - Hit;
-        float w = at.W * 1.75f, h = 62 * s, up = at.Y + at.H + 40 * s;
+        float w = at.W * 2.5f, h = 92 * s, up = at.Y + at.H + 40 * s;
         // Down like a hammer, a short dwell, then up again unhurried.
         float down = after < 0 ? MathF.Pow(Math.Clamp(t / Hit, 0, 1), 3.2f) : 1 - Step(0.16f, 0.62f, after);
         float y = at.Y + at.H * 0.12f - up * (1 - down) + (after is > 0 and < 0.16f ? 2.2f * s * MathF.Sin(after * 160) * MathF.Exp(-after * 22) : 0);
@@ -367,8 +372,8 @@ internal sealed class Shredder(EffectPicture page, RectF at, float ground) : Eff
     // at: the page while it hangs above the slot; the slot is at its lower edge.
     private const int Strips = 13, Rows = 22;
     private const float Feed0 = 0.38f, Feed = 1.15f;
-    public override float Length => 3.0f;
-    public override string[] Shaders => ["PSMetal", "PSSprite", "PSShadow"];
+    public override float Length => 2.5f;
+    public override string[] Shaders => ["PSMetal", "PSSprite"];
     public override void Dispose() => page.Dispose();
 
     public override void Draw(EffectRenderer r)
@@ -440,8 +445,8 @@ internal sealed class Shredder(EffectPicture page, RectF at, float ground) : Eff
 internal sealed class Compactor(Vector2 middle, RectF floor, float right) : Effect
 {
     private const float Shut = 0.95f, Open = 1.18f;
-    public override float Length => 3.4f;
-    public override string[] Shaders => ["PSMetal", "PSScrap", "PSPuff", "PSShadow", "PSGlow"];
+    public override float Length => 2.75f;
+    public override string[] Shaders => ["PSMetal", "PSScrap", "PSPuff"];
     private readonly (Vector2 P, float Turn, float Size, float Seed)[] _scraps = Enumerable.Range(0, 46).Select(i =>
     {
         var rnd = new Random(i * 77 + 5);

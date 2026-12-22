@@ -13,7 +13,7 @@ namespace Glar;
 /// animating it paces itself to the display with DwmFlush; otherwise it sleeps
 /// until there is input or 16 ms have passed.
 /// </summary>
-internal sealed class App : IDisposable
+internal sealed partial class App : IDisposable
 {
     public static App Current { get; private set; } = null!;
 
@@ -44,7 +44,7 @@ internal sealed class App : IDisposable
     private GlassPanel _dock = null!;
     private DockView _dockView = null!;
     private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
-        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!, _control = null!, _osd = null!;
+        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!, _control = null!, _osd = null!, _effectsPanel = null!;
     private long _osdHideAt;
     private readonly List<GlassPanel> _stack = new(); // open popups, bottom to top
 
@@ -57,7 +57,7 @@ internal sealed class App : IDisposable
     // Main window & messages
     private nint _hwnd;
     private Native.WndProc? _wndProc;
-    private uint _shellHookMsg, _taskbarCreatedMsg;
+    private uint _shellHookMsg, _taskbarCreatedMsg, _playMsg;
     private const uint WM_CATALOG_LOADED = Native.WM_APP + 31;
     private const uint WM_WALLPAPER_LOADED = Native.WM_APP + 47;
     private volatile WallpaperImage? _loadedWallpaper;
@@ -69,6 +69,7 @@ internal sealed class App : IDisposable
     private long _previewLeaveAt;
     private const uint WM_CHECK_FOCUS = Native.WM_APP + 32;
     private const int HotkeyScreenshot = 1;
+    private const int HotkeyUndoClose = 71;
 
     // State
     private bool _running = true;
@@ -126,6 +127,16 @@ internal sealed class App : IDisposable
         _winEventProc = OnWinEvent;
         _winEventHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZESTART + 1, 0, _winEventProc, 0, 0,
             Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        StartThrowing();
+        Engine.EffectsLost = () =>
+        {
+            // The graphics were rebuilt: pictures kept for later went with them.
+            _closing.Clear();
+            _stone = null;
+            foreach (var c in _closed) { c.Picture = null; c.Flight = null; }
+        };
+        try { _recycleWatch = new RecycleWatch(p => Post(() => OnRecycled(p))); }
+        catch (Exception ex) { Log.Write($"Recycle Bin watch: {ex.Message}"); }
         if (_settings.HostTrayIcons)
         {
             try
@@ -170,12 +181,15 @@ internal sealed class App : IDisposable
         _hwnd = Native.CreateWindowExW(Native.WS_EX_TOOLWINDOW, "Glar.Main", "Glar", Native.WS_POPUP, 0, 0, 0, 0, 0, 0, wc.hInstance, 0);
         _shellHookMsg = Native.RegisterWindowMessageW("SHELLHOOK");
         _taskbarCreatedMsg = Native.RegisterWindowMessageW("TaskbarCreated");
-        Elevation.Accept(_hwnd, _shellHookMsg, _taskbarCreatedMsg);
+        _playMsg = Native.RegisterWindowMessageW("Glar.Play");
+        Elevation.Accept(_hwnd, _shellHookMsg, _taskbarCreatedMsg, _playMsg);
         Native.RegisterShellHookWindow(_hwnd);
         if (!Native.RegisterHotKey(_hwnd, HotkeyScreenshot, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 'S'))
         {
             Log.Write("Ctrl+Alt+S is taken by another app; use the dock menu for screenshots.");
         }
+        if (!Native.RegisterHotKey(_hwnd, HotkeyUndoClose, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 'Z'))
+            Log.Write("Ctrl+Alt+Z is taken by another app; use the dock menu to undo a close.");
     }
 
     private void CreatePanels()
@@ -196,6 +210,7 @@ internal sealed class App : IDisposable
         _calendar = Add(new CalendarView(), "Calendar", false);
         _control = Add(new ControlView(), "Control Center", false);
         _osd = Add(new OsdView(), "Notice", false);
+        _effectsPanel = Add(new EffectsView(), "Effects", true);
         _preview = Add(new PreviewView(), "Windows", false);
         _folderStack = Add(new StackView(), "Folder", false);
         _welcome = Add(new WelcomeView(), "Welcome", true);
@@ -345,6 +360,8 @@ internal sealed class App : IDisposable
         }
         if (screenChanged) Engine.ClearCaptureChanges();
         animating |= Engine.GenieStep(dt);
+        animating |= EffectsFrame(dt);
+        animating |= Engine.EffectStep(dt);
         Engine.Commit();
 
         return animating;
@@ -574,6 +591,7 @@ internal sealed class App : IDisposable
         _fullscreenVotes = 0;
         bool fs = raw;
         _fullscreen = fs;
+        if (fs) StopEffects();
         Log.Write(fs ? $"Fullscreen app ({_fullscreenWhy}): dock steps aside, input hooks off" : "Fullscreen app gone: dock back");
         if (fs)
         {
@@ -733,6 +751,12 @@ internal sealed class App : IDisposable
                 if (_settings.ReplaceTaskbar) TaskbarControl.Enforce();
                 return 0;
             }
+            if (msg == _playMsg && _playMsg != 0)
+            {
+                if ((int)wParam == 100) OpenEffects();
+                else if ((int)wParam >= 0 && (int)wParam < EffectList.Length) Demo(EffectList[(int)wParam].Key);
+                return 0;
+            }
             switch (msg)
             {
                 case InputHooks.WM_HOOK_WINKEY:
@@ -743,10 +767,18 @@ internal sealed class App : IDisposable
                     return 0;
                 case InputHooks.WM_HOOK_MOUSEDOWN:
                     OnGlobalMouseDown(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
-                    if ((uint)wParam == Native.WM_LBUTTONDOWN) ArmGenieAt(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
+                    if ((uint)wParam == Native.WM_LBUTTONDOWN)
+                    {
+                        ArmGenieAt(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
+                        ArmCloseAt(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
+                    }
                     return 0;
                 case InputHooks.WM_HOOK_MOUSEUP:
                     Engine.GenieReleased();
+                    CloseReleased();
+                    return 0;
+                case InputHooks.WM_HOOK_ALTF4:
+                    ArmClose(Native.GetForegroundWindow(), null, byUser: false);
                     return 0;
                 case WM_CATALOG_LOADED:
                     OnCatalogLoaded();
@@ -760,6 +792,7 @@ internal sealed class App : IDisposable
                     return 0;
                 case Native.WM_HOTKEY:
                     if ((int)wParam == HotkeyScreenshot) TakeScreenshot();
+                    else if ((int)wParam == HotkeyUndoClose && !_fullscreen) UndoClose();
                     return 0;
                 case Native.WM_DISPLAYCHANGE:
                 case Native.WM_DPICHANGED:
@@ -854,7 +887,8 @@ internal sealed class App : IDisposable
         if (idObject != 0 || hwnd == 0) return;
         try
         {
-            if (ev == Native.EVENT_SYSTEM_MINIMIZESTART) OnMinimizeStart(hwnd, time);
+            if (ev is 0x000A or 0x000B) OnMoveSize(ev == 0x000A, hwnd);
+            else if (ev == Native.EVENT_SYSTEM_MINIMIZESTART) OnMinimizeStart(hwnd, time);
             else if (hwnd != _genieRestoring) Engine.GenieForget(hwnd); // restored some other way
         }
         catch (Exception ex)
@@ -1251,6 +1285,12 @@ internal sealed class App : IDisposable
         app.Open(app._settingsPanel, Placement.AboveDock, new Native.POINT(center, 0), child: false);
     }
 
+    public static void OpenEffects()
+    {
+        var app = Current;
+        app.Open(app._effectsPanel, Placement.AboveDock, new Native.POINT((app._monitor.Left + app._monitor.Right) / 2, 0), child: false);
+    }
+
     public static void ShowPreviews(AppEntry entry, int anchorX)
     {
         var app = Current;
@@ -1440,6 +1480,7 @@ internal sealed class App : IDisposable
         Settings.Pinned.Add(app.Id);
         Current._pinsVersion++;
         SaveSettings();
+        Current.StampOn(app);
     }
 
     public static void Unpin(AppEntry app)
@@ -1620,6 +1661,9 @@ internal sealed class App : IDisposable
     private void Shutdown()
     {
         Log.Write("Shutting down");
+        StopEffects();
+        if (_moveHook != 0) Native.UnhookWinEvent(_moveHook);
+        _recycleWatch?.Dispose();
         foreach (var p in _panels) p.Hide(false);
         if (_dropTarget is not null) DropTarget.Unregister(_dock.InputHandle);
         _hooks?.Dispose();

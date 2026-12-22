@@ -83,7 +83,7 @@ float4 PSShard(V2P i) : SV_Target
         float g = dot(face, float3(0.3, 0.59, 0.11));
         float rough = Fbm(q * 2.0), grain = Hash(floor(i.uv * Screen / Scale));
         float vein = smoothstep(0.035, 0.0, abs(Fbm(q * 0.55 + 4.0) - 0.5));
-        float3 rock = (0.30 + 0.34 * g) * (0.72 + 0.5 * rough + 0.06 * grain) * float3(1.0, 0.985, 0.955);
+        float3 rock = (0.17 + 0.47 * g) * (0.84 + 0.28 * rough + 0.05 * grain) * float3(1.0, 0.985, 0.955);
         rock *= 1.0 - 0.45 * vein;
         face = lerp(face, rock, stone);
     }
@@ -175,13 +175,13 @@ float4 PSMetal(V2P i) : SV_Target
 // The pressed cube: scraps of paper and packaging squeezed flat. One face; P0.x seeds it.
 float4 PSScrap(V2P i) : SV_Target
 {
-    float2 q = i.uv * 5.0 + P0.x * 3.7;
+    float2 q = i.uv * 3.4 + P0.x * 3.7;
     float2 cell = floor(q + 0.7 * float2(Noise(q * 1.7), Noise(q * 1.7 + 5.0)));
     float h = Hash(cell);
     float3 paper = h < 0.55 ? float3(0.90, 0.89, 0.85) : h < 0.70 ? float3(0.30, 0.55, 0.95) : h < 0.82 ? float3(0.95, 0.55, 0.25) : h < 0.92 ? float3(0.35, 0.72, 0.48) : float3(0.85, 0.30, 0.42);
-    float print_ = smoothstep(0.45, 0.55, frac(q.y * 4.0)) * step(0.4, Hash(cell + 3.0)) * step(Hash(float2(floor(q.y * 4.0), cell.x)), 0.7);
+    float print_ = smoothstep(0.35, 0.65, abs(frac(q.y * 3.0) - 0.5) * 2.0) * step(0.55, Hash(cell + 3.0));
     float fold = Fbm(q * 2.6);
-    float2 g = float2(Fbm(q * 2.6 + float2(0.05, 0.0)) - fold, Fbm(q * 2.6 + float2(0.0, 0.05)) - fold) * 14.0;
+    float2 g = float2(Noise(q * 2.6 + float2(0.12, 0.0)) - Noise(q * 2.6), Noise(q * 2.6 + float2(0.0, 0.12)) - Noise(q * 2.6)) * 2.6;
     float3 col = paper * (0.72 + 0.28 * (1.0 - print_ * 0.5)) * (0.62 + 0.55 * fold + dot(g, float2(0.45, 0.8)));
     float2 e = min(i.uv, 1.0 - i.uv);
     col *= 0.62 + 0.38 * smoothstep(0.0, 0.10, min(e.x, e.y));
@@ -201,10 +201,15 @@ float4 PSStone(V2P i) : SV_Target
     float g = dot(face, float3(0.3, 0.59, 0.11));
     float2 q = p / (Scale * 26.0);
     float rough = Fbm(q * 2.0);
-    float2 slope = float2(Fbm(q * 2.0 + float2(0.06, 0.0)) - rough, Fbm(q * 2.0 + float2(0.0, 0.06)) - rough) * 9.0;
+    float2 slope = float2(Fbm(q * 2.0 + float2(0.06, 0.0)) - rough, Fbm(q * 2.0 + float2(0.0, 0.06)) - rough) * 3.0;
+    // The picture itself becomes relief: letters and lines are cut into the rock.
+    float2 px = 1.3 * Scale / size;
+    float gx = dot(Picture.Sample(Lin, i.uv + float2(px.x, 0.0)).rgb - Picture.Sample(Lin, i.uv - float2(px.x, 0.0)).rgb, 0.333);
+    float gy = dot(Picture.Sample(Lin, i.uv + float2(0.0, px.y)).rgb - Picture.Sample(Lin, i.uv - float2(0.0, px.y)).rgb, 0.333);
+    slope += float2(gx, gy) * 0.55;
     float vein = Fbm(q * 0.55 + 4.0) - 0.5;
     float crack = smoothstep(0.028, 0.0, abs(vein)) * smoothstep(0.25, 0.6, front);
-    float3 rock = (0.30 + 0.34 * g) * (0.74 + 0.48 * rough + dot(slope, float2(0.5, 0.85))) * float3(1.0, 0.985, 0.955);
+    float3 rock = (0.17 + 0.47 * g) * (0.84 + 0.28 * rough + dot(slope, float2(0.5, 0.85))) * float3(1.0, 0.985, 0.955);
     rock *= 1.0 - 0.72 * crack;
     rock += smoothstep(0.045, 0.028, abs(vein - 0.016)) * smoothstep(0.25, 0.6, front) * 0.05;
     float2 e = min(p - P0.xy, P0.zw - p);
@@ -240,7 +245,8 @@ float4 HoleLight(float2 d, float R, float t)
     // Its light bent all the way round the shadow.
     float arc = exp(-pow((r - 1.16) * 9.0, 2.0)) * (0.75 + 0.7 * Rings(atan2(d.y, d.x), 1.4, t)) * side;
     float ring = exp(-pow((r - 1.045) * 30.0, 2.0)) * 1.2;
-    float3 c = Heat(0.42 + 0.35 * hot) * hot * 1.35 + Heat(0.70) * arc * 0.85 + float3(1.0, 0.93, 0.82) * ring;
+    float3 amber = float3(1.0, 0.56, 0.20), pale = float3(1.0, 0.88, 0.70);
+    float3 c = lerp(amber * 0.8, pale, saturate(hot * 0.75)) * hot * 1.25 + lerp(amber, pale, 0.55) * arc * 0.9 + float3(1.0, 0.94, 0.85) * ring;
     return float4(c, dark);
 }
 
@@ -254,8 +260,8 @@ float4 PSHole(V2P i) : SV_Target
     float reach = saturate(1.0 - r / P0.w);
     reach = reach * reach * (3.0 - 2.0 * reach) * P1.x;
     // Light from behind passes the hole on a bent path; close in it comes from the other side.
-    float bent = r - 2.3 * R * R / r * reach;
-    float swirl = 1.1 * reach * reach * R / r;
+    float bent = r - 3.6 * R * R / r * reach;
+    float swirl = 1.6 * reach * reach * R / r;
     float2 u = d / r;
     u = float2(u.x * cos(swirl) - u.y * sin(swirl), u.x * sin(swirl) + u.y * cos(swirl));
     float lod = 1.6 * reach * saturate(1.6 - r / (R * 3.0));
@@ -291,8 +297,9 @@ float4 PSDrain(V2P i) : SV_Target
         col += Behind.SampleLevel(Lin, uv, min(log2(stretch) * 0.6, 4.0)).rgb * inside / 6.0;
     }
     float2 e = min(src, Screen - src);
-    float torn = smoothstep(0.0, 26.0 * Scale, min(e.x, e.y));
-    col = col * lerp(0.2, 1.0, torn) + Heat(0.5) * (1.0 - torn) * step(0.0, min(e.x, e.y)) * 0.55; // the edge of the world glows
+    float tearing = saturate(P0.w / (30000.0 * Scale * Scale));
+    float torn = lerp(1.0, smoothstep(0.0, 26.0 * Scale, min(e.x, e.y)), tearing);
+    col = col * lerp(0.2, 1.0, torn) + float3(1.0, 0.52, 0.18) * (1.0 - torn) * step(0.0, min(e.x, e.y)) * 0.8 * tearing; // the edge of the world glows
     col *= 1.0 - 0.5 * smoothstep(3.6, 1.0, r / R);
     float4 h = HoleLight(d, R, Time);
     col = col * (1.0 - h.w) + h.rgb * P1.x;
@@ -332,8 +339,28 @@ float4 PSSlabs(V2P i) : SV_Target
         steel += smoothstep(0.86, 1.0, br) * 0.18;
         col = lerp(col, steel, smoothstep(1.0, 0.95, br));
     }
+    // The lock in the middle: a steel wheel that slides out of the seam and turns home.
+    float2 c0 = p - Screen * 0.5;
+    float big = 96.0 * Scale * smoothstep(0.0, 0.45, P0.w), cr = length(c0) / max(big, 0.01);
+    if (big > 1.0 && cr < 1.0)
+    {
+        float a0 = atan2(c0.y, c0.x) + P0.w * 3.6652, spoke = abs(frac(a0 / 6.28318 * 3.0) - 0.5) * 2.0;   // three spokes
+        float2 dir = c0 / (length(c0) + 0.001);
+        float brushed = 0.5 * Noise(float2(cr * 40.0, a0 * 2.0)) + 0.5 * Noise(float2(cr * 90.0, a0 * 3.0 + 7.0));
+        float3 steel2 = 0.30 + 0.20 * brushed + 0.16 * sin(a0 * 2.0 + 0.8);
+        float rimw = smoothstep(0.80, 0.83, cr), hub = smoothstep(0.30, 0.27, cr), arm = smoothstep(0.80, 0.86, spoke);
+        float solid = max(max(rimw, hub), arm);
+        float3 well = float3(0.030, 0.045, 0.050);
+        steel2 = lerp(well, steel2, solid);
+        steel2 += (smoothstep(0.90, 0.99, cr) - smoothstep(0.86, 0.80, cr) * rimw * 0.8) * dot(dir, float2(-0.45, -0.85)) * 0.30;
+        steel2 += float3(0.25, 1.0, 0.85) * smoothstep(0.16, 0.0, cr) * smoothstep(0.75, 1.0, P0.w) * 1.2;           // locked: the light in the hub comes on
+        steel2 += float3(0.20, 0.85, 0.72) * exp(-pow((cr - 0.565) * 26.0, 2.0)) * (1.0 - solid) * (0.25 + 0.75 * smoothstep(0.75, 1.0, P0.w));
+        col = lerp(col, steel2, smoothstep(1.0, 0.985, cr));
+    }
+    else if (big > 1.0) col *= 1.0 - 0.42 * exp(-(cr - 1.0) * 7.0);
     // The blow: a white line where they meet and cracks of light running out.
     float seam = exp(-abs(p.x - mid) / (5.0 * Scale)) * smoothstep(1.0, 0.0, abs(p.y / Screen.y - 0.5) * 2.0 - P0.z * 2.0 + 1.0);
+    if (cr < 1.0 && big > 1.0) seam = 0.0;
     col += seam * float3(0.55, 1.0, 0.92) * (P0.y * 1.6 + 0.35 * P0.z);
     col += P0.y * 0.35 * exp(-in_ / (160.0 * Scale));
     return float4(saturate(col), 1.0);

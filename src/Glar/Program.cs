@@ -19,6 +19,15 @@ internal static class Program
             return 0;
         }
 
+        // Glar.exe --play shutdown: shows an effect in the Glar that is running (for recording one).
+        if (args.Length >= 2 && args[0] == "--play")
+        {
+            nint running = Native.FindWindowW("Glar.Main", null);
+            int which = args[1] == "panel" ? 100 : Array.FindIndex(App.EffectList, e => e.Key == args[1]);
+            if (running == 0 || which < 0) return 1;
+            Native.PostMessageW(running, Native.RegisterWindowMessageW("Glar.Play"), which, 0);
+            return 0;
+        }
         if (args.Length >= 2 && args[0] == "--effects") return EffectSheet.Run(args[1], args.Length > 2 ? args[2] : null);
 
         if (args.Length >= 1 && args[0] == "--uninstall")

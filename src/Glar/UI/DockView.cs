@@ -139,7 +139,8 @@ internal sealed class DockView : PanelView, IDropHandler
             if (!seen.Add(w.App.Id)) continue;
             wanted.Add((Kind.App, "app:" + w.App.Id, w.App, false));
         }
-        if (App.Settings.RecycleBinOnDock)
+        // Not on the dock otherwise, it still turns up while files are dragged there.
+        if (App.Settings.RecycleBinOnDock || _drop is { Paths.Count: > 0 })
         {
             wanted.Add((Kind.Trash, "trash", null, false));
         }
@@ -188,7 +189,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public override bool Update(float dt)
     {
-        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip * (App.Settings.RecycleBinOnDock ? 1 : -1), App.Status.LayoutCount > 1);
+        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip * (App.Settings.RecycleBinOnDock || _drop is { Paths.Count: > 0 } ? 1 : -1), App.Status.LayoutCount > 1);
         if (stamp != _stamp)
         {
             _stamp = stamp;
@@ -918,7 +919,7 @@ internal sealed class DockView : PanelView, IDropHandler
             new(count, Enabled: false),
             MenuItem.Sep,
             new(L.T("open"), Glyphs.Open, () => SystemStatus.OpenBin()),
-            new(L.T("bin.empty.action"), "\uE74D", () => s.EmptyBin(), Enabled: s.BinItems > 0, Danger: true),
+            new(L.T("bin.empty.action"), "\uE74D", () => s.EmptyBin(App.PressBin), Enabled: s.BinItems > 0, Danger: true),
         }, MenuPoint(it));
     }
 
@@ -1086,12 +1087,17 @@ internal sealed class DockView : PanelView, IDropHandler
                 items.Add(new MenuItem(L.T("run.admin"), Glyphs.Shield, () => app.Launch(admin: true)));
             items.Add(new MenuItem(L.T("open.location"), Glyphs.Folder, app.OpenFileLocation));
         }
+        if (!app.IsExe)
+        {
+            items.Add(new MenuItem(L.T("uninstall"), "\uE74D", () => App.Uninstall(app)));
+        }
         if (wins.Count > 0)
         {
             items.Add(MenuItem.Sep);
             items.Add(wins.Count == 1
-                ? new MenuItem(L.T("close.window"), Glyphs.Close, () => wins[0].Close(), Danger: true)
-                : new MenuItem(L.T("close.all"), Glyphs.Close, () => wins.ForEach(w => w.Close()), Danger: true));
+                ? new MenuItem(L.T("close.window"), Glyphs.Close, () => App.CloseWindow(wins[0]), Danger: true)
+                : new MenuItem(L.T("close.all"), Glyphs.Close, () => wins.ForEach(App.CloseWindow), Danger: true));
+            items.Add(new MenuItem(L.T("force.quit"), "\uE711", () => App.ForceQuit(app), Danger: true));
         }
         App.ShowMenuAboveDock(items, AnchorX(it));
     }
@@ -1101,6 +1107,8 @@ internal sealed class DockView : PanelView, IDropHandler
         var items = new List<MenuItem>
         {
             new(L.T("settings"), Glyphs.Settings, () => App.OpenSettings()),
+            new(L.T("fx"), "\uE945", () => App.OpenEffects()),
+            new(L.T("undo.close"), "\uE7A7", () => App.UndoClose(), Enabled: App.CanUndoClose),
             new(L.T("screenshot"), Glyphs.Camera, () => App.TakeScreenshot()),
             new(L.T("task.manager"), Glyphs.TaskManager, () => SystemStatus.Run("taskmgr.exe")),
             MenuItem.Sep,
@@ -1196,8 +1204,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
         if (target is { Kind: Kind.Trash })
         {
-            App.Status.Recycle(payload.Paths);
-            Osd.Show("\uE74D", L.T("bin"), L.T("bin.moved", payload.Paths.Count));
+            App.SwallowFiles(payload.Paths, Panel.ToScreen(new Vector2(target.CenterX, 0)).X, screen);
             target.Bounce.Velocity = -260;
             return DropTarget.DROPEFFECT_MOVE;
         }

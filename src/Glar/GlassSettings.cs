@@ -116,6 +116,9 @@ internal sealed class AppSettings
     /// <summary>The Recycle Bin sits at the end of the apps, behind a divider.</summary>
     /// <summary>Off unless turned on (a new name, so earlier saved settings start off too).</summary>
     public bool RecycleBinOnDock { get; set; }
+    /// <summary>Windows shatter, files get shredded and so on. <see cref="EffectsOff"/> lists the ones switched off.</summary>
+    public bool Effects { get; set; } = true;
+    public List<string> EffectsOff { get; set; } = [];
     /// <summary>Start elevated at sign-in, so windows running as administrator can be restored.</summary>
     public bool RunAsAdmin { get; set; }
     /// <summary>Apps last opened from the launcher, newest first.</summary>
@@ -134,6 +137,7 @@ internal sealed class AppSettings
         s.IconSizeDip = Math.Clamp(s.IconSizeDip, 28, 80);
         s.BottomMarginDip = Math.Clamp(s.BottomMarginDip, 0, 200);
         s.Pinned ??= [];
+        s.EffectsOff ??= [];
         return s;
     });
 

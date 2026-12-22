@@ -249,6 +249,7 @@ internal sealed partial class GlassEngine : IDisposable
     /// <summary>Throws everything away after a GPU error; the next frame rebuilds it.</summary>
     public void Reset()
     {
+        ReleaseEffects();
         ReleaseGenie();
         foreach (var p in _panels) ReleasePanel(p);
         _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
@@ -779,9 +780,30 @@ internal sealed partial class GlassEngine : IDisposable
     /// </summary>
     public string? Screenshot()
     {
+        if (Compose(out int monW, out int monH) is not { } rgba) return null;
+        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Glar");
+        Directory.CreateDirectory(folder);
+        string file = Path.Combine(folder, $"Glar_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png");
+        Png.Write(file, monW, monH, rgba);
+        Log.Write($"Screenshot saved: {file}");
+        return file;
+    }
+
+    /// <summary>The whole screen as it looks, dock included, as BGRA.</summary>
+    public byte[]? ScreenPixels()
+    {
+        if (StreamingMode) return ScreenGrab.Screen(new Native.RECT(_capture!.Bounds.Left, _capture.Bounds.Top, _capture.Bounds.Right, _capture.Bounds.Bottom));
+        if (Compose(out _, out _) is not { } px) return null;
+        for (int i = 0; i < px.Length; i += 4) (px[i], px[i + 2]) = (px[i + 2], px[i]);
+        return px;
+    }
+
+    private byte[]? Compose(out int monW, out int monH)
+    {
+        monW = monH = 0;
         if (!Ready || !HasImage || Source is null) return null;
         var monitor = _capture!.Bounds;
-        int monW = monitor.Right - monitor.Left, monH = monitor.Bottom - monitor.Top;
+        (monW, monH) = (monitor.Right - monitor.Left, monitor.Bottom - monitor.Top);
 
         byte[] rgba = new byte[monW * monH * 4];
         using (var deskStaging = CreateStaging((uint)monW, (uint)monH))
@@ -810,13 +832,7 @@ internal sealed partial class GlassEngine : IDisposable
         {
             CompositePanel(p, rgba, monitor, monW, monH);
         }
-
-        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Glar");
-        Directory.CreateDirectory(folder);
-        string file = Path.Combine(folder, $"Glar_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png");
-        Png.Write(file, monW, monH, rgba);
-        Log.Write($"Screenshot saved: {file}");
-        return file;
+        return rgba;
     }
 
     private void CompositePanel(GlassPanel p, byte[] rgba, RawRect monitor, int monW, int monH)

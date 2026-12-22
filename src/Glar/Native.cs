@@ -445,6 +445,7 @@ internal static unsafe class Native
         public RECT rcNormalPosition;
     }
     public const uint WPF_RESTORETOMAXIMIZED = 2;
+    [DllImport("user32.dll")] public static extern bool SetWindowPlacement(nint hwnd, ref WINDOWPLACEMENT placement);
     [DllImport("user32.dll")] public static extern bool GetWindowPlacement(nint hwnd, ref WINDOWPLACEMENT placement);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(nint hwnd, int attr, out RECT value, int size);
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;

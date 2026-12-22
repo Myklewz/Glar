@@ -1201,7 +1201,7 @@ internal sealed class PreviewView : PopupView
         var w = _cards[i].Window;
         if (button == MouseButton.Middle || (button == MouseButton.Left && CloseRect(i).Contains(p)))
         {
-            w.Close();
+            App.CloseWindow(w);
             return;
         }
         if (button == MouseButton.Left)
@@ -1232,7 +1232,7 @@ internal sealed class SettingsView : PopupView
 
     private static string[] Tiles(int col) => col == 0
         ? ["startup", "taskbar", "winkey", "tray", "capture", "updates"]
-        : ["living", "genie", "bin", "admin", "advanced"];
+        : ["living", "genie", "bin", "admin", "effects", "advanced"];
 
     private static string[] CardRows(int col) => col == 0
         ? ["language", "monitor", "autohide"]
@@ -1249,6 +1249,7 @@ internal sealed class SettingsView : PopupView
         "living" => (L.T("living"), Glyphs.Color, L.T("living.hint"), Kind.Toggle),
         "genie" => (L.T("genie"), Glyphs.Genie, L.T("genie.hint"), Kind.Toggle),
         "admin" => (L.T("run.as.admin"), Glyphs.Shield, L.T("admin.hint"), Kind.Toggle),
+        "effects" => (L.T("fx"), "\uE945", L.T("fx.sub"), Kind.Action),
         "bin" => (L.T("bin.on.dock"), "\uE74D", null, Kind.Toggle),
         _ => (L.T("advanced.look").TrimEnd('…', '.'), Glyphs.Settings, null, Kind.Action),
     };
@@ -1585,6 +1586,7 @@ internal sealed class SettingsView : PopupView
                 else Updater.CheckAsync();
                 Invalidate();
                 return;
+            case "effects": App.OpenEffects(); return;
             case "advanced":
                 App.SaveLook();
                 SystemStatus.Run("notepad.exe", $"\"{GlassLook.FilePath}\"");
