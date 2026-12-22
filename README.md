@@ -114,6 +114,33 @@ in between.
 
 <br>
 
+## Everything breaks
+
+Ordinary things have consequences.
+
+<img src="docs/effects.png" alt="A closed window shattering, another crushed into a ball, a file in the shredder, and the desktop pulled into a black hole" width="100%">
+
+| You | It |
+| --- | --- |
+| Close a window | shatters like glass, starting where you clicked |
+| Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Z</kbd> | flies back together, and the app opens again in the same place |
+| Fling a window and let go | bounces off the edges of the screen and the dock, and knocks other windows away. Throw it hard enough, twice, and it breaks |
+| Wait for an app that has stopped answering | turns to stone; the stone falls off if the app comes back |
+| *Force quit* it from the dock | is shaken, glows, and is crushed into a ball |
+| Delete a file, anywhere in Windows | goes through a shredder |
+| Drop files on the dock's bin | are swallowed by a black hole |
+| Empty the bin from the dock | is pressed into a cube of scrap |
+| Pin an app | is stamped into the dock, red hot |
+| Uninstall an app from the dock | turns to dust and blows away |
+| Lock the PC from the launcher | disappears behind two slabs that slam shut |
+| Shut down or restart from the launcher | is pulled into a black hole, dock and all |
+
+A window only breaks once it has really closed: if the app asks about unsaved work, it stays whole. Undo brings back the app,
+its place and, where the app was started with one, its file; it can't bring back work that was never saved. *Effects* in the
+dock's menu switches each one off, or all of them, and the sounds too. Nothing plays while a game is fullscreen.
+
+<br>
+
 ## The dock
 
 <p align="center"><img src="docs/dock.png" alt="The dock" width="78%"></p>
@@ -124,7 +151,7 @@ in between.
   do not disturb, night light, brightness and volume, with arrows into the Wi‑Fi list and the sound panel.
 - Switching keyboard layout, turning a switch on or off, changing the audio device or ejecting a drive shows a short
   confirmation in the glass above the dock.
-- The Recycle Bin can be added in settings: drop files on it to delete them; right-click it to empty it.
+- The Recycle Bin appears while you drag files over the dock. Settings can keep it there for good; right-click it to empty it.
 - Icons magnify in a wave under the pointer. A dot marks a running app, a bar the active one.
 - Rest on an app to see live previews of its windows. Scroll over it to flip between them.
 - Hold <kbd>Ctrl</kbd> and scroll over an app to change the volume of that app alone.
@@ -132,6 +159,8 @@ in between.
 - An app's menu holds its recent files, from Windows' own jump lists.
 - *Mini window*, in an app's menu, shrinks a window to a small live tile that stays on top: drag it anywhere, scroll to
   resize it, double-click it to get the window back.
+- Drag files over the dock and a phone appears: drop them on it and scan the code to download them over your Wi‑Fi. Only
+  those files are shared, directly from your PC, and the link ends after ten minutes.
 - Drop files on an app to open them with it. Drop an app, file or folder on the dock to pin it.
 - Pinned folders open as stacks: a grid of their newest files that you can drag out of, or into.
 - Over a maximised window the dock steps aside, and returns when the pointer touches the bottom of the screen.
@@ -195,6 +224,7 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + click | Run as administrator, from the dock or the launcher |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Run the launcher's selection as administrator |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | Screenshot with the glass included, saved to `Pictures\Glar` |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Z</kbd> | Undo closing a window |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> | Shrink the window in use to a mini window |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> | Boss key: a dull spreadsheet covers everything and the sound goes off; press again to go back |
 

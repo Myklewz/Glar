@@ -462,7 +462,7 @@ internal sealed partial class App
             }
             var dock = app.DockOn(m);
             float y = (dock.W > 0 ? dock.Y - m.Top : m.Height) - 104 * s;
-            app.Engine.PlayEffect(new BlackHole(new Vector2(binX - m.Left, y), files), m, s);
+            app.PlayOverDock(new BlackHole(new Vector2(binX - m.Left, y), files));
             Sound.Play("hole");
             Status.Recycle(paths);
         }
@@ -574,6 +574,14 @@ internal sealed partial class App
         return Engine.PlayEffect(e, _monitor, Scale, px);
     }
 
+    /// <summary>For what bends the dock too, which the live picture of the desktop leaves out.</summary>
+    private void PlayOverDock(Effect e)
+    {
+        byte[]? px = null;
+        try { px = Engine.ScreenPixels(); } catch (Exception ex) { Log.Write($"Screen picture: {ex.Message}"); }
+        Engine.PlayEffect(e, _monitor, Scale, px);
+    }
+
     // ------------------------------------------------------------------ trying them out
 
     /// <summary>Shows an effect without doing anything to files, apps or the PC.</summary>
@@ -591,7 +599,7 @@ internal sealed partial class App
         switch (key)
         {
             case "hole" when icon is not null:
-                app.Engine.PlayEffect(new BlackHole(new Vector2(m.Width / 2f, ground - 150 * s), [(Page(icon), new RectF(m.Width / 2f - 330 * s, ground - 480 * s, 100 * s, 130 * s))]), m, s);
+                app.PlayOverDock(new BlackHole(new Vector2(m.Width / 2f, ground - 150 * s), [(Page(icon), new RectF(m.Width / 2f - 330 * s, ground - 480 * s, 100 * s, 130 * s))]));
                 break;
             case "shredder" when icon is not null: app.Shred(icon); return true;
             case "compactor":

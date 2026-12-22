@@ -18,6 +18,8 @@ public static class W {
   public static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassNameW(h, s, 200); return s.ToString(); }
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   public static void Keys(params byte[] ks) { foreach (var k in ks) { keybd_event(k,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(40); } for (int i = ks.Length-1; i >= 0; i--) keybd_event(ks[i],0,2,UIntPtr.Zero); }
@@ -105,12 +107,14 @@ if ($again) { $c = Rect $h; "was at $($a.L),$($a.T), is at $($c.L),$($c.T)"; Che
 Add-Type -A System.Windows.Forms
 $f = New-Object Windows.Forms.Form; $f.Text = "Stuck"; $f.Width = 520; $f.Height = 360; $f.StartPosition = "CenterScreen"
 $l = New-Object Windows.Forms.Label; $l.Text = "This app is about to hang"; $l.AutoSize = $true; $l.Font = New-Object Drawing.Font("Segoe UI", 20); $l.Top = 100; $l.Left = 60; $f.Controls.Add($l)
-$f.Add_Shown({ $f.Activate(); $f.Refresh(); Start-Sleep 16 })
+$f.Add_Shown({ $f.Activate(); $f.Refresh(); Start-Sleep 20 })
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content hang.ps1
 $hang = Start-Process powershell -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "hang.ps1"
-Start-Sleep 12; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
-Start-Sleep 5; Burst "7-wakes" 4 120
+Start-Sleep 3; $s = [W]::FindWindowW($null, "Stuck"); [W]::SetForegroundWindow($s) | Out-Null
+"stuck window $s, in front: $([W]::GetForegroundWindow())"
+Start-Sleep 9; "hung: $([W]::IsHungAppWindow($s)), in front: $([W]::Class([W]::GetForegroundWindow()))"; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
+Start-Sleep 5; Burst "7-wakes" 12 300
 Stop-Process -Id $hang.Id -Force -ErrorAction SilentlyContinue
 
 # Deleting a file
@@ -120,7 +124,7 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 Start-Sleep -Milliseconds 900; Burst "8-shredder" 4 250
 
 Play "panel"; Start-Sleep 2; Shot "9-panel"; [W]::Click(5, 400); Start-Sleep 1
-foreach ($e in "lockdown", "shutdown") { Play $e; Start-Sleep -Milliseconds 900; Shot "9-$e"; Start-Sleep 7 }
+foreach ($e in "lockdown", "shutdown") { Play $e; Burst "9-$e" 8 400; Start-Sleep 5 }
 
 # Force quit, mini window, boss key
 Stop-Process -Name charmap -ErrorAction SilentlyContinue; Start-Sleep 2

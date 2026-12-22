@@ -46,6 +46,8 @@ internal sealed partial class GlassEngine
             r.Height = monitor.Height;
             r.Scale = scale;
             r.Warm(e.Shaders);
+            // While screen recording is on there is no live picture of the desktop: a still does.
+            if (StreamingMode && _fxRunning.Count == 0) frozen ??= ScreenGrab.Screen(monitor);
             if (frozen is not null)
             {
                 _fxFrozen?.Dispose();
