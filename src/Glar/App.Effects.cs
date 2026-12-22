@@ -200,7 +200,6 @@ internal sealed partial class App
         // The picture belongs to the undo from here on; it is let go after a while.
         Engine.PlayEffect(new Shatter(flight, c.Picture) { KeepPicture = true }, c.Monitor, Scale);
         c.Drop();
-        Sound.Play("shatter");
         WaitFor(() =>
         {
             if (Environment.TickCount64 - closed.At < 60_000 || Engine.FxBusy) return false;
@@ -245,7 +244,6 @@ internal sealed partial class App
         {
             c.Picture = null;
             app.Engine.PlayEffect(new Rebuild(flight, pic) { Ready = () => placedAt != 0 && Environment.TickCount64 - placedAt > 160 }, c.Monitor, c.Scale);
-            Sound.Play("rebuild");
         }
         Log.Write($"Undo close: {c.App.Name}{(c.Folder is not null ? $" ({c.Folder})" : c.Args.Length > 0 ? $" with {c.Args.Length} argument(s)" : "")}");
     }

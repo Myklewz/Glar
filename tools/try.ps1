@@ -18,6 +18,7 @@ public static class W {
   public static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassNameW(h, s, 200); return s.ToString(); }
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
@@ -153,6 +154,31 @@ Check "the bin got the file" (-not (Test-Path "$env:USERPROFILE\Desktop\try.txt"
 [W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
 Play "crush"; Burst "a-crush" 6 170; Start-Sleep 2
 Check "force quit ends it" (-not [W]::IsWindow($h2))
+
+# Files dragged onto the dock: from a program with administrator rights, and from an ordinary one like Explorer
+@'
+param($file, $name)
+Add-Type -A System.Windows.Forms, System.Drawing
+$f = New-Object Windows.Forms.Form; $f.Text = "Drag $name"; $f.StartPosition = "Manual"; $f.Location = New-Object Drawing.Point 300, 200; $f.Size = New-Object Drawing.Size 300, 200; $f.TopMost = $true
+"$name integrity: $(whoami /groups | Select-String 'Mandatory Label')" | Set-Content "$file.info"
+$f.Add_MouseDown({ $d = New-Object Windows.Forms.DataObject; $l = New-Object System.Collections.Specialized.StringCollection; $l.Add($file) | Out-Null; $d.SetFileDropList($l)
+  $e = $f.DoDragDrop($d, [Windows.Forms.DragDropEffects]::All); "$name dropped: $e" | Add-Content "$file.info" })
+[Windows.Forms.Application]::Run($f)
+'@ | Set-Content "$env:PUBLIC\drag.ps1"
+foreach ($who in "admin", "ordinary") {
+  $file = "$env:PUBLIC\drag-$who.txt"; "drag me" | Set-Content $file
+  $line = "powershell -NoProfile -ExecutionPolicy Bypass -File $env:PUBLIC\drag.ps1 $file $who"
+  if ($who -eq "admin") { Start-Process powershell -ArgumentList $line.Substring(11) } else { runas /trustlevel:0x20000 $line }
+  Start-Sleep 7; $t = Item "^Launcher"
+  [W]::SetCursorPos(450, 320) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300
+  for ($k = 1; $k -le 20; $k++) { [W]::SetCursorPos(450 + ($t.X - 450) * $k / 20, 320 + ($t.Y - 320) * $k / 20) | Out-Null; [W]::mouse_event(1,0,1,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
+  for ($k = 0; $k -lt 12; $k++) { [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+  Shot "d-drag-$who"; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2
+  Get-Content "$file.info"
+  Check "a file dragged from an $who program lands" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who")
+  Shot "d-dropped-$who"
+  $w = [W]::FindWindowW($null, "Drag $who"); if ($w.ToInt64()) { [W]::PostMessageW($w, 16, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2
+}
 
 # The same with the live picture of the desktop, as it is without screen recording
 (Get-Content "$dir\settings.json" -Raw) -replace '"VisibleInCapture":\s*true', '"VisibleInCapture": false' | Set-Content "$dir\settings.json"; Start-Sleep 4
