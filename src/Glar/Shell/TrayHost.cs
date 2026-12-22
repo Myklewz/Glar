@@ -7,16 +7,22 @@ namespace Glar;
 /// <summary>A notification-area ("system tray") icon of a background app.</summary>
 internal sealed class TrayIcon
 {
-    public nint Window { get; init; }
-    public uint Id { get; init; }
+    public nint Window { get; set; }
+    public uint Id { get; set; }
     public Guid Guid { get; init; }
     public uint CallbackMessage { get; set; }
     public uint Version { get; set; }
     public string Tip { get; set; } = "";
     public IconImage? Icon { get; set; }
     public bool Hidden { get; set; }
-    public uint ProcessId { get; init; }
-    public string ProcessName { get; init; } = "";
+    public uint ProcessId { get; set; }
+    public string ProcessName { get; set; } = "";
+    public string? ExePath { get; set; }
+    /// <summary>
+    /// The app runs and normally has a tray icon, but never sent it to us (one running as
+    /// administrator doesn't hear us ask, for example). It can be opened and closed, not more.
+    /// </summary>
+    public bool StandIn => Window == 0;
 
     /// <summary>The app's name: the first line of its tooltip, else its program name.</summary>
     public string Name
@@ -65,7 +71,119 @@ internal sealed class TrayHost : IDisposable
     /// <summary>A copy of the visible icons, safe to use from the UI thread.</summary>
     public List<TrayIcon> Snapshot()
     {
-        lock (_sync) return Icons.Where(i => !i.Hidden).ToList();
+        lock (_sync)
+        {
+            var list = Icons.Where(i => !i.Hidden).ToList();
+            list.AddRange(_missing.Where(m => !Known(m.ExePath)));
+            return list;
+        }
+    }
+
+    /// <summary>Has this program sent us an icon (even one it keeps hidden)?</summary>
+    private bool Known(string? exe) => (exe is not null && _withdrawn.Contains(exe)) || Icons.Any(i => string.Equals(i.ExePath, exe, StringComparison.OrdinalIgnoreCase));
+
+    // ------------------------------------------------------------------ apps we haven't heard from
+
+    // Programs that took their icon away themselves, while they keep running.
+    private readonly HashSet<string> _withdrawn = new(StringComparer.OrdinalIgnoreCase);
+    private List<TrayIcon> _missing = new();
+    private readonly Dictionary<string, (int Times, long Last)> _asked = new(StringComparer.OrdinalIgnoreCase);
+    private int _searching;
+
+    /// <summary>
+    /// Looks for running apps that should have a tray icon but haven't sent one, asks each of
+    /// them again, and lists those that still don't answer. <paramref name="windowed"/> are
+    /// programs with a window on the dock: they are asked, but not listed.
+    /// </summary>
+    public void FindMissing(HashSet<string> windowed)
+    {
+        if (_hwnd == 0 || Interlocked.Exchange(ref _searching, 1) == 1) return;
+        Task.Run(() =>
+        {
+            try
+            {
+                var running = TrayRegistry.Running();
+                lock (_sync)
+                {
+                    _withdrawn.RemoveWhere(w => !running.Any(r => r.Exe.Equals(w, StringComparison.OrdinalIgnoreCase)));
+                    running.RemoveAll(r => Known(r.Exe));
+                }
+                foreach (var gone in _asked.Keys.Where(k => !running.Any(r => r.Exe.Equals(k, StringComparison.OrdinalIgnoreCase))).ToList()) _asked.Remove(gone);
+                var windows = running.Count == 0 ? new() : TopWindows();
+                var list = new List<TrayIcon>();
+                foreach (var app in running)
+                {
+                    var asked = _asked.GetValueOrDefault(app.Exe);
+                    long now = Environment.TickCount64;
+                    if (asked.Times < 4 && (asked.Times == 0 || now - asked.Last > 12000))
+                    {
+                        foreach (var (hwnd, pid) in windows)
+                            if (app.Pids.Contains(pid)) Native.PostMessageW(hwnd, _taskbarCreated, 0, 0);
+                        _asked[app.Exe] = (asked.Times + 1, now);
+                        if (asked.Times == 3) Log.Write($"Tray: no icon from {Path.GetFileName(app.Exe)}; listing the app itself");
+                    }
+                    // Give the app a moment to answer before standing in for it.
+                    if (asked.Times == 0 || windowed.Contains(app.Exe)) continue;
+                    uint main = windows.Select(w => w.Pid).FirstOrDefault(app.Pids.Contains);
+                    list.Add(new TrayIcon { ExePath = app.Exe, ProcessId = main != 0 ? main : app.Pids[0], ProcessName = FriendlyName(app.Exe) });
+                }
+                list.Sort((a, b) => string.Compare(a.ProcessName, b.ProcessName, StringComparison.CurrentCultureIgnoreCase));
+                lock (_sync)
+                {
+                    if (list.Select(i => i.ProcessId).SequenceEqual(_missing.Select(i => i.ProcessId))) return;
+                    _missing = list;
+                    Version++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Tray search: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _searching, 0);
+            }
+        });
+    }
+
+    private static List<(nint Hwnd, uint Pid)> TopWindows()
+    {
+        var list = new List<(nint, uint)>();
+        Native.EnumWindows((h, _) =>
+        {
+            Native.GetWindowThreadProcessId(h, out uint pid);
+            list.Add((h, pid));
+            return true;
+        }, 0);
+        return list;
+    }
+
+    // ------------------------------------------------------------------ staying first in line
+
+    private long _askAllAt, _askedAllAt;
+    private int _ticks;
+
+    /// <summary>
+    /// Apps send their icon to the first tray window Windows finds. When Explorer's gets in
+    /// front of ours (it does when it starts or shows its taskbar), take the place back, and
+    /// ask everyone again, for the icons that went past us in the meantime.
+    /// </summary>
+    private void StayFirst()
+    {
+        long now = Environment.TickCount64;
+        if (Native.FindWindowW("Shell_TrayWnd", null) != _hwnd)
+        {
+            KeepOnTop();
+            // Wait for things to settle, and don't ask more than twice a minute.
+            if (_askAllAt == 0) _askAllAt = Math.Max(now + 1500, _askedAllAt + 30000);
+        }
+        if (_askAllAt != 0 && now >= _askAllAt)
+        {
+            _askAllAt = 0;
+            _askedAllAt = now;
+            Log.Write("Tray: Explorer was in front for a moment; asking apps for their icons again");
+            Native.SendNotifyMessageW(Native.HWND_BROADCAST, _taskbarCreated, 0, 0);
+        }
     }
 
     /// <summary>
@@ -79,7 +197,7 @@ internal sealed class TrayHost : IDisposable
         {
             Start();
             if (_hwnd == 0) return;
-            Native.SetTimer(_hwnd, TimerKeep, 2000, 0);
+            Native.SetTimer(_hwnd, TimerKeep, 250, 0);
             while (Native.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
                 Native.TranslateMessage(ref msg);
@@ -150,8 +268,8 @@ internal sealed class TrayHost : IDisposable
     {
         if (msg == Native.WM_TIMER && wParam == TimerKeep)
         {
-            KeepOnTop();
-            Prune();
+            StayFirst();
+            if (++_ticks % 8 == 0) Prune();
             return 0;
         }
         if (msg == WM_TRAY_STOP)
@@ -219,8 +337,21 @@ internal sealed class TrayHost : IDisposable
                     Native.GetWindowThreadProcessId(window, out uint pid);
                     string? path = Native.GetProcessPath(pid);
                     string pname = path is null ? "" : FriendlyName(path);
-                    icon = new TrayIcon { Window = window, Id = id, Guid = guid, ProcessId = pid, ProcessName = pname };
+                    icon = new TrayIcon { Window = window, Id = id, Guid = guid, ProcessId = pid, ProcessName = pname, ExePath = path };
                     Icons.Add(icon);
+                    if (path is not null) _withdrawn.Remove(path);
+                    // Only a change to an icon we never saw being added: its picture and name
+                    // are missing, so ask the app for the whole thing.
+                    if (message == NIM_MODIFY && window != 0) Native.PostMessageW(window, _taskbarCreated, 0, 0);
+                }
+                else if (window != 0 && icon.Window != window)
+                {
+                    // The same icon (known by its GUID) from a new window: the app was restarted.
+                    Native.GetWindowThreadProcessId(window, out uint pid);
+                    icon.Window = window;
+                    icon.Id = id;
+                    icon.ProcessId = pid;
+                    icon.ExePath = Native.GetProcessPath(pid) ?? icon.ExePath;
                 }
                 if ((flags & NIF_MESSAGE) != 0) icon.CallbackMessage = callback;
                 if ((flags & NIF_ICON) != 0)
@@ -244,6 +375,7 @@ internal sealed class TrayHost : IDisposable
                 if (icon is not null)
                 {
                     Icons.Remove(icon);
+                    if (icon.ExePath is { } gone) _withdrawn.Add(gone);
                     Version++;
                 }
                 return true;
@@ -297,6 +429,7 @@ internal sealed class TrayHost : IDisposable
     /// <summary>What a left click on the real tray icon does (usually opens the app).</summary>
     public void LeftClick(TrayIcon icon)
     {
+        if (icon.StandIn) { OpenApp(icon); return; }
         Send(icon, Native.WM_LBUTTONDOWN);
         Send(icon, Native.WM_LBUTTONUP);
         if (icon.Version >= 3) Send(icon, NIN_SELECT);
@@ -304,8 +437,22 @@ internal sealed class TrayHost : IDisposable
 
     public void DoubleClick(TrayIcon icon)
     {
+        if (icon.StandIn) { OpenApp(icon); return; }
         Send(icon, Native.WM_LBUTTONDBLCLK);
         Send(icon, Native.WM_LBUTTONUP);
+    }
+
+    /// <summary>Starts the program again, which for a background app brings up its window.</summary>
+    private static void OpenApp(TrayIcon icon)
+    {
+        try
+        {
+            if (icon.ExePath is { } exe) UserLaunch.Open(exe);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Could not open {icon.Name}: {ex.Message}");
+        }
     }
 
     /// <summary>Opens the app's own tray menu at the mouse.</summary>

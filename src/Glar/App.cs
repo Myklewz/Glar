@@ -447,8 +447,9 @@ internal sealed class App : IDisposable
         }
         if (_tray is not null && t >= _nextTrayKeep)
         {
-            _nextTrayKeep = t + 2000;
-            // (The tray thread keeps itself on top and prunes dead icons.)
+            // Now and then; more often while the panel is open.
+            _nextTrayKeep = t + (_tray_.Wanted ? 3000 : 15000);
+            if (!_fullscreen) FindTrayApps();
         }
         CheckMonitorSwitch(t);
         if (t >= _nextGpuTrim)
@@ -483,6 +484,10 @@ internal sealed class App : IDisposable
             _osd.Hide();
         }
     }
+
+    /// <summary>Looks for background apps whose tray icon hasn't reached us.</summary>
+    public static void FindTrayApps() =>
+        Current._tray?.FindMissing(Windows.Windows.Select(w => w.ExePath).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
 
     private void ReloadFiles()
     {

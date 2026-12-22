@@ -7,6 +7,7 @@ Requires Windows 10 version 2004 or later, or Windows 11.
 ### Fixed
 
 - **Run as administrator:** apps opened from the dock or launcher now start with your normal rights instead of inheriting Glar's, and tray icons keep arriving. Opening Glar a second time no longer fails.
+- **Background apps show up reliably.** Glar no longer misses icons at sign-in or when Explorer restarts, keeps the icon of an app that restarts, shows more than 16, and on Windows 11 also lists running tray apps that never send their icon.
 - If the sign-in task can't be created, Glar still starts with Windows the normal way.
 - A window you minimised again right after restoring it no longer pops back up.
 - Brightness always ends on the value you let go at, and touchpads can scroll it.

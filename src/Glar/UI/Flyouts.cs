@@ -11,13 +11,16 @@ namespace Glar;
 /// <summary>"Background apps": the tray icons Explorer would show, as a grid of glass tiles.</summary>
 internal sealed class TrayView : PopupView
 {
-    private const float Cols = 4, TileW = 78, TileH = 82, Gap = 8, Pad = 14, HeaderH = 52;
+    private const float TileW = 78, TileH = 82, Gap = 8, Pad = 14, HeaderH = 52;
     private int _pressed = -1;
 
-    private List<TrayIcon> Icons => App.Tray?.Snapshot().Take(16).ToList() ?? new();
+    private List<TrayIcon> Icons => App.Tray?.Snapshot().Take(48).ToList() ?? new();
+    /// <summary>Four across, more when there are many, so the panel grows wider before it grows tall.</summary>
+    private static float ColsFor(int n) => n <= 16 ? 4 : n <= 30 ? 6 : 8;
+    private float Cols => ColsFor(Icons.Count);
 
-    private static float Wd => Cols * TileW + (Cols - 1) * Gap + 2 * Pad;
-    private static int RowsFor(int n) => Math.Max(1, (int)Math.Ceiling(n / Cols));
+    private float Wd => Cols * TileW + (Cols - 1) * Gap + 2 * Pad;
+    private static int RowsFor(int n) => Math.Max(1, (int)Math.Ceiling(n / ColsFor(n)));
 
     private const float DriveH = 44;
     private string? _ejectFailed;
@@ -31,13 +34,22 @@ internal sealed class TrayView : PopupView
 
     private RectF Row(int i)
     {
-        int row = i / (int)Cols, col = i % (int)Cols;
+        int cols = (int)Cols, row = i / cols, col = i % cols;
         return new RectF(G.X + Pad + col * (TileW + Gap), G.Y + HeaderH + row * (TileH + Gap), TileW, TileH);
     }
 
     private int _version = -1;
+    private bool _fresh = true;
+
+    public override void OnHidden()
+    {
+        base.OnHidden();
+        _fresh = true;
+    }
+
     public override bool Update(float dt)
     {
+        if (_fresh && Panel.IsShown) { _fresh = false; App.FindTrayApps(); }
         int v = (App.Tray?.Version ?? 0) * 31 + App.Status.Drives.Count;
         if (v != _version) { _version = v; Invalidate(); }
         return false;
@@ -112,21 +124,15 @@ internal sealed class TrayView : PopupView
         return gb >= 1000 ? $"{gb / 1000:0.#} TB" : gb >= 1 ? $"{gb:0.#} GB" : $"{bytes / 1e6:0} MB";
     }
 
-    private readonly Dictionary<uint, string?> _exeByPid = new();
-
     /// <summary>
     /// The app's own full-size icon, from its program file: tray icons are 16-pixel images
     /// that blur when enlarged. Null for Windows' own icons, which keep the tray image.
     /// </summary>
     private IconImage? AppIcon(TrayIcon ic)
     {
-        if (!_exeByPid.TryGetValue(ic.ProcessId, out var exe))
-        {
-            exe = Native.GetProcessPath(ic.ProcessId);
-            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if (exe is not null && exe.StartsWith(win, StringComparison.OrdinalIgnoreCase)) exe = null;
-            _exeByPid[ic.ProcessId] = exe;
-        }
+        string? exe = ic.ExePath;
+        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (exe is not null && ic.Icon is not null && exe.StartsWith(win, StringComparison.OrdinalIgnoreCase)) return null;
         if (exe is null) return null;
         int px = (int)(MathF.Ceiling(32 * Panel.Scale / 16f) * 16);
         return App.Icons.Get(exe, px);
@@ -183,7 +189,7 @@ internal sealed class TrayView : PopupView
             {
                 new(icon.Name, Header: true, Icon: icon.Icon),
                 new(L.T("open"), Glyphs.Open, () => { App.ClosePopups(); Native.AllowSetForegroundWindow((int)icon.ProcessId); tray.DoubleClick(icon); }),
-                new(L.T("app.menu"), Glyphs.More, () => { App.ClosePopups(); Native.AllowSetForegroundWindow((int)icon.ProcessId); tray.RightClick(icon); }),
+                new(L.T("app.menu"), Glyphs.More, () => { App.ClosePopups(); Native.AllowSetForegroundWindow((int)icon.ProcessId); tray.RightClick(icon); }, Enabled: !icon.StandIn),
                 MenuItem.Sep,
                 new(L.T("quit.app", icon.Name), Glyphs.Close, () => { App.ClosePopups(); TrayHost.QuitApp(icon.ProcessId); }, Danger: true),
             };
