@@ -246,6 +246,16 @@ internal sealed class DrawContext : IDisposable
         {
             var c = _clips.Peek();
             if (r.Right <= c.X || r.X >= c.Right || r.Bottom <= c.Y || r.Y >= c.Bottom) return;
+            // The shader has no clip, so a control sliding out of view (a scrolled list, a panel
+            // still growing) sinks back into the glass as it goes, instead of spilling over.
+            float seen = MathF.Max(0, MathF.Min(r.Bottom, c.Bottom) - MathF.Max(r.Y, c.Y)) / r.H;
+            if (seen < 0.999f)
+            {
+                float k = Math.Clamp((seen - 0.5f) * 2, 0, 1);
+                lift *= k;
+                tintAmount *= k;
+                if (k < 0.01f) return;
+            }
         }
         Bumps.Add(new BumpShape(r, Math.Min(radius, Math.Min(r.W, r.H) / 2), lift, tint, tintAmount));
     }

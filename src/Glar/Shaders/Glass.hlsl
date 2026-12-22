@@ -37,9 +37,9 @@ cbuffer GlassParams : register(b0)
     float4 GlowColor[16];  // rgb: the colour an icon spills into the glass
     float  BumpCount;      // how many of the shapes below are in use
     float3 BumpPad;
-    float4 BumpRect[32];   // xy: centre (px), zw: half size (px)
-    float4 BumpShape[32];  // x: corner radius (px), y: lift (negative: a well), z: edge width (px), w: tint amount
-    float4 BumpTint[32];   // rgb: colour of the glass in the shape
+    float4 BumpRect[48];   // xy: centre (px), zw: half size (px)
+    float4 BumpShape[48];  // x: corner radius (px), y: lift (negative: a well), z: edge width (px), w: tint amount
+    float4 BumpTint[48];   // rgb: colour of the glass in the shape
 };
 
 Texture2D    Backdrop      : register(t0);

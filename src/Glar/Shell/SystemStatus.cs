@@ -444,7 +444,20 @@ internal sealed partial class SystemStatus : IDisposable
         }
     }
 
-    public static void OpenUri(string uri) => Run(uri);
+    /// <summary>Opens a link, a Settings page or a Windows tool.</summary>
+    public static void OpenUri(string uri)
+    {
+        if (!uri.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { Run(uri); return; }
+        try
+        {
+            Native.AllowSetForegroundWindow(-1);
+            UserLaunch.Open(uri); // the browser never inherits administrator rights
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Could not open the browser: {ex.Message}");
+        }
+    }
 
     public static string UserDisplayName()
     {
@@ -460,16 +473,42 @@ internal sealed partial class SystemStatus : IDisposable
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    private static (bool On, bool Admin)? _startup;
+    private static readonly object _startupLock = new();
+
+    /// <summary>
+    /// Registers Glar to start at sign-in (or not). Called whenever settings change, so it
+    /// only does something when the answer is new, and off the UI thread: Task Scheduler is slow.
+    /// </summary>
     public static void SetStartWithWindows(bool on)
+    {
+        var want = (on, on && App.Settings.RunAsAdmin);
+        if (_startup == want) return;
+        _startup = want;
+        Task.Run(() =>
+        {
+            lock (_startupLock) ApplyStartup(want.Item1, want.Item2);
+        });
+    }
+
+    /// <summary>Leaves the registration as it is until the user changes the setting.</summary>
+    public static void KeepStartup(bool on) => _startup = (on, on && App.Settings.RunAsAdmin);
+
+    private static void ApplyStartup(bool on, bool admin)
     {
         try
         {
             // As administrator, a sign-in task starts Glar instead (the Run key can't elevate).
-            bool admin = on && App.Settings.RunAsAdmin;
-            if (admin && Elevation.IsSelfElevated) Elevation.CreateTask();
-            else if (!admin && Elevation.IsSelfElevated) Elevation.DeleteTask();
+            // If there is no such task, the Run key stays: starting normally beats not starting.
+            bool task = false;
+            if (Elevation.IsSelfElevated)
+            {
+                if (admin) task = Elevation.CreateTask();
+                else Elevation.DeleteTask();
+            }
+            else if (admin) task = Elevation.TaskExists();
             using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
-            if (on && !admin && Environment.ProcessPath is { } exe) key.SetValue("Glar", $"\"{exe}\"");
+            if (on && !task && Environment.ProcessPath is { } exe) key.SetValue("Glar", $"\"{exe}\"");
             else key.DeleteValue("Glar", throwOnMissingValue: false);
         }
         catch (Exception ex)

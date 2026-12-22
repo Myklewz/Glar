@@ -14,7 +14,7 @@ namespace Glar;
 /// </summary>
 internal sealed class DockView : PanelView, IDropHandler
 {
-    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock, Trash, Lang, Bell, Desktop, Control }
+    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock, Trash, Lang, Desktop }
 
     private sealed class Item
     {
@@ -101,7 +101,7 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         Kind.Launcher or Kind.App => S,
         Kind.Separator => 1,
-        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell or Kind.Control => MathF.Round(S * 0.58f),
+        Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery => MathF.Round(S * 0.58f),
         Kind.Lang => MathF.Round(MathF.Max(S * 0.58f, Ui.Measure("ENG", 11.5f, FontWeight.SemiBold) + 10)),
         Kind.Desktop => MathF.Round(S * 0.2f),
         Kind.Trash => MathF.Round(S * 0.58f),
@@ -114,7 +114,7 @@ internal sealed class DockView : PanelView, IDropHandler
     private static bool IsStatus(Item it) => it.Kind is Kind.Network or Kind.Volume or Kind.Battery;
 
     private static bool Magnifies(Item it) => it.Kind is Kind.App or Kind.Launcher;
-    private static bool InStatusPane(Item it) => it.Kind is Kind.Chevron or Kind.Lang or Kind.Network or Kind.Volume or Kind.Battery or Kind.Bell or Kind.Control;
+    private static bool InStatusPane(Item it) => it.Kind is Kind.Chevron or Kind.Lang or Kind.Network or Kind.Volume or Kind.Battery;
 
     private static string TimeText => DateTime.Now.ToString("t", L.Culture);
     private static string DateText => DateTime.Now.ToString("ddd d MMM", L.Culture);
@@ -380,12 +380,6 @@ internal sealed class DockView : PanelView, IDropHandler
                 case Kind.Lang:
                     DrawTrayText(dc, it, SystemStatus.LayoutCode(App.Status.CurrentLayout), a);
                     break;
-                case Kind.Control:
-                    DrawTrayGlyph(dc, it, App.Status.DoNotDisturb ? "\uE708" : "\uE9E9", 15, a);
-                    break;
-                case Kind.Bell:
-                    DrawTrayGlyph(dc, it, App.Status.DoNotDisturb ? "\uE708" : "\uEA8F", 15, a);
-                    break;
                 case Kind.Desktop:
                 {
                     // A sliver at the very end: a hairline, lit on hover. Click to show the desktop.
@@ -563,7 +557,6 @@ internal sealed class DockView : PanelView, IDropHandler
         TextS(dc, text, r, 11.5f, alpha * (it == _pressed ? 0.7f : 0.95f), FontWeight.SemiBold);
     }
 
-    /// <summary>The Recycle Bin: Windows' own icon (empty or full), magnified like the apps.</summary>
     private void DrawTrash(DrawContext dc, float cx, Item it, float alpha)
     {
         // A quiet symbol in the glass, like the status icons: somewhere to drop files, not an app.
@@ -862,7 +855,6 @@ internal sealed class DockView : PanelView, IDropHandler
         {
             if (it.Kind == Kind.App) ShowAppMenu(it);
             else if (it.Kind == Kind.Trash) ShowTrashMenu(it);
-            else if (it.Kind == Kind.Bell) ShowBellMenu(it);
             else if (it.Kind == Kind.Lang) ShowLangMenu(it);
             else ShowDockMenu(new Vector2(it.CenterX, Panel.Glass.Y));
             return;
@@ -907,14 +899,6 @@ internal sealed class DockView : PanelView, IDropHandler
             case Kind.Lang:
                 App.Status.SetLayout();
                 break;
-            case Kind.Control:
-                App.TogglePopup(App.ControlPopup, ax);
-                break;
-            case Kind.Bell:
-                App.ClosePopups();
-                // Windows' notification list (with its own do-not-disturb button), as Win+N opens it.
-                Native.SendKeys((Native.VK_LWIN, false), (0x4E, false), (0x4E, true), (Native.VK_LWIN, true));
-                break;
             case Kind.Desktop:
                 App.ClosePopups();
                 Native.SendKeys((Native.VK_LWIN, false), (0x44, false), (0x44, true), (Native.VK_LWIN, true));
@@ -935,22 +919,6 @@ internal sealed class DockView : PanelView, IDropHandler
             MenuItem.Sep,
             new(L.T("open"), Glyphs.Open, () => SystemStatus.OpenBin()),
             new(L.T("bin.empty.action"), "\uE74D", () => s.EmptyBin(), Enabled: s.BinItems > 0, Danger: true),
-        }, MenuPoint(it));
-    }
-
-    private void ShowBellMenu(Item it)
-    {
-        var s = App.Status;
-        App.ShowMenuAt(new List<MenuItem>
-        {
-            new(L.T("notifications"), Header: true),
-            new(s.DoNotDisturb ? L.T("dnd.off") : L.T("dnd.on"), "\uE708", () =>
-            {
-                s.ToggleDoNotDisturb();
-                Osd.Show("\uE708", L.T("dnd"), s.DoNotDisturb ? L.T("on") : L.T("off"), s.DoNotDisturb);
-            }),
-            MenuItem.Sep,
-            new(L.T("notification.settings"), Glyphs.Settings, () => SystemStatus.OpenUri("ms-settings:notifications")),
         }, MenuPoint(it));
     }
 
@@ -1406,9 +1374,7 @@ internal sealed class DockView : PanelView, IDropHandler
             Kind.Clock => DateTime.Now.ToString("D", L.Culture),
             Kind.Trash => App.Status.BinItems > 0 ? $"{L.T("bin")} · {L.T("bin.items", App.Status.BinItems)}" : L.T("bin"),
             Kind.Lang => SystemStatus.LayoutName(App.Status.CurrentLayout),
-            Kind.Bell => App.Status.DoNotDisturb ? $"{L.T("notifications")} · {L.T("dnd")}" : L.T("notifications"),
             Kind.Desktop => L.T("show.desktop"),
-            Kind.Control => L.T("control.center"),
             _ => "",
         };
         if (text.Length == 0) return;

@@ -55,7 +55,7 @@ internal sealed partial class GlassEngine : IDisposable
     }
 
     /// <summary>Glass shapes per panel: raised buttons and tiles, pressed-in wells.</summary>
-    public const int MaxBumps = 32;
+    public const int MaxBumps = 48;
 
     private IDXGIFactory2? _factory;
     private ID3D11Device? _device;

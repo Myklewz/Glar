@@ -125,7 +125,8 @@ internal sealed class Wireless
                 ? await _adapter.ConnectAsync(net.Raw, WiFiReconnectionKind.Automatic)
                 : await _adapter.ConnectAsync(net.Raw, WiFiReconnectionKind.Automatic, new PasswordCredential { Password = password });
             bool ok = result.ConnectionStatus == WiFiConnectionStatus.Success;
-            if (!ok) JoinFailed = net.Ssid;
+            // The first try at a secured network is to see if Windows knows it; asking for the password isn't a failure.
+            if (!ok && (password is not null || !net.Secure)) JoinFailed = net.Ssid;
             return ok;
         }
         catch (Exception ex)

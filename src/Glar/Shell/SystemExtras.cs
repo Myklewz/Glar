@@ -346,6 +346,7 @@ internal sealed partial class SystemStatus
     public bool EjectAndTell(Drive drive)
     {
         bool ok = Eject(drive);
+        if (ok) App.ClosePopups(); // the confirmation takes the panel's place
         Osd.Show("\uE88E", drive.Label, ok ? L.T("eject.done") : L.T("eject.busy"), ok);
         return ok;
     }
@@ -441,7 +442,8 @@ internal sealed partial class SystemStatus
             using var k = Registry.CurrentUser.CreateSubKey(ToastsKey);
             k.SetValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED", DoNotDisturb ? 1 : 0, RegistryValueKind.DWord);
             DoNotDisturb = !DoNotDisturb;
-            SendMessageTimeoutW(0xFFFF, 0x001A /* WM_SETTINGCHANGE */, 0, "Notifications", 2, 200, out _);
+            // Off the UI thread: a program that hangs would hold it up.
+            Task.Run(() => SendMessageTimeoutW(0xFFFF, 0x001A /* WM_SETTINGCHANGE */, 0, "Notifications", 2, 200, out _));
             Version++;
         }
         catch (Exception ex)

@@ -317,12 +317,8 @@ internal static class OpenWith
             Native.AllowSetForegroundWindow(-1);
             if (exe is not null && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                // ArgumentList quotes each item properly (paths with spaces, URLs with &).
-                var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
-                foreach (var item in payload.All) psi.ArgumentList.Add(item);
                 var dir = payload.Paths.Select(Path.GetDirectoryName).FirstOrDefault(d => !string.IsNullOrEmpty(d) && Directory.Exists(d));
-                if (dir is not null) psi.WorkingDirectory = dir;
-                Process.Start(psi);
+                UserLaunch.Program(exe, payload.All.ToList(), dir);
                 return true;
             }
             if (!app.IsExe && payload.Paths.Count > 0)

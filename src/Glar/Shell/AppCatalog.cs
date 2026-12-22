@@ -23,9 +23,13 @@ internal sealed class AppEntry
         try
         {
             Native.AllowSetForegroundWindow(-1);
-            if (IsExe)
+            if (IsExe && admin)
             {
-                Process.Start(new ProcessStartInfo(Id[4..]) { UseShellExecute = true, Verb = admin ? "runas" : "" });
+                Process.Start(new ProcessStartInfo(Id[4..]) { UseShellExecute = true, Verb = "runas" });
+            }
+            else if (IsExe)
+            {
+                UserLaunch.Open(Id[4..]);
             }
             else if (admin && TargetPath is not null && File.Exists(TargetPath))
             {
@@ -33,7 +37,7 @@ internal sealed class AppEntry
             }
             else
             {
-                Process.Start(new ProcessStartInfo(@"shell:AppsFolder\" + Id) { UseShellExecute = true });
+                UserLaunch.Open(@"shell:AppsFolder\" + Id);
             }
         }
         catch (Exception ex)

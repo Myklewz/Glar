@@ -15,6 +15,7 @@ internal sealed class ControlView : PopupView
     private const string BtGlyph = "\uE702", MoonGlyph = "\uE708", NightGlyph = "\uE793", SunGlyph = "\uE706";
     private string? _pressed;
     private string? _drag;
+    private float _wheel;
     private (int, int, int) _version = (-1, -1, -1);
     private bool _fresh = true;
 
@@ -137,8 +138,9 @@ internal sealed class ControlView : PopupView
 
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
-        if (button == MouseButton.Left && S.Screen.Available && BrightRect.Contains(p)) { _drag = "bright"; Panel.CaptureMouse(); DragTo(p); return; }
-        if (button == MouseButton.Left && VolumeRect.Contains(p))
+        if (button != MouseButton.Left) return;
+        if (S.Screen.Available && BrightRect.Contains(p)) { _drag = "bright"; Panel.CaptureMouse(); DragTo(p); return; }
+        if (VolumeRect.Contains(p))
         {
             if (p.X < VolumeRect.X + CapH) { _pressed = "mute"; return; }
             _drag = "vol"; Panel.CaptureMouse(); DragTo(p); return;
@@ -162,7 +164,14 @@ internal sealed class ControlView : PopupView
 
     public override void OnMouseWheel(Vector2 p, float notches)
     {
-        if (S.Screen.Available && BrightRect.Contains(p)) S.Screen.Set(S.Screen.Value + (int)(notches * 5));
+        if (S.Screen.Available && BrightRect.Contains(p))
+        {
+            // Touchpads scroll in small fractions of a notch: add them up.
+            _wheel += notches * 5;
+            int step = (int)_wheel;
+            _wheel -= step;
+            if (step != 0) S.Screen.Set(S.Screen.Value + step);
+        }
         else S.SetVolume(S.Volume + notches * 0.02f);
         Invalidate();
     }
@@ -179,7 +188,7 @@ internal sealed class ControlView : PopupView
         {
             _pressed = null;
             S.ToggleMute();
-            Osd.Volume();
+            Invalidate();
             return;
         }
         string? hit = Hit(p);
@@ -190,14 +199,10 @@ internal sealed class ControlView : PopupView
         switch (hit)
         {
             case "wifi":
-                bool wifi = !W.WifiOn;
-                _ = W.SetWifiAsync(wifi);
-                Osd.Show(Glyphs.Wifi, "Wi‑Fi", wifi ? L.T("on") : L.T("off"), wifi);
+                _ = W.SetWifiAsync(!W.WifiOn);
                 break;
             case "bt":
-                bool bt = !W.BluetoothOn;
-                _ = W.SetBluetoothAsync(bt);
-                Osd.Show(BtGlyph, "Bluetooth", bt ? L.T("on") : L.T("off"), bt);
+                _ = W.SetBluetoothAsync(!W.BluetoothOn);
                 break;
             case "wifi.more":
             case "bt.more":
@@ -211,11 +216,9 @@ internal sealed class ControlView : PopupView
                 break;
             case "dnd":
                 S.ToggleDoNotDisturb();
-                Osd.Show(MoonGlyph, L.T("dnd"), S.DoNotDisturb ? L.T("on") : L.T("off"), S.DoNotDisturb);
                 break;
             case "night":
                 S.ToggleNightLight();
-                Osd.Show(NightGlyph, L.T("nightlight"), S.NightLight ? L.T("on") : L.T("off"), S.NightLight);
                 break;
         }
     }

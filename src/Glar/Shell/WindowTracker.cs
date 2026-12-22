@@ -14,6 +14,8 @@ internal sealed class TrackedWindow
     public bool Flashing { get; set; }
     public long Order { get; init; }
 
+    private int _restore; // counts restores and minimises, so a late retry can tell it is out of date
+
     public void Activate()
     {
         Native.AllowSetForegroundWindow(-1);
@@ -23,7 +25,8 @@ internal sealed class TrackedWindow
         Native.NudgeInput();
         Native.SetForegroundWindow(Handle);
         Flashing = false;
-        if (wasIconic) Task.Delay(350).ContinueWith(_ => EnsureRestored());
+        int attempt = ++_restore;
+        if (wasIconic) Task.Delay(350).ContinueWith(_ => EnsureRestored(attempt));
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void SwitchToThisWindow(nint hwnd, bool altTab);
@@ -32,8 +35,9 @@ internal sealed class TrackedWindow
     /// Some windows ignore the first restore (consoles while busy, windows of other
     /// sessions' tools). Try the other ways Windows offers, and log what happened.
     /// </summary>
-    private void EnsureRestored()
+    private void EnsureRestored(int attempt)
     {
+        if (attempt != _restore) return; // minimised again in the meantime
         if (!Native.IsWindow(Handle) || !Native.IsIconic(Handle)) return;
         SwitchToThisWindow(Handle, true);
         Thread.Sleep(200);
@@ -46,7 +50,11 @@ internal sealed class TrackedWindow
         if (elevated && !Native.IsElevated((uint)Environment.ProcessId)) Glar.App.Elevated(this);
     }
 
-    public void Minimize() => Native.ShowWindow(Handle, Native.SW_MINIMIZE);
+    public void Minimize()
+    {
+        _restore++;
+        Native.ShowWindow(Handle, Native.SW_MINIMIZE);
+    }
     public void Close() => Native.PostMessageW(Handle, Native.WM_CLOSE, 0, 0);
 }
 

@@ -11,12 +11,6 @@ namespace Glar;
 internal static class Osd
 {
     public static void Show(string glyph, string title, string sub, bool on = true) => App.ShowOsd(glyph, title, sub, on);
-
-    public static void Volume()
-    {
-        var s = App.Status;
-        Show(s.VolumeGlyph, L.T("volume"), s.Muted ? L.T("mute") : $"{(int)Math.Round(s.Volume * 100)} %", !s.Muted);
-    }
 }
 
 internal sealed class OsdView : PopupView

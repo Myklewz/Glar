@@ -133,13 +133,14 @@ float4 GlassPixel(float2 pixel)
     float bumpShade = 0.0;
     float bumpTintAmount = 0.0;
     float3 bumpTint = float3(0.0, 0.0, 0.0);
-    for (int j = 0; j < 32; j++)
+    for (int j = 0; j < 48; j++)
     {
         if (float(j) >= BumpCount) break;
         float4 brect = BumpRect[j];
         float4 bshape = BumpShape[j];
         float2 bp = pixel - brect.xy;
         float bd = RoundBoxDistance(bp, brect.zw, bshape.x);
+        if (bd > 9.0 * Scale) continue; // too far away to cast a shadow here
         if (bd > 0.0)
         {
             // Just outside a raised shape: a soft shadow, a little heavier below it.

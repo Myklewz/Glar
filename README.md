@@ -189,7 +189,8 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 
 Right-click the dock and choose *Settings*. Among the switches there: the Recycle Bin on the dock, the minimise
 animation, and *Run as administrator*, which starts Glar elevated at sign-in so it can also restore windows that run
-as administrator (Windows doesn't let a normal app touch those). Everything is stored in `%APPDATA%\Glar`. The file `glass.json` there
+as administrator (Windows doesn't let a normal app touch those). Apps you open from an elevated Glar still start with
+your normal rights. While it's on, Windows blocks dragging files from normal apps onto the dock. Everything is stored in `%APPDATA%\Glar`. The file `glass.json` there
 describes the glass itself and is reloaded the moment it changes, so the look can be tuned live:
 
 <details>

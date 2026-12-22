@@ -43,7 +43,7 @@ internal static class ShellFiles
         try
         {
             Native.AllowSetForegroundWindow(-1);
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            UserLaunch.Open(path);
         }
         catch (Exception ex)
         {

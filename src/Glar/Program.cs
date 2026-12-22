@@ -30,7 +30,17 @@ internal static class Program
             try { System.Diagnostics.Process.GetProcessById(oldPid).WaitForExit(15000); } catch { /* already gone */ }
         }
 
-        using var singleInstance = new Mutex(true, @"Local\Glar.SingleInstance", out bool isFirst);
+        Mutex singleInstance;
+        bool isFirst;
+        try
+        {
+            singleInstance = new Mutex(true, @"Local\Glar.SingleInstance", out isFirst);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return 0; // Glar already runs, as administrator
+        }
+        using var _ = singleInstance;
         if (!isFirst) return 0;
 
         // Formerly Glass Dock: bring its settings and install over to the new name.

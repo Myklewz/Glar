@@ -74,6 +74,9 @@ internal sealed class Brightness
             finally
             {
                 Interlocked.Exchange(ref _busy, 0);
+                // A value that arrived just as the loop ended still has to go out.
+                int late = Volatile.Read(ref _pending);
+                if (late >= 0) Set(late);
             }
         });
     }

@@ -144,6 +144,7 @@ internal sealed class App : IDisposable
         _hooks.Start();
         // Only the installed copy starts with Windows: a copy tried from Downloads mustn't register itself.
         if (Installer.RunningInstalled || !_settings.StartWithWindows || _settings.RunAsAdmin && Elevation.IsSelfElevated) SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
+        else SystemStatus.KeepStartup(_settings.StartWithWindows);
 
         _dock.Show(animate: true);
         long now0 = Environment.TickCount64;
@@ -169,6 +170,7 @@ internal sealed class App : IDisposable
         _hwnd = Native.CreateWindowExW(Native.WS_EX_TOOLWINDOW, "Glar.Main", "Glar", Native.WS_POPUP, 0, 0, 0, 0, 0, 0, wc.hInstance, 0);
         _shellHookMsg = Native.RegisterWindowMessageW("SHELLHOOK");
         _taskbarCreatedMsg = Native.RegisterWindowMessageW("TaskbarCreated");
+        Elevation.Accept(_hwnd, _shellHookMsg, _taskbarCreatedMsg);
         Native.RegisterShellHookWindow(_hwnd);
         if (!Native.RegisterHotKey(_hwnd, HotkeyScreenshot, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 'S'))
         {
@@ -964,7 +966,8 @@ internal sealed class App : IDisposable
             // Whatever happens to the animation, the window comes back.
             Task.Delay(1500).ContinueWith(_ => Post(() =>
             {
-                if (!Native.IsIconic(w.Handle)) return;
+                // Only if this restore is still the one pending: the window may have been minimised again since.
+                if (app._genieRestoring != w.Handle || !Native.IsIconic(w.Handle)) return;
                 Log.Write($"Genie restore of {w.App.Name} didn't finish: restoring it directly");
                 app._genieRestoring = 0;
                 w.Activate();
@@ -1400,7 +1403,8 @@ internal sealed class App : IDisposable
     public static void ShowOsd(string glyph, string title, string sub, bool on)
     {
         var app = Current;
-        if (app._fullscreen) return;
+        // With a panel open, the control itself shows the change; a card on top would only cover it.
+        if (app._fullscreen || app._stack.Count > 0) return;
         var view = (OsdView)app._osd.View;
         view.Set(glyph, title, sub, on);
         view.Placement = Placement.AboveDock;
@@ -1577,7 +1581,6 @@ internal sealed class App : IDisposable
         }
         SaveSettings();
         SystemStatus.SetStartWithWindows(Settings.StartWithWindows);
-        Osd.Show(Glyphs.Shield, L.T("run.as.admin"), L.T(on ? "on" : "off"), on);
     }
 
     /// <summary>Swaps in the downloaded update and restarts.</summary>

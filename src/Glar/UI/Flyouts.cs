@@ -447,13 +447,12 @@ internal sealed class VolumeView : PopupView
 
 internal sealed class NetworkView : PopupView
 {
-    private const float Wd = 360, Pad = 18, StatusH = 92, DiscD = 50, ToggleH = 92, BrightH = 46, TitleH = 30, NetH = 40, PwH = 48, LinkH = 40;
+    private const float Wd = 360, Pad = 18, StatusH = 92, DiscD = 50, ToggleH = 92, TitleH = 30, NetH = 40, PwH = 48, LinkH = 40;
     private const int MaxNets = 6;
-    private const string SunGlyph = "\uE706", BtGlyph = "\uE702", MoonGlyph = "\uE708", NightGlyph = "\uE793", RefreshGlyph = "\uE72C";
+    private const string BtGlyph = "\uE702", RefreshGlyph = "\uE72C";
     private string? _pressed;
-    private (int, int, int) _version = (-1, -1, -1);
+    private (int, int) _version = (-1, -1);
     private bool _fresh = true;
-    private bool _brightDrag;
     // Typing a Wi‑Fi password for this network.
     private string? _pwFor;
     private string _pw = "";
@@ -462,7 +461,7 @@ internal sealed class NetworkView : PopupView
     private static SystemStatus S => App.Status;
     private static Wireless W => App.Status.Radios;
 
-    private enum El { Toggle, Bright, WifiTitle, Net, Password, Join, Notice, BtTitle, Bt, More, Link }
+    private enum El { Toggle, WifiTitle, Net, Password, Join, Notice, BtTitle, Bt, More, Link }
     private sealed record Elem(El Kind, string Key, RectF R, string Glyph = "", string Text = "", bool On = false, object? Data = null);
 
     private List<(string Key, string Glyph, string Text, bool On)> Toggles()
@@ -557,9 +556,8 @@ internal sealed class NetworkView : PopupView
             _fresh = false;
             _ = W.ScanAsync();
             _ = W.RefreshBluetoothAsync();
-            S.Screen.Refresh(Native.MonitorFromWindow(Panel.InputHandle, Native.MONITOR_DEFAULTTONEAREST));
         }
-        var v = (S.Version, W.Version, S.Screen.Version);
+        var v = (S.Version, W.Version);
         if (v != _version) { _version = v; Invalidate(); }
         if (_pwFor is not null)
         {
@@ -613,9 +611,6 @@ internal sealed class NetworkView : PopupView
                     Ui.DiscAction(dc, r, e.Glyph, e.Text, Anim("t." + e.Key, e.On ? 1 : 0), Hover(area), _pressed == e.Key, r.W + 28);
                     break;
                 }
-                case El.Bright:
-                    Ui.Capsule(dc, r, S.Screen.Value / 100f, SunGlyph, $"{S.Screen.Value}", hover || _brightDrag);
-                    break;
                 case El.WifiTitle:
                 case El.BtTitle:
                     dc.Text(e.Text, new RectF(r.X + 4, r.Y, r.W - 40, r.H), 12, dc.InkColor(0.5f), weight: FontWeight.SemiBold);
@@ -698,38 +693,12 @@ internal sealed class NetworkView : PopupView
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
         var e = Hit(p);
-        if (button == MouseButton.Left && e?.Kind == El.Bright)
-        {
-            _brightDrag = true;
-            Panel.CaptureMouse();
-            SetBrightness(p, e.R);
-            return;
-        }
-        _pressed = e?.Key;
+        _pressed = button == MouseButton.Left ? e?.Key : null;
         Invalidate();
-    }
-
-    public override void OnMouseMove(Vector2 p)
-    {
-        base.OnMouseMove(p);
-        if (_brightDrag && Elems().FirstOrDefault(x => x.Kind == El.Bright) is { } b) SetBrightness(p, b.R);
-    }
-
-    private static void SetBrightness(Vector2 p, RectF r) => S.Screen.Set((int)Math.Round((p.X - r.X) / r.W * 100));
-
-    public override void OnMouseWheel(Vector2 p, float notches)
-    {
-        if (Elems().FirstOrDefault(x => x.Kind == El.Bright) is { } b && b.R.Contains(p)) S.Screen.Set(S.Screen.Value + (int)(notches * 5));
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
     {
-        if (_brightDrag)
-        {
-            _brightDrag = false;
-            Panel.ReleaseMouse();
-            return;
-        }
         var e = Hit(p);
         bool same = e is not null && e.Key == _pressed;
         _pressed = null;
@@ -741,11 +710,9 @@ internal sealed class NetworkView : PopupView
                 switch (e.Key)
                 {
                     case "wifi":
-                        Osd.Show(Glyphs.Wifi, "Wi‑Fi", W.WifiOn ? L.T("off") : L.T("on"), !W.WifiOn);
                         _ = W.SetWifiAsync(!W.WifiOn).ContinueWith(_ => W.ScanAsync());
                         break;
                     case "bt":
-                        Osd.Show(BtGlyph, "Bluetooth", W.BluetoothOn ? L.T("off") : L.T("on"), !W.BluetoothOn);
                         _ = W.SetBluetoothAsync(!W.BluetoothOn);
                         break;
                 }
@@ -787,19 +754,26 @@ internal sealed class NetworkView : PopupView
     private async Task JoinAsync(Wireless.WifiNet n, string? password = null)
     {
         bool ok = await W.JoinAsync(n, password);
-        if (ok)
+        // The answer arrives on another thread; the panel belongs to this one.
+        App.Post(() =>
         {
-            _pwFor = null;
-            _pw = "";
-        }
-        else if (n.Secure && password is null)
-        {
-            _pwFor = n.Ssid;
-            _pw = "";
-            Panel.Activate();
-        }
-        Invalidate();
+            if (!Panel.Wanted) return;
+            if (ok)
+            {
+                _pwFor = null;
+                _pw = "";
+            }
+            else if (n.Secure && password is null)
+            {
+                _pwFor = n.Ssid;
+                _pw = "";
+                Panel.Activate();
+            }
+            Invalidate();
+        });
     }
+
+    public override void OnDeactivated() => App.PopupDeactivated();
 
     public override void OnChar(char c)
     {

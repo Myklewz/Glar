@@ -92,11 +92,23 @@ internal static class Elevation
         if (TaskExists()) Schtasks($"/Delete /F /TN \"{TaskName}\"");
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ChangeWindowMessageFilterEx(nint hwnd, uint msg, uint action, nint info);
+
+    /// <summary>
+    /// Lets ordinary programs send this message to one of our windows while Glar is elevated.
+    /// Windows blocks that otherwise, and tray icons, for one, arrive that way.
+    /// </summary>
+    public static void Accept(nint hwnd, params uint[] messages)
+    {
+        foreach (var m in messages) ChangeWindowMessageFilterEx(hwnd, m, 1 /* MSGFLT_ALLOW */, 0);
+    }
+
     private static bool Schtasks(string args, bool log = true)
     {
         try
         {
-            var psi = new ProcessStartInfo("schtasks.exe", args)
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), args)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,

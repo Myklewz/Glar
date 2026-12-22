@@ -117,6 +117,7 @@ internal sealed class TrayHost : IDisposable
             Log.Write("Tray host window could not be created.");
             return;
         }
+        Elevation.Accept(_hwnd, Native.WM_COPYDATA, _taskbarCreated);
         KeepOnTop();
         // Ask every app to add its icons again; they will now reach us first.
         Native.SendNotifyMessageW(Native.HWND_BROADCAST, _taskbarCreated, 0, 0);

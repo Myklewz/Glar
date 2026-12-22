@@ -15,7 +15,7 @@
     <ApplicationIcon>Assets\Glar.ico</ApplicationIcon>
     <AssemblyName>Glar</AssemblyName>
     <RootNamespace>Glar</RootNamespace>
-    <VersionPrefix>1.1.0</VersionPrefix>
+    <VersionPrefix>1.1.1</VersionPrefix>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 
