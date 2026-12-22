@@ -9,6 +9,7 @@ Requires Windows 10 version 2004 or later, or Windows 11.
 - **Effects.** Closed windows shatter where you clicked. Flung windows bounce and knock each other away. Apps that stop answering turn to stone, and *Force quit* crushes them. Deleted files are shredded, files dropped on the bin fall into a black hole, pinned apps are stamped into the dock, uninstalled ones turn to dust, and locking or shutting down from the launcher takes the whole desktop with it. *Effects* in the dock's menu switches each on or off.
 - **Dragging onto the dock works while Glar runs as administrator.** Windows kept Explorer and other ordinary apps from dropping anything on it.
 - **Pinning by dragging.** Apps and shortcuts dropped anywhere on the dock are pinned, instead of opening with whichever icon was underneath, and the icons no longer slide away during a drag.
+- **Drag apps from the launcher onto the dock**, to exactly where you want them. Files found by the search can be dragged out too.
 - **Undo close.** Ctrl+Alt+Z puts the pieces back together and opens the app again in the same place.
 - **File to phone.** Drop files on the phone that appears on the dock, scan the code, and download them over your own Wi‑Fi.
 - **Mini windows.** Ctrl+Alt+M shrinks a window into a small live tile that stays on top.
@@ -17,9 +18,11 @@ Requires Windows 10 version 2004 or later, or Windows 11.
 
 ### Fixed
 
+- **Force quit** ends the whole app. Steam and others like it no longer come straight back, and games started from them keep running.
+- **Search finds programs by their file name**: "cmd" gives Command Prompt, "regedit" the Registry Editor.
+- The dock and its panels keep moving while a file is dragged out of Glar.
 - **Minimising from the dock** works again when Windows reports the wrong window in front, and with windows that ignore the first request.
 - **Run as administrator** also applies when Glar is opened by hand, not only at sign-in, and the switch shows what is really the case.
-
 - **Run as administrator:** apps opened from the dock or launcher now start with your normal rights instead of inheriting Glar's, and tray icons keep arriving. Opening Glar a second time no longer fails.
 - **Background apps show up reliably.** Glar no longer misses icons at sign-in or when Explorer restarts, keeps the icon of an app that restarts, shows more than 16, and on Windows 11 also lists running tray apps that never send their icon.
 - If the sign-in task can't be created, Glar still starts with Windows the normal way.

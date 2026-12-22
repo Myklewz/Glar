@@ -1,5 +1,5 @@
 # Runs Glar on this desktop, uses it, takes screenshots and collects its log.
-param([string]$Exe, [ValidateSet("windows", "files", "drag")][string]$Part = "windows")
+param([string]$Exe, [ValidateSet("windows", "files", "drag", "apps")][string]$Part = "windows")
 $ErrorActionPreference = "Continue"
 $out = New-Item -ItemType Directory -Force try-out
 $script:failed = @()
@@ -206,6 +206,56 @@ Check "live: undo puts it back" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]:
 Play "swallow"; Start-Sleep -Milliseconds 350; Burst "c-hole" 5 200; Start-Sleep 2
 Play "shutdown"; Burst "c-shutdown" 8 350; Start-Sleep 3
 Play "crush"; Burst "c-crush" 5 200; Start-Sleep 2
+}
+
+if ($Part -eq "apps") {
+# Search by program name, and dragging a result onto the dock
+function Type($t) { foreach ($c in $t.ToUpper().ToCharArray()) { [W]::keybd_event([byte]$c,0,0,[UIntPtr]::Zero); [W]::keybd_event([byte]$c,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 } }
+function Found { Get-Content "$dir\trace.txt" | Where-Object { $_ -match "^Found" } }
+function Drag($from, $to, $shot) {
+  [W]::SetCursorPos($from.X, $from.Y) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 200
+  for ($k = 1; $k -le 20; $k++) { [W]::SetCursorPos($from.X + ($to.X - $from.X) * $k / 20, $from.Y + ($to.Y - $from.Y) * $k / 20) | Out-Null; [W]::mouse_event(1,0,1,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 30; if ($k -eq 10) { Shot "$shot-way" } }
+  Start-Sleep -Milliseconds 600; Shot "$shot-over"
+}
+$l = Item "^Launcher"; [W]::Click($l.X, $l.Y); Start-Sleep 3; Shot "e-launcher"
+$first = Item "^Found2"; $name = ((Found)[2] -split "`t")[0] -replace "^Found2 ", ""; "dragging $name"
+Drag $first (Item "^Launcher") "e-grid"; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2; Shot "e-grid-done"
+$pins = (Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json).Pinned; "pinned: $pins"
+Check "an app dragged from the launcher is pinned" (@($pins).Count -eq 1)
+Check "the launcher stays open" ((Found).Count -gt 0)
+$before = (Get-Process cmd -ErrorAction SilentlyContinue).Count
+Type "cmd"; Start-Sleep 2; Shot "e-cmd"; Found
+Check "cmd finds Command Prompt first" ((Found)[0] -match "^Found0 Command Prompt")
+Drag (Item "^Found0") (Item "^Chevron") "e-list"
+[W]::keybd_event(27,0,0,[UIntPtr]::Zero); [W]::keybd_event(27,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2
+Check "Esc calls a drag off" (@((Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json).Pinned).Count -eq 1)
+Drag (Item "^Found0") (Item "^Chevron") "e-list"; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2; Shot "e-list-done"
+Check "a search result dragged to the dock is pinned" (@((Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json).Pinned).Count -eq 2)
+[W]::keybd_event(13,0,0,[UIntPtr]::Zero); [W]::keybd_event(13,0,2,[UIntPtr]::Zero); Start-Sleep 3; Shot "e-cmd-open"
+Check "Enter opens it" ((Get-Process cmd -ErrorAction SilentlyContinue).Count -gt $before)
+
+# An app like Steam: its window belongs to a helper that the main program keeps starting again. It also started a game.
+$fake = "$env:PUBLIC\Vapor"; New-Item -ItemType Directory -Force "$fake\bin", "$fake\games\Quest" | Out-Null
+@'
+using System; using System.Diagnostics; using System.IO; using System.Threading; using System.Windows.Forms;
+static class P { [STAThread] static void Main(string[] a) {
+  string me = Path.GetFileNameWithoutExtension(Application.ExecutablePath), dir = Path.GetDirectoryName(Application.ExecutablePath);
+  if (me != "vapor") { Application.Run(new Form { Text = me, Width = 500, Height = 320, StartPosition = FormStartPosition.CenterScreen }); return; }
+  Process.Start(Path.Combine(dir, @"games\Quest\quest.exe")); Thread.Sleep(1500);
+  while (true) { using (var p = Process.Start(Path.Combine(dir, @"bin\vaporwebhelper.exe"))) p.WaitForExit(); Thread.Sleep(300); }
+} }
+'@ | Set-Content vapor.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$fake\vapor.exe" /r:System.Windows.Forms.dll vapor.cs
+Copy-Item "$fake\vapor.exe" "$fake\bin\vaporwebhelper.exe"; Copy-Item "$fake\vapor.exe" "$fake\games\Quest\quest.exe"
+Start-Process "$fake\vapor.exe"; Start-Sleep 5
+Stop-Process -Name vaporwebhelper -Force; Start-Sleep 3
+Check "the stand-in comes back when only its window is ended" ($null -ne (Get-Process vaporwebhelper -ErrorAction SilentlyContinue))
+$v = [W]::FindWindowW($null, "vaporwebhelper"); [W]::SetForegroundWindow($v) | Out-Null; Start-Sleep 2; Shot "f-steam"
+"in front is the helper: $([W]::GetForegroundWindow() -eq $v)"
+Play "crush"; Start-Sleep 5; Shot "f-steam-gone"
+Get-Process vapor*, quest -ErrorAction SilentlyContinue | Format-Table Name, Id | Out-String
+Check "force quit ends the whole app, for good" ($null -eq (Get-Process vapor* -ErrorAction SilentlyContinue))
+Check "the game it started keeps running" ($null -ne (Get-Process quest -ErrorAction SilentlyContinue))
 }
 
 Check "no effect failed" (-not (Select-String -Path "$dir\log.txt" -Pattern "Effects failed|could not start|Effects:|Screen picture" -Quiet))

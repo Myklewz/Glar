@@ -86,7 +86,7 @@ internal sealed class LauncherView : PopupView
             _recentCount = 0;
             string q = Ui.Fold(_query.Trim());
             _results = apps
-                .Select(a => (App: a, Score: Score(Ui.Fold(a.Name), q)))
+                .Select(a => (App: a, Score: Math.Max(Score(Ui.Fold(a.Name), q), ProgramScore(a, q))))
                 .Where(x => x.Score > 0)
                 .OrderByDescending(x => x.Score)
                 .ThenBy(x => x.App.Name.Length)
@@ -131,7 +131,9 @@ internal sealed class LauncherView : PopupView
         // Settings pages and Windows tools, by name or by what people type ("gpu", "hz").
         // A tool that is also a Start menu app (listed above) isn't shown twice.
         var shown = new HashSet<string>(list.Select(r => Ui.Fold(r.Title)));
+        var programs = _results.Take(6).Select(a => Path.GetFileNameWithoutExtension(a.TargetPath)).ToHashSet();
         var pages = SettingsCatalog.Pages
+            .Where(pg => !programs.Contains(pg.Uri))
             .Select(pg => (P: pg, Score: Math.Max(Score(Ui.Fold(SettingsCatalog.Name(pg)), q),
                 Math.Max(Score(Ui.Fold(pg.En), q) - 5, KeywordScore(pg, q)))))
             .Where(x => x.Score > 0 && !shown.Contains(Ui.Fold(SettingsCatalog.Name(x.P))))
@@ -201,6 +203,31 @@ internal sealed class LauncherView : PopupView
         var parts = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length > 1 && parts.All(p => name.Contains(p, StringComparison.Ordinal))) return 30;
         return 0;
+    }
+
+    /// <summary>
+    /// Finds an app by its program too: "cmd" is Command Prompt, "regedit" is Registry Editor.
+    /// Only for the program itself, not for the shortcuts that run something else through it.
+    /// </summary>
+    private static int ProgramScore(AppEntry app, string q)
+    {
+        if (q.Length < 2 || app.TargetPath is null) return 0;
+        string file = Path.GetFileName(app.TargetPath), typed = q.EndsWith(".exe", StringComparison.Ordinal) ? q : q + ".exe";
+        if (!app.Id.EndsWith(file, StringComparison.OrdinalIgnoreCase) || file is "update.exe" or "setup.exe" or "launcher.exe") return 0;
+        if (file == typed) return 110;
+        return q.Length >= 3 && file.StartsWith(q, StringComparison.Ordinal) ? 45 : 0;
+    }
+
+    /// <summary>For tools/try.ps1: what the launcher shows, and where.</summary>
+    public IEnumerable<string> Trace()
+    {
+        for (int i = 0; i < Count && i < 40; i++)
+        {
+            var r = ListMode ? RowRect(i) : CellRect(i);
+            if (!GridRect.Contains(new Vector2(r.CenterX, r.CenterY))) continue;
+            var p = Panel.ToScreen(new Vector2(r.CenterX, r.CenterY));
+            yield return $"Found{i} {(ListMode ? _list[i].Title : _results[i].Name)}\t{(ListMode ? _list[i].Kind : ResultKind.App)}\t{p.X}\t{p.Y}";
+        }
     }
 
     private int Rows => (int)Math.Ceiling(_results.Count / Cols);
@@ -474,21 +501,47 @@ internal sealed class LauncherView : PopupView
         return -1;
     }
 
+    private Vector2 _pressPos;
+    private bool _canDrag;
+
     public override void OnMouseMove(Vector2 p)
     {
         if (Vector2.DistanceSquared(p, Mouse) > 4) _keyboardNav = false;
         base.OnMouseMove(p);
+        if (App.DraggingApp) { App.MoveAppDrag(); return; }
+        if (!_canDrag || _pressedCell < 0 || Vector2.Distance(p, _pressPos) < 7 || Native.GetKeyState(0x01) >= 0) return;
+        // Dragged: an app goes onto the dock, a file anywhere.
+        int cell = _pressedCell;
+        _canDrag = false;
+        _pressedCell = -1;
+        Invalidate();
+        var app = ListMode ? cell < _list.Count && _list[cell].Kind == ResultKind.App ? _list[cell].App : null : cell < _results.Count ? _results[cell] : null;
+        if (app is not null) App.BeginAppDrag(app);
+        else if (ListMode && cell < _list.Count && _list[cell].Path is { } path)
+        {
+            Panel.ReleaseMouse();
+            ShellFiles.DragOut(Panel.InputHandle, path);
+        }
     }
 
     public override void OnMouseDown(Vector2 p, MouseButton button)
     {
         _pressedCell = CellAt(p);
+        _pressPos = p;
+        _canDrag = button == MouseButton.Left && _pressedCell >= 0;
+        if (_canDrag) Panel.CaptureMouse(); // a quick pull leaves the launcher at once
         _pressedButton = PowerRect.Contains(p) ? "power" : SettingsRect.Contains(p) ? "settings" : UserRect.Contains(p) ? "user" : null;
         Invalidate();
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
     {
+        if (button == MouseButton.Left)
+        {
+            Panel.ReleaseMouse();
+            _canDrag = false;
+            if (App.DraggingApp) { App.DropApp(); return; }
+        }
         int cell = CellAt(p);
         string? btn = PowerRect.Contains(p) ? "power" : SettingsRect.Contains(p) ? "settings" : UserRect.Contains(p) ? "user" : null;
         bool sameCell = cell >= 0 && cell == _pressedCell;
@@ -540,6 +593,9 @@ internal sealed class LauncherView : PopupView
         if (ListMode && vk is Native.VK_LEFT or Native.VK_RIGHT) return;
         switch (vk)
         {
+            case Native.VK_ESCAPE when App.DraggingApp:
+                App.CancelAppDrag();
+                return;
             case Native.VK_ESCAPE:
                 if (_query.Length > 0) { _query = ""; Invalidate(); }
                 else App.ClosePopups();

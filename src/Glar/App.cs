@@ -281,22 +281,26 @@ internal sealed partial class App : IDisposable
             float dt = (float)Math.Clamp(now - last, 0, 0.05);
             last = now;
 
-            bool animating = false;
-            try
-            {
-                Timers();
-                animating = Frame(dt);
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"Frame failed, rebuilding the GPU state: {ex}");
-                Engine.Reset();
-                _nextEngineRetry = Environment.TickCount64 + 1000;
-                EngineFailedOnMonitor();
-            }
-
-            if (animating) Native.DwmFlush();
+            if (Pass(dt)) Native.DwmFlush();
             else Native.MsgWaitForMultipleObjectsEx(0, 0, 16, Native.QS_ALLINPUT, Native.MWMO_INPUTAVAILABLE);
+        }
+    }
+
+    /// <summary>One round of the loop. Returns whether something is moving.</summary>
+    private bool Pass(float dt)
+    {
+        try
+        {
+            Timers();
+            return Frame(dt);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Frame failed, rebuilding the GPU state: {ex}");
+            Engine.Reset();
+            _nextEngineRetry = Environment.TickCount64 + 1000;
+            EngineFailedOnMonitor();
+            return false;
         }
     }
 
@@ -412,6 +416,7 @@ internal sealed partial class App : IDisposable
             try { a(); } catch (Exception ex) { Log.Write($"Posted action: {ex.Message}"); }
         }
         ToolsTimer(t);
+        WatchAppDrag();
         UpdateDockVisibility(t);
         if (_drops is not null && (!_fullscreen || _drops.Shown)) _drops.Tick(t, _fullscreen ? default : DockOn(_monitor));
         CheckHoverPreview(t);
@@ -494,7 +499,7 @@ internal sealed partial class App : IDisposable
         }
         if (t >= _nextFileCheck)
         {
-            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _dockView.Trace().Append("Phone\t" + PhoneShare.Current?.Url));
+            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _dockView.Trace().Concat(_stack.Contains(_launcher) ? ((LauncherView)_launcher.View).Trace() : []).Append("Phone\t" + PhoneShare.Current?.Url));
             _nextFileCheck = t + 1000;
             ReloadFiles();
         }

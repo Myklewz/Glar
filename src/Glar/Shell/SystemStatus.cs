@@ -444,10 +444,31 @@ internal sealed partial class SystemStatus : IDisposable
         }
     }
 
+    private static void Shell(string exe)
+    {
+        try
+        {
+            Native.AllowSetForegroundWindow(-1);
+            UserLaunch.Program(exe, [], Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Could not run {exe}: {ex.Message}");
+        }
+    }
+
     /// <summary>Opens a link, a Settings page or a Windows tool.</summary>
     public static void OpenUri(string uri)
     {
-        if (!uri.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { Run(uri); return; }
+        if (!uri.StartsWith("http", StringComparison.OrdinalIgnoreCase)) 
+        {
+            // The command lines start with ordinary rights, like everything else from the launcher.
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            if (uri == "cmd") Shell(Path.Combine(system, "cmd.exe"));
+            else if (uri == "powershell") Shell(Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe"));
+            else Run(uri);
+            return;
+        }
         try
         {
             Native.AllowSetForegroundWindow(-1);

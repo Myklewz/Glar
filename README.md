@@ -44,7 +44,7 @@ Around that sits everything a taskbar should do, and a few things it never did.
 </tr>
 <tr>
 <td valign="top"><b>Control Center</b><br><sub>Wi‑Fi, Bluetooth, do not disturb, night light, brightness and volume, one click from the dock.</sub></td>
-<td valign="top"><b>A launcher that knows Windows</b><br><sub>Apps, files, maths, and settings found by what you type: <i>gpu</i>, <i>hz</i>, <i>uninstall</i>.</sub></td>
+<td valign="top"><b>A launcher that knows Windows</b><br><sub>Apps, files, maths, and settings found by what you type: <i>gpu</i>, <i>cmd</i>, <i>hz</i>, <i>uninstall</i>.</sub></td>
 <td valign="top"><b>Invisible to games</b><br><sub>Fullscreen means Glar is gone: no capture, no hooks, nothing for an anti-cheat to see.</sub></td>
 </tr>
 </table>
@@ -161,7 +161,7 @@ dock's menu switches each one off, or all of them. Nothing plays while a game is
   resize it, double-click it to get the window back.
 - Drag files over the dock and a phone appears: drop them on it and scan the code to download them over your Wi‑Fi. Only
   those files are shared, directly from your PC, and the link ends after ten minutes.
-- Drop an app or shortcut anywhere on the dock to pin it; files and folders too, between the icons. Drop files on the
+- Drag an app out of the launcher, or drop a shortcut anywhere on the dock, to pin it; files and folders too, between the icons. Drop files on the
   middle of an app's icon to open them with it.
 - Pinned folders open as stacks: a grid of their newest files that you can drag out of, or into.
 - Over a maximised window the dock steps aside, and returns when the pointer touches the bottom of the screen.
@@ -234,7 +234,7 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 Right-click the dock and choose *Settings*. Among the switches there: the Recycle Bin on the dock, the minimise
 animation, and *Run as administrator*, which starts Glar elevated at sign-in so it can also restore windows that run
 as administrator (Windows doesn't let a normal app touch those). Apps you open from an elevated Glar still start with
-your normal rights. While it's on, Windows blocks dragging files from normal apps onto the dock. Everything is stored in `%APPDATA%\Glar`. The file `glass.json` there
+your normal rights. Everything is stored in `%APPDATA%\Glar`. The file `glass.json` there
 describes the glass itself and is reloaded the moment it changes, so the look can be tuned live:
 
 <details>

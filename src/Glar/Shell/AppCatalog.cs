@@ -249,7 +249,7 @@ internal sealed class AppCatalog
     }
 
     /// <summary>Folders that hold many programs, which say nothing about which app a program is.</summary>
-    private static bool IsSharedFolder(string dir)
+    internal static bool IsSharedFolder(string dir)
     {
         static string F(Environment.SpecialFolder f) => Environment.GetFolderPath(f).ToLowerInvariant().TrimEnd('\\');
         string d = dir.TrimEnd('\\');

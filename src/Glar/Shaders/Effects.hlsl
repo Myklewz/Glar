@@ -226,7 +226,12 @@ float Rings(float ang, float r, float t)
 {
     // Gas on its way round: faster further in.
     float turn = ang * 3.0 / 3.14159 + t * 2.6 / max(r, 0.35);
-    return Fbm(float2(turn, r * 5.0)) * 0.65 + 0.35 * Noise(float2(turn * 3.1, r * 14.0));
+    float gas = Fbm(float2(turn, r * 5.0)) * 0.65 + 0.35 * Noise(float2(turn * 3.1, r * 14.0));
+    // The angle jumps from +pi to -pi on the left. Before it does, blend into what comes after,
+    // or the ring looks cut there.
+    float back = turn - 6.0;
+    float next = Fbm(float2(back, r * 5.0)) * 0.65 + 0.35 * Noise(float2(back * 3.1, r * 14.0));
+    return lerp(gas, next, smoothstep(1.4, 3.14159, ang));
 }
 
 // The light around a hole at d (px from its middle) with a shadow of radius R. rgb + how black.

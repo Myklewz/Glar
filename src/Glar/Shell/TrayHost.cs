@@ -483,7 +483,8 @@ internal sealed class TrayHost : IDisposable
                 if (!proc.HasExited)
                 {
                     Log.Write($"{proc.ProcessName} did not close; ending it.");
-                    proc.Kill();
+                    if (Native.GetProcessPath(pid) is { } path) Glar.App.Post(() => AppProcesses.End(Glar.App.Catalog.ForWindow(null, path.ToLowerInvariant()), [pid]));
+                    else proc.Kill();
                 }
             }
             catch (Exception ex)

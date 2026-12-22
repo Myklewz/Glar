@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace Glar;
 
-/// <summary>What is being dragged over the dock: files and folders, or web links.</summary>
-internal sealed record DropPayload(IReadOnlyList<string> Paths, IReadOnlyList<string> Urls)
+/// <summary>What is being dragged over the dock: files and folders, web links, or an app from the launcher.</summary>
+internal sealed record DropPayload(IReadOnlyList<string> Paths, IReadOnlyList<string> Urls, AppEntry? App = null)
 {
     public bool IsEmpty => Paths.Count == 0 && Urls.Count == 0;
 

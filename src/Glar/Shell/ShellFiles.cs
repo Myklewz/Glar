@@ -22,8 +22,12 @@ internal static class ShellFiles
             var bhid = BHID_DataObject;
             var iid = IID_IDataObject;
             item.BindToHandler(0, ref bhid, ref iid, out data);
-            SHDoDragDrop(hwnd, data, 0, DropTarget.DROPEFFECT_COPY | DropTarget.DROPEFFECT_MOVE | DropTarget.DROPEFFECT_LINK, out uint effect);
-            return effect;
+            var dragged = data;
+            return App.WhileDragging(() =>
+            {
+                SHDoDragDrop(hwnd, dragged, 0, DropTarget.DROPEFFECT_COPY | DropTarget.DROPEFFECT_MOVE | DropTarget.DROPEFFECT_LINK, out uint effect);
+                return effect;
+            });
         }
         catch (Exception ex)
         {

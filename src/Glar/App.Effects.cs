@@ -359,15 +359,7 @@ internal sealed partial class App
         if (wins.Count == 0) return;
         foreach (var w in wins) MiniBack(w);
         var pids = wins.Select(w => w.ProcessId).Distinct().ToList();
-        void Kill()
-        {
-            foreach (var pid in pids)
-                Task.Run(() =>
-                {
-                    try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); p.Kill(); Log.Write($"Ended {p.ProcessName}"); }
-                    catch (Exception ex) { Log.Write($"Force quit: {ex.Message}"); }
-                });
-        }
+        void Kill() => AppProcesses.End(entry, pids, () => Elevated(wins[0]));
         var w0 = wins.FirstOrDefault(w => !Native.IsIconic(w.Handle) && (app._windows.IsActive(w) || app._stone?.Hwnd == w.Handle)) ?? wins.FirstOrDefault(w => !Native.IsIconic(w.Handle));
         if (w0 is null || !EffectOn("crush") || !FrameOf(w0.Handle, out var r)) { Kill(); return; }
         bool stone = false;

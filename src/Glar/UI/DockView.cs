@@ -1210,7 +1210,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     // ------------------------------------------------------------------ drag and drop from other apps
 
-    private static bool IsPinnable(DropPayload p) => p.Paths.Count > 0;
+    private static bool IsPinnable(DropPayload p) => p.Paths.Count > 0 || p.App is not null;
 
     private bool _dropMove;
     private Item? _dropOver;
@@ -1223,6 +1223,7 @@ internal sealed class DockView : PanelView, IDropHandler
     /// </summary>
     private static Item? DropHit(Item? over, Vector2 p, DropPayload drop)
     {
+        if (drop.App is not null) return over is { Kind: Kind.Trash } ? over : null; // always for the dock
         if (over is null || drop.Paths.Count == 0 || over.Kind is Kind.Trash or Kind.Phone) return over;
         if (over.Kind != Kind.App || over.App is not { } app || MathF.Abs(p.X - over.CenterX) > over.W * 0.34f) return null;
         if (app.IsFolder) return over;
@@ -1232,7 +1233,7 @@ internal sealed class DockView : PanelView, IDropHandler
     private static bool IsProgram(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".lnk" or ".url" or ".appref-ms";
 
-    private static bool CanAccept(AppEntry app, DropPayload p) => app.IsFolder ? p.Paths.Count > 0 : OpenWith.CanOpen(app, p);
+    private static bool CanAccept(AppEntry app, DropPayload p) => p.App is null && (app.IsFolder ? p.Paths.Count > 0 : OpenWith.CanOpen(app, p));
 
     public uint DragEnter(DropPayload payload, Native.POINT screen, uint keys)
     {
@@ -1240,7 +1241,7 @@ internal sealed class DockView : PanelView, IDropHandler
         _dropItem = null;
         _dropMove = false;
         _dropTip = false;
-        App.ClosePopups();
+        if (payload.App is null) App.ClosePopups(); // the launcher stays open for the next one
         Rebuild(); // brings in the phone
         return DragOver(screen, keys);
     }
@@ -1276,7 +1277,7 @@ internal sealed class DockView : PanelView, IDropHandler
             if (move != _dropMove) { _dropMove = move; ShowDropTip(); }
             return move ? DropTarget.DROPEFFECT_MOVE : DropTarget.DROPEFFECT_COPY;
         }
-        if (over is { Kind: Kind.App, App: { IsFolder: false } held } && !_dropSprung && now - _dropSince > 650)
+        if (over is { Kind: Kind.App, App: { IsFolder: false } held } && _drop.App is null && !_dropSprung && now - _dropSince > 650)
         {
             // Hold over a running app and its window comes forward, so you can drop right into it.
             _dropSprung = true;
@@ -1350,9 +1351,8 @@ internal sealed class DockView : PanelView, IDropHandler
         int index = InsertionIndex(p.X);
         var order = _items.Where(i => i.Pinned && !i.Removing).Select(i => i.App!.Id).ToList();
         int added = 0;
-        foreach (var path in payload.Paths.Take(12))
+        foreach (var entry in payload.App is { } dragged ? [dragged] : payload.Paths.Take(12).Select(AppForPath).ToArray())
         {
-            var entry = AppForPath(path);
             if (entry is null) continue;
             order.RemoveAll(id => id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase));
             order.Insert(Math.Clamp(index + added, 0, order.Count), entry.Id);
