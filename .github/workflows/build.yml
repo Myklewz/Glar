@@ -43,6 +43,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Genie vertex shader failed to compile" }
           & $fxc.FullName /nologo /T ps_4_0 /E PSMain /O3 /Fo NUL $genie
           if ($LASTEXITCODE -ne 0) { throw "Genie pixel shader failed to compile" }
+          $fx = "src/Glar/Shaders/Effects.hlsl"
+          & $fxc.FullName /nologo /T vs_4_0 /E VSMesh /O3 /Fo NUL $fx
+          if ($LASTEXITCODE -ne 0) { throw "Effects vertex shader failed to compile" }
+          foreach ($m in [regex]::Matches((Get-Content $fx -Raw), 'float4 (PS\w+)\(')) {
+            & $fxc.FullName /nologo /T ps_4_0 /E $m.Groups[1].Value /O3 /Fo NUL $fx
+            if ($LASTEXITCODE -ne 0) { throw "$($m.Groups[1].Value) failed to compile" }
+          }
 
       - name: Work out the version
         env:

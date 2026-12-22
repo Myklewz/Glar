@@ -37,6 +37,11 @@ function Item($name) {
 
 "screen $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds), shell window $([W]::GetShellWindow()), explorer $((Get-Process explorer -ErrorAction SilentlyContinue).Count)"
 '{ "VisibleInCapture": true, "WelcomeShown": true, "RunAsAdmin": true, "AutoHide": "never", "PinsInitialized": true, "Pinned": [] }' | Set-Content "$dir\settings.json"
+# The effects first, drawn to pictures.
+$fx = Start-Process (Resolve-Path $Exe) -ArgumentList "--effects", "$($out.FullName)\effects" -PassThru -Wait
+Get-Content "$out\effects\effects.txt"
+Check "effects draw" (($fx.ExitCode -eq 0) -and -not (Select-String -Path "$out\effects\effects.txt" -Pattern "FAILED" -Quiet))
+
 $np = Start-Process charmap -PassThru
 Start-Sleep 3; Shot "0-before"
 $env:GLAR_TRACE = "1"

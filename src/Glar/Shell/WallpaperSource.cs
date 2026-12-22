@@ -26,7 +26,9 @@ internal static class WallpaperSource
             }
             catch (Exception ex)
             {
-                Log.Write($"Wallpaper could not be loaded: {ex.Message}");
+                // Without any picture the glass has nothing to show, and the dock would be invisible.
+                Log.Write($"Wallpaper could not be loaded: {ex.Message.Trim()}");
+                try { img = Load(monitor, picture: false); } catch (Exception) { }
             }
             done(img);
         })
@@ -35,7 +37,7 @@ internal static class WallpaperSource
         t.Start();
     }
 
-    private static WallpaperImage Load(Native.RECT monitor)
+    private static WallpaperImage Load(Native.RECT monitor, bool picture = true)
     {
         int mw = Math.Max(1, monitor.Width), mh = Math.Max(1, monitor.Height);
         string? path = null;
@@ -85,7 +87,7 @@ internal static class WallpaperSource
         {
             buffer[i] = bb; buffer[i + 1] = bg; buffer[i + 2] = br; buffer[i + 3] = 255;
         }
-        if (path is null)
+        if (path is null || !picture)
         {
             return new WallpaperImage(buffer, mw, mh, "solid colour");
         }

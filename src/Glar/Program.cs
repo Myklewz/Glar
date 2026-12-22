@@ -19,6 +19,8 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length >= 2 && args[0] == "--effects") return EffectSheet.Run(args[1], args.Length > 2 ? args[2] : null);
+
         if (args.Length >= 1 && args[0] == "--uninstall")
         {
             Installer.Uninstall(quiet: args.Contains("--quiet"));

@@ -31,6 +31,7 @@
     <EmbeddedResource Include="Shaders\Glass.hlsl" LogicalName="Glass.hlsl" />
     <EmbeddedResource Include="Shaders\GlassCore.hlsli" LogicalName="GlassCore.hlsli" />
     <EmbeddedResource Include="Shaders\Genie.hlsl" LogicalName="Genie.hlsl" />
+    <EmbeddedResource Include="Shaders\Effects.hlsl" LogicalName="Effects.hlsl" />
   </ItemGroup>
 
   <ItemGroup>
