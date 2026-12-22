@@ -231,7 +231,8 @@ internal sealed class WindowTracker
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == _ownPid) return false;
         string cls = Native.GetClassName(hwnd);
-        return cls is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW" or "Windows.UI.Core.CoreWindow");
+        // "Ghost" is the pale copy Windows shows of a window that stopped answering; its app is listed already.
+        return cls is not ("Ghost" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW" or "Windows.UI.Core.CoreWindow");
     }
 
     public IEnumerable<TrackedWindow> WindowsOf(AppEntry app) => Windows.Where(w => ReferenceEquals(w.App, app) || w.App.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase));
