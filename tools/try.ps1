@@ -122,6 +122,21 @@ Start-Sleep -Milliseconds 900; Burst "8-shredder" 4 250
 Play "panel"; Start-Sleep 2; Shot "9-panel"; [W]::Click(5, 400); Start-Sleep 1
 foreach ($e in "lockdown", "shutdown") { Play $e; Start-Sleep -Milliseconds 900; Shot "9-$e"; Start-Sleep 7 }
 
+# Force quit, mini window, boss key
+$cm = Start-Process charmap -PassThru; Start-Sleep 3; $cm.Refresh(); $h2 = $cm.MainWindowHandle
+[W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
+$a = Rect $h2
+[W]::Keys(0x11, 0x12, 0x4D); Start-Sleep 2; Shot "a-mini"; $m = Rect $h2
+Check "mini parks the window" (([Math]::Abs($m.L - $a.L) + [Math]::Abs($m.T - $a.T)) -gt 100)
+if ($i) { [W]::Click($i.X, $i.Y); Start-Sleep 2 }
+$c = Rect $h2; Shot "a-mini-back"
+"mini: was $($a.L),$($a.T) parked $($m.L),$($m.T) back $($c.L),$($c.T)"
+Check "and brings it back" (($c.L -eq $a.L) -and ($c.T -eq $a.T))
+[W]::Keys(0x11, 0x12, 0x42); Start-Sleep 2; Shot "a-boss"; [W]::Keys(0x11, 0x12, 0x42); Start-Sleep 1; Shot "a-boss-off"
+[W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
+Play "crush"; Burst "a-crush" 6 170; Start-Sleep 2
+Check "force quit ends it" (-not [W]::IsWindow($h2))
+
 schtasks /Query /TN Glar /FO LIST | Out-Host
 Check "sign-in task" ($LASTEXITCODE -eq 0)
 Check "still runs" (-not $p.HasExited)

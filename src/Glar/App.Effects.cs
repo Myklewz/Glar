@@ -15,7 +15,7 @@ internal sealed partial class App
     ];
 
     public static bool EffectOn(string key) =>
-        Settings.Effects && !Settings.EffectsOff.Contains(key) && !Current._fullscreen && Current.Engine.Ready;
+        Settings.Effects && !Settings.EffectsOff.Contains(key) && !BossActive && !Current._fullscreen && Current.Engine.Ready;
 
     // ------------------------------------------------------------------ places
 
@@ -134,7 +134,7 @@ internal sealed partial class App
     {
         if (!EffectOn("shatter")) return;
         var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
-        if (w is null || Native.IsIconic(hwnd) || !FrameOf(hwnd, out var r)) return;
+        if (w is null || IsMini(w) || Native.IsIconic(hwnd) || !FrameOf(hwnd, out var r)) return;
         foreach (var old in _closing.Where(c => c.Hwnd == hwnd).ToList()) { old.Drop(); _closing.Remove(old); }
         var monitor = MonitorRect(r);
         var seen = new Native.RECT(Math.Max(r.Left, monitor.Left), Math.Max(r.Top, monitor.Top), Math.Min(r.Right, monitor.Right), Math.Min(r.Bottom, monitor.Bottom));
@@ -222,6 +222,7 @@ internal sealed partial class App
     public static void UndoClose()
     {
         var app = Current;
+        if (BossActive) return;
         if (app._closed.Count == 0) { app.Toast(L.T("undo.none")); return; }
         var c = app._closed[^1];
         app._closed.RemoveAt(app._closed.Count - 1);
@@ -256,7 +257,7 @@ internal sealed partial class App
     {
         _throw = new WindowThrow
         {
-            Windows = () => _windows.Windows.Where(w => !w.Minimized).Select(w => w.Handle),
+            Windows = () => _windows.Windows.Where(w => !w.Minimized && !IsMini(w)).Select(w => w.Handle),
             World = h =>
             {
                 Native.GetWindowRect(h, out var r);
@@ -358,6 +359,7 @@ internal sealed partial class App
         var app = Current;
         var wins = app._windows.WindowsOf(entry).ToList();
         if (wins.Count == 0) return;
+        foreach (var w in wins) MiniBack(w);
         var pids = wins.Select(w => w.ProcessId).Distinct().ToList();
         void Kill()
         {

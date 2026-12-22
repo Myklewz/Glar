@@ -110,6 +110,7 @@ internal sealed partial class App : IDisposable
 
         Engine.Initialize();
         CreatePanels();
+        StartTools();
         ApplyCaptureMode();
         LoadWallpaper();
         // Drop files on a dock app to open them with it, or on the dock to pin them.
@@ -408,6 +409,7 @@ internal sealed partial class App : IDisposable
         {
             try { a(); } catch (Exception ex) { Log.Write($"Posted action: {ex.Message}"); }
         }
+        ToolsTimer(t);
         UpdateDockVisibility(t);
         CheckHoverPreview(t);
 
@@ -585,7 +587,7 @@ internal sealed partial class App : IDisposable
 
     private void CheckFullscreen()
     {
-        bool raw = DetectFullscreen();
+        bool raw = !BossActive && DetectFullscreen(); // the boss key's spreadsheet fills the screen, but the dock stays
         // Switch only once the answer has been steady for a moment (0.5 s in, 1 s out),
         // so a window flashing past never makes the dock flicker.
         _fullscreenVotes = raw == _fullscreen ? 0 : _fullscreenVotes + 1;
@@ -673,6 +675,7 @@ internal sealed partial class App : IDisposable
     /// </summary>
     private void CheckMaximized()
     {
+        if (BossActive) { _maximized = false; return; }
         float s = Scale;
         var g = _dock.Glass;
         var strip = new Native.RECT(
@@ -756,6 +759,7 @@ internal sealed partial class App : IDisposable
             if (msg == _playMsg && _playMsg != 0)
             {
                 if ((int)wParam == 100) OpenEffects();
+                else if ((int)wParam == 101) { if (_tracing && _windows.Windows.FirstOrDefault(_windows.IsActive) is { } front) ForceQuit(front.App); }
                 else if ((int)wParam >= 0 && (int)wParam < EffectList.Length) Demo(EffectList[(int)wParam].Key);
                 return 0;
             }
@@ -795,11 +799,15 @@ internal sealed partial class App : IDisposable
                 case Native.WM_HOTKEY:
                     if ((int)wParam == HotkeyScreenshot) TakeScreenshot();
                     else if ((int)wParam == HotkeyUndoClose && !_fullscreen) UndoClose();
+                    else OnToolHotkey((int)wParam);
                     return 0;
                 case Native.WM_DISPLAYCHANGE:
                 case Native.WM_DPICHANGED:
-                    OnDisplayChanged();
+                    OnMonitorsChanged();
                     return 0;
+                case 0x0011 /* WM_QUERYENDSESSION */:
+                    EndAllMinis(); // signing out: apps save where their windows are
+                    break;
                 case Native.WM_SETTINGCHANGE:
                     if ((int)wParam == Native.SPI_SETDESKWALLPAPER) LoadWallpaper();
                     Ui.ResetAccent();
@@ -946,6 +954,7 @@ internal sealed partial class App : IDisposable
     public static void MinimizeWindow(TrackedWindow w)
     {
         var app = Current;
+        if (MiniBack(w)) return; // a click on the icon of a mini window wants the window
         if (app._settings.GenieMinimize && !app._fullscreen && app.Engine.Ready && app.ArmGenie(w.Handle))
         {
             Native.DwmFlush(); // the picture is on screen before the window goes
@@ -1296,6 +1305,7 @@ internal sealed partial class App : IDisposable
     public static void ShowPreviews(AppEntry entry, int anchorX)
     {
         var app = Current;
+        if (BossActive) return;
         if (app._stack.Contains(app._preview))
         {
             // A click on the app whose previews opened on hover keeps them open (no flicker).
@@ -1349,6 +1359,7 @@ internal sealed partial class App : IDisposable
     public static void HoverPreview(AppEntry entry, int anchorX)
     {
         var app = Current;
+        if (BossActive) return;
         var view = (PreviewView)app._preview.View;
         if (app._stack.Contains(app._preview))
         {
@@ -1683,6 +1694,7 @@ internal sealed partial class App : IDisposable
         if (_moveHook != 0) Native.UnhookWinEvent(_moveHook);
         _recycleWatch?.Dispose();
         PhoneShare.StopCurrent();
+        StopTools();
         foreach (var p in _panels) p.Hide(false);
         if (_dropTarget is not null) DropTarget.Unregister(_dock.InputHandle);
         _hooks?.Dispose();

@@ -23,7 +23,7 @@ internal static class Program
         if (args.Length >= 2 && args[0] == "--play")
         {
             nint running = Native.FindWindowW("Glar.Main", null);
-            int which = args[1] == "panel" ? 100 : Array.FindIndex(App.EffectList, e => e.Key == args[1]);
+            int which = args[1] == "panel" ? 100 : args[1] == "crush" ? 101 : Array.FindIndex(App.EffectList, e => e.Key == args[1]);
             if (running == 0 || which < 0) return 1;
             Native.PostMessageW(running, Native.RegisterWindowMessageW("Glar.Play"), which, 0);
             return 0;
@@ -75,6 +75,7 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             Log.Write($"Unhandled: {e.ExceptionObject}");
+            Rescue.RunNow();
             TaskbarControl.Restore();
         };
 
@@ -87,6 +88,7 @@ internal static class Program
         catch (Exception ex)
         {
             Log.Write($"Fatal: {ex}");
+            Rescue.RunNow();
             TaskbarControl.Restore();
             Native.MessageBoxW(0, ex.Message, "Glar", Native.MB_ICONERROR);
             return 1;

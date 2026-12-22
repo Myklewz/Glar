@@ -191,7 +191,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public override bool Update(float dt)
     {
-        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip * (App.Settings.RecycleBinOnDock || _drop is { Paths.Count: > 0 } ? 1 : -1), App.Status.LayoutCount > 1);
+        var stamp = (App.Windows.Version, App.Catalog.Version, App.PinsVersion, App.Status.HasBattery, App.Catalog.Loaded, (int)App.Settings.IconSizeDip * 4 + (App.Settings.RecycleBinOnDock ? 2 : 0) + (_drop is { Paths.Count: > 0 } ? 1 : 0), App.Status.LayoutCount > 1);
         if (stamp != _stamp)
         {
             _stamp = stamp;
@@ -268,6 +268,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
         Layout(winW);
         UpdateTooltip(dt);
+        moving |= StepAppVolume();
         moving |= UpdateLivingGlass(dt);
         // The now-playing bar grows a pixel at a time: redraw only when it does.
         if (App.Status.Media is { Playing: true } m && m.Progress >= 0)
@@ -826,6 +827,16 @@ internal sealed class DockView : PanelView, IDropHandler
         }
         else if (it is { Kind: Kind.App, App: { } app })
         {
+            // Ctrl + scroll changes the volume of this app alone.
+            if (Native.GetAsyncKeyState(Native.VK_CONTROL) < 0)
+            {
+                if (_volumeItem != it) _volumeNotches = 0;
+                _volumeItem = it;
+                _volumeNotches += notches;
+                StepAppVolume();
+                return;
+            }
+            if (App.BossActive) return;
             // Scroll over an app to flip through its windows.
             var wins = App.Windows.WindowsOf(app).ToList();
             if (wins.Count == 0) return;
@@ -837,6 +848,33 @@ internal sealed class DockView : PanelView, IDropHandler
             it.Bounce.Velocity = -90;
             Invalidate();
         }
+    }
+
+    // Volume per app: what the wheel has turned since the last change was applied.
+    private Item? _volumeItem;
+    private float _volumeNotches;
+    private long _volumeAt;
+
+    /// <summary>
+    /// Applies the scrolled volume, about 30 times a second at most: a touchpad sends far more
+    /// small steps than that. What isn't applied yet waits for the next frame.
+    /// </summary>
+    private bool StepAppVolume()
+    {
+        if (_volumeItem is not { App: { } app } it || _volumeNotches == 0) return false;
+        long now = Environment.TickCount64;
+        if (now < _volumeAt) return true;
+        _volumeAt = now + 34;
+        float delta = _volumeNotches * 0.02f;
+        _volumeNotches = 0;
+        if (it.Removing || app.IsFolder) return false;
+        float? level = AppVolume.Change(app, App.Windows.WindowsOf(app).ToList(), delta);
+        if (App.AnyPopupOpen) App.ClosePopups(); // the previews would cover the number
+        _tipItem = it;
+        _tipTimer = -1.2f; // and stay away while it is being read
+        App.ShowTooltip(level is { } l ? $"{app.Name} · {(int)Math.Round(l * 100)} %" : $"{app.Name} · {L.T("appvol.none")}",
+            AnchorX(it), Panel.ToScreen(new Vector2(0, Panel.Glass.Y)).Y);
+        return false;
     }
 
     private void DragReorder()
@@ -870,6 +908,8 @@ internal sealed class DockView : PanelView, IDropHandler
     private void Click(Item it, MouseButton button)
     {
         int ax = AnchorX(it);
+        // Behind the boss key's spreadsheet there is nothing to see: no window titles, no desktop.
+        if (App.BossActive && it.Kind is (Kind.App or Kind.Desktop)) return;
         if (button == MouseButton.Right)
         {
             if (it.Kind == Kind.App) ShowAppMenu(it);
@@ -1014,7 +1054,7 @@ internal sealed class DockView : PanelView, IDropHandler
     public void ActivateSlot(int index)
     {
         var apps = _items.Where(i => i.Kind == Kind.App && !i.Removing).ToList();
-        if (index < 0 || index >= apps.Count) return;
+        if (index < 0 || index >= apps.Count || App.BossActive) return;
         var it = apps[index];
         App.ClosePopups();
         var wins = App.Windows.WindowsOf(it.App!).ToList();
@@ -1073,6 +1113,15 @@ internal sealed class DockView : PanelView, IDropHandler
         {
             var win = w;
             items.Add(new MenuItem(string.IsNullOrWhiteSpace(w.Title) ? app.Name : w.Title, Glyphs.Open, () => win.Activate()));
+        }
+        if (wins.Count > 0) items.Add(MenuItem.Sep);
+        foreach (var w in wins.Take(6))
+        {
+            var win = w;
+            string name = string.IsNullOrWhiteSpace(w.Title) ? app.Name : w.Title;
+            items.Add(App.IsMini(w)
+                ? new MenuItem(wins.Count == 1 ? L.T("mini.back") : L.T("mini.back.of", name), App.FullSizeGlyph, () => App.MiniBack(win))
+                : new MenuItem(wins.Count == 1 ? L.T("mini") : L.T("mini.of", name), App.MiniGlyph, () => App.StartMini(win)));
         }
         if (wins.Count > 0) items.Add(MenuItem.Sep);
         // Recent files, from the app's own jump list: open one with this app.

@@ -41,6 +41,9 @@ internal sealed class InputHooks : IDisposable
     /// <summary>Set by the UI: intercept the Windows key (off while a fullscreen game runs, or in settings).</summary>
     public volatile bool InterceptWinKey;
 
+    /// <summary>Holds back Alt+Tab, Win+Tab and Alt+Esc: the boss key is on, and their previews would show everything.</summary>
+    public static volatile bool HoldSwitcher;
+
     public InputHooks(nint targetWindow) => _target = targetWindow;
 
     public void Start()
@@ -114,6 +117,15 @@ internal sealed class InputHooks : IDisposable
             {
                 _slotKey = 0;
                 return 1; // its press was ours too
+            }
+            if (HoldSwitcher && down)
+            {
+                bool alt = Native.GetAsyncKeyState(Native.VK_MENU) < 0;
+                if (k.vkCode == Native.VK_TAB && (alt || _winDown) || k.vkCode == Native.VK_ESCAPE && alt)
+                {
+                    _otherKey = true; // so letting go of the Windows key doesn't open the launcher
+                    return 1;
+                }
             }
 
             if (!injected)
