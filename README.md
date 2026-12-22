@@ -127,6 +127,7 @@ in between.
 - The Recycle Bin can be added in settings: drop files on it to delete them; right-click it to empty it.
 - Icons magnify in a wave under the pointer. A dot marks a running app, a bar the active one.
 - Rest on an app to see live previews of its windows. Scroll over it to flip between them.
+- Hold <kbd>Ctrl</kbd> and scroll over an app to change the volume of that app alone.
 - The player you're listening to wears its album art and a progress bar on its icon.
 - An app's menu holds its recent files, from Windows' own jump lists.
 - Drop files on an app to open them with it. Drop an app, file or folder on the dock to pin it.
@@ -181,6 +182,7 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 | <kbd>Win</kbd> | Open the launcher |
 | <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | Open or switch to an app on the dock |
 | <kbd>Shift</kbd> + click, middle click | Open a new window |
+| <kbd>Ctrl</kbd> + scroll | Change the volume of one app, over its icon on the dock |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + click | Run as administrator, from the dock or the launcher |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Run the launcher's selection as administrator |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | Screenshot with the glass included, saved to `Pictures\Glar` |

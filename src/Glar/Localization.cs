@@ -202,6 +202,7 @@ internal static class L
             ["close"] = "Close",
             ["windows"] = "{0} windows",
             ["screenshot.saved"] = "Screenshot saved",
+            ["appvol.none"] = "no sound playing",
             ["restart.needed"] = "Takes effect after restarting Glar",
         },
         ["fr"] = new()
@@ -362,6 +363,7 @@ internal static class L
             ["close"] = "Fermer",
             ["windows"] = "{0} fenêtres",
             ["screenshot.saved"] = "Capture enregistrée",
+            ["appvol.none"] = "aucun son en cours",
             ["restart.needed"] = "S’applique après le redémarrage de Glar",
         },
         ["es"] = new()
@@ -522,6 +524,7 @@ internal static class L
             ["close"] = "Cerrar",
             ["windows"] = "{0} ventanas",
             ["screenshot.saved"] = "Captura guardada",
+            ["appvol.none"] = "sin sonido en reproducción",
             ["restart.needed"] = "Se aplica tras reiniciar Glar",
         },
         ["pt"] = new()
@@ -682,6 +685,7 @@ internal static class L
             ["close"] = "Fechar",
             ["windows"] = "{0} janelas",
             ["screenshot.saved"] = "Captura salva",
+            ["appvol.none"] = "nenhum som tocando",
             ["restart.needed"] = "Vale após reiniciar o Glar",
         },
         ["de"] = new()
@@ -842,6 +846,7 @@ internal static class L
             ["close"] = "Schließen",
             ["windows"] = "{0} Fenster",
             ["screenshot.saved"] = "Bildschirmfoto gespeichert",
+            ["appvol.none"] = "spielt keinen Ton ab",
             ["restart.needed"] = "Wirkt nach Neustart von Glar",
         },
     };
