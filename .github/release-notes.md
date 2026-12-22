@@ -7,6 +7,7 @@ Requires Windows 10 version 2004 or later, or Windows 11.
 ### New
 
 - **Effects.** Closed windows shatter where you clicked. Flung windows bounce and knock each other away. Apps that stop answering turn to stone, and *Force quit* crushes them. Deleted files are shredded, files dropped on the bin fall into a black hole, pinned apps are stamped into the dock, uninstalled ones turn to dust, and locking or shutting down from the launcher takes the whole desktop with it. *Effects* in the dock's menu switches each on or off.
+- **Dragging onto the dock works while Glar runs as administrator.** Windows kept Explorer and other ordinary apps from dropping anything on it.
 - **Undo close.** Ctrl+Alt+Z puts the pieces back together and opens the app again in the same place.
 - **File to phone.** Drop files on the phone that appears on the dock, scan the code, and download them over your own Wi‑Fi.
 - **Mini windows.** Ctrl+Alt+M shrinks a window into a small live tile that stays on top.

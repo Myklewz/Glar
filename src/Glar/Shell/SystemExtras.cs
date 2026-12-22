@@ -223,7 +223,7 @@ internal sealed partial class SystemStatus
     {
         Task.Run(() =>
         {
-            int hr = SHEmptyRecycleBinW(0, null, 4 /* no sound: ours goes with it */);
+            int hr = SHEmptyRecycleBinW(0, null, 0);
             PollBin();
             if (hr == 0 && BinItems == 0 && emptied is not null) App.Post(emptied);
         });
@@ -235,24 +235,30 @@ internal sealed partial class SystemStatus
     public void Recycle(IEnumerable<string> paths)
     {
         var list = paths.ToList();
+        if (ShellFiles.AsUser("recycle", "", list)) return;
         Task.Run(() =>
         {
-            foreach (var p in list)
-            {
-                try
-                {
-                    if (Directory.Exists(p))
-                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                    else if (File.Exists(p))
-                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                }
-                catch (Exception ex)
-                {
-                    Log.Write($"Recycle {p}: {ex.Message}");
-                }
-            }
+            RecycleNow(list);
             PollBin();
         });
+    }
+
+    public static void RecycleNow(IEnumerable<string> list)
+    {
+        foreach (var p in list)
+        {
+            try
+            {
+                if (Directory.Exists(p))
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                else if (File.Exists(p))
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Recycle {p}: {ex.Message}");
+            }
+        }
     }
 
     // ---------------------------------------------------------------- removable drives

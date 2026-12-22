@@ -30,7 +30,10 @@ internal static class UserLaunch
 
     private static string Explorer => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
-    private static bool Start(string exe, IReadOnlyList<string> args, string? folder)
+    /// <summary>Starts one of our own helpers without administrator rights. False if that can't be done.</summary>
+    public static bool Ordinary(string exe, IReadOnlyList<string> args) => Start(exe, args, null, ordinary: true);
+
+    private static bool Start(string exe, IReadOnlyList<string> args, string? folder, bool ordinary = false)
     {
         nint process = 0, token = 0, primary = 0;
         try
@@ -43,6 +46,9 @@ internal static class UserLaunch
             if (!OpenProcessToken(process, 0x0002 | 0x0008 /* DUPLICATE | QUERY */, out token)) return false;
             // ASSIGN_PRIMARY | DUPLICATE | QUERY | ADJUST_DEFAULT | ADJUST_SESSIONID
             if (!DuplicateTokenEx(token, 0x0001 | 0x0002 | 0x0008 | 0x0080 | 0x0100, 0, 2 /* impersonation */, 1 /* primary */, out primary)) return false;
+
+            // Where account control is off the desktop itself is elevated: lower the copy then.
+            if (ordinary && !Native.LowerToMedium(primary)) return false;
 
             var line = new StringBuilder();
             AppendArgument(line, exe);

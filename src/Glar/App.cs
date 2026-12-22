@@ -63,6 +63,7 @@ internal sealed partial class App : IDisposable
     private volatile WallpaperImage? _loadedWallpaper;
     private long _trimAt;
     private DropTarget? _dropTarget;
+    private DropBridge? _drops;
     private bool _previewByHover;
     private long _welcomeAt, _nextUpdateCheck;
     private bool _updateToastShown;
@@ -115,6 +116,7 @@ internal sealed partial class App : IDisposable
         LoadWallpaper();
         // Drop files on a dock app to open them with it, or on the dock to pin them.
         if (!CrashReport.SafeMode) _dropTarget = DropTarget.Register(_dock.InputHandle, _dockView);
+        if (!CrashReport.SafeMode && Elevation.IsSelfElevated) _drops = new DropBridge(_hwnd);
         _trimAt = Environment.TickCount64 + 10000;
 
         _catalog.LoadAsync(() => Native.PostMessageW(_hwnd, WM_CATALOG_LOADED, 0, 0));
@@ -411,6 +413,7 @@ internal sealed partial class App : IDisposable
         }
         ToolsTimer(t);
         UpdateDockVisibility(t);
+        if (!_fullscreen) _drops?.Tick(t, DockOn(_monitor));
         CheckHoverPreview(t);
 
         if (t >= _nextStats)
@@ -765,6 +768,8 @@ internal sealed partial class App : IDisposable
             }
             switch (msg)
             {
+                case Native.WM_COPYDATA when _drops is not null:
+                    return _drops.Receive(lParam, _dockView);
                 case InputHooks.WM_HOOK_WINKEY:
                     if (!_fullscreen) ToggleLauncher();
                     return 0;
@@ -1691,6 +1696,7 @@ internal sealed partial class App : IDisposable
     {
         Log.Write("Shutting down");
         StopEffects();
+        _drops?.Stop();
         if (_moveHook != 0) Native.UnhookWinEvent(_moveHook);
         _recycleWatch?.Dispose();
         PhoneShare.StopCurrent();

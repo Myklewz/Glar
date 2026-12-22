@@ -137,7 +137,7 @@ Ordinary things have consequences.
 
 A window only breaks once it has really closed: if the app asks about unsaved work, it stays whole. Undo brings back the app,
 its place and, where the app was started with one, its file; it can't bring back work that was never saved. *Effects* in the
-dock's menu switches each one off, or all of them, and the sounds too. Nothing plays while a game is fullscreen.
+dock's menu switches each one off, or all of them. Nothing plays while a game is fullscreen.
 
 <br>
 

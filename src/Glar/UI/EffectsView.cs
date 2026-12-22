@@ -20,7 +20,6 @@ internal sealed class EffectsView : PopupView
         return new RectF(G.X + Pad + i % 2 * (w + Gap), G.Y + HeadH + i / 2 * (RowH + Gap), w, RowH);
     }
     private static RectF PlayRect(RectF r) => new(r.Right - 46, r.CenterY - 17, 34, 34);
-    private RectF Noise => new(Master.X - 74, G.Y + 23, 34, 34);
     private RectF Master => new(G.Right - Pad - 50, G.Y + 26, 50, 28);
 
     private static bool On(string key) => !App.Settings.EffectsOff.Contains(key);
@@ -28,10 +27,8 @@ internal sealed class EffectsView : PopupView
     public override void Draw(DrawContext dc)
     {
         dc.Text(L.T("fx"), new RectF(G.X + Pad + 2, G.Y + 14, 400, 30), 20, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
-        dc.Text(L.T("fx.sub"), new RectF(G.X + Pad + 2, G.Y + 44, G.W - 2 * Pad - 150, 20), 12, dc.InkColor(0.55f));
+        dc.Text(L.T("fx.sub"), new RectF(G.X + Pad + 2, G.Y + 44, G.W - 2 * Pad - 70, 20), 12, dc.InkColor(0.55f));
         float all = Anim("all", App.Settings.Effects ? 1 : 0);
-        // Sound on or off, as a small speaker.
-        Ui.Disc(dc, Noise, App.Settings.EffectSounds ? Glyphs.Volume3 : Glyphs.Mute, Anim("noise", App.Settings.EffectSounds ? 1 : 0), 13, Hover(Noise), _pressed == "noise");
         Ui.Toggle(dc, Master, App.Settings.Effects, all);
         for (int i = 0; i < App.EffectList.Length; i++)
         {
@@ -52,7 +49,6 @@ internal sealed class EffectsView : PopupView
     private string? Hit(Vector2 p)
     {
         if (Master.Inflate(6, 6).Contains(p)) return "all";
-        if (Noise.Inflate(4, 4).Contains(p)) return "noise";
         for (int i = 0; i < App.EffectList.Length; i++)
         {
             var r = Row(i);
@@ -78,7 +74,6 @@ internal sealed class EffectsView : PopupView
         var s = App.Settings;
         if (hit!.StartsWith("play:", StringComparison.Ordinal)) { App.Demo(hit[5..]); return; }
         if (hit == "all") s.Effects = !s.Effects;
-        else if (hit == "noise") s.EffectSounds = !s.EffectSounds;
         else if (!s.EffectsOff.Remove(hit)) s.EffectsOff.Add(hit);
         App.SaveSettings();
     }

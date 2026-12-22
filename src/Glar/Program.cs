@@ -30,6 +30,10 @@ internal static class Program
         }
         if (args.Length >= 2 && args[0] == "--effects") return EffectSheet.Run(args[1], args.Length > 2 ? args[2] : null);
 
+        // Helpers with ordinary rights, for a Glar that runs as administrator.
+        if (args.Length >= 2 && args[0] == "--drops" && nint.TryParse(args[1], out nint main)) return DropBridge.Run(main);
+        if (args.Length >= 3 && args[0] == "--files") return ShellFiles.RunAsUser(args[1], args[2]);
+
         if (args.Length >= 1 && args[0] == "--uninstall")
         {
             Installer.Uninstall(quiet: args.Contains("--quiet"));

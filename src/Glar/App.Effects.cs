@@ -268,7 +268,6 @@ internal sealed partial class App
             {
                 var m = MonitorRect(new Native.RECT((int)at.X, (int)at.Y, (int)at.X + 1, (int)at.Y + 1));
                 Engine.PlayEffect(new Impact(at - new Vector2(m.Left, m.Top), normal, hard / (4500 * Scale)), m, Scale);
-                Sound.Play("thud", Math.Clamp(hard / (5000 * Scale), 0.2f, 1));
             },
             Smash = (h, at) =>
             {
@@ -323,8 +322,8 @@ internal sealed partial class App
         {
             if (s.Effect.Ending) { _stone = null; return true; }
             bool alive = Native.IsWindow(s.Hwnd);
-            if (!alive) { s.Effect.Finish(Petrify.End.Dies); Sound.Play("crumble"); return true; }
-            if (!IsHungAppWindow(s.Hwnd)) { s.Effect.Finish(Petrify.End.Wakes); Sound.Play("crumble"); return true; }
+            if (!alive) { s.Effect.Finish(Petrify.End.Dies); return true; }
+            if (!IsHungAppWindow(s.Hwnd)) { s.Effect.Finish(Petrify.End.Wakes); return true; }
             // Behind something else, or moved: the stone would lie on top of the wrong thing.
             if (!InFront(s.Hwnd, s.Rect)) { s.Effect.Cancelled = true; _stone = null; _hungSince[s.Hwnd] = now + 1500; }
             return true;
@@ -346,7 +345,6 @@ internal sealed partial class App
             var fx = new Petrify(pic, at, from) { Ground = monitor.Height, Floor = Local(DockOn(monitor), monitor) };
             _stone = new StoneWindow { Hwnd = w.Handle, Pid = w.ProcessId, Effect = fx, Rect = r, Monitor = monitor, Picture = pic };
             Engine.PlayEffect(fx, monitor, Scale);
-            Sound.Play("stone");
             Log.Write($"{w.App.Name} doesn't answer: stone");
             return true;
         }
@@ -381,7 +379,6 @@ internal sealed partial class App
         if (pic is null) { Kill(); return; }
         SetTransitions(w0.Handle, false);
         app.Engine.PlayEffect(new Crush(pic, Local(r, monitor), stone), monitor, app.Scale);
-        Sound.Play("crush");
         // Its picture is over it now, so the window can go while the picture shakes.
         long at = Environment.TickCount64 + 200;
         app.WaitFor(() => { if (Environment.TickCount64 < at) return false; Kill(); return true; }, 5000);
@@ -436,7 +433,6 @@ internal sealed partial class App
         float ground = dock.W > 0 ? dock.Y - _monitor.Top : _monitor.Height;
         float cx = _monitor.Width / 2f, slot = ground - 236 * s;
         Engine.PlayEffect(new Shredder(pic, new RectF(cx - w / 2, slot - h, w, h), _monitor.Height), _monitor, s);
-        Sound.Play("shredder");
     }
 
     /// <summary>Files dropped on the bin: a black hole takes them.</summary>
@@ -461,7 +457,6 @@ internal sealed partial class App
             var dock = app.DockOn(m);
             float y = (dock.W > 0 ? dock.Y - m.Top : m.Height) - 104 * s;
             app.PlayOverDock(new BlackHole(new Vector2(binX - m.Left, y), files));
-            Sound.Play("hole");
             Status.Recycle(paths);
         }
         long give = Environment.TickCount64 + 450; // the pictures have to be read before the files move
@@ -483,7 +478,6 @@ internal sealed partial class App
         var dock = app.DockOn(m);
         var floor = dock.W > 0 ? Local(dock, m) : new RectF(m.Width * 0.3f, m.Height, m.Width * 0.4f, 0);
         app.Engine.PlayEffect(new Compactor(new Vector2(m.Width / 2f, floor.Y - 235 * s), floor, m.Width), m, s);
-        Sound.Play("compactor");
     }
 
     // ------------------------------------------------------------------ the dock
@@ -498,7 +492,6 @@ internal sealed partial class App
             var img = Icons.Get(entry.IconSource, 128);
             if (Environment.TickCount64 < at || img is null || !_dockView.IconScreenRect(entry, out var r)) return false;
             Engine.PlayEffect(new Stamp(Engine.Fx.Upload(img.Pixels, img.Width, img.Height), Local(r, _monitor)), _monitor, Scale);
-            Sound.Play("stamp");
             long hit = Environment.TickCount64 + (long)(Stamp.Hit * 1000);
             WaitFor(() => { if (Environment.TickCount64 < hit) return false; _dockView.Receive(entry); return true; }, 2000);
             return true;
@@ -533,7 +526,6 @@ internal sealed partial class App
         if (EffectOn("dust") && Icons.Get(entry.IconSource, 128) is { } img && _dockView.IconScreenRect(entry, out var r))
         {
             Engine.PlayEffect(new Dust(Engine.Fx.Upload(img.Pixels, img.Width, img.Height), Local(r, _monitor)), _monitor, Scale);
-            Sound.Play("dust");
         }
         Unpin(entry);
         _catalog.LoadAsync(() => Native.PostMessageW(_hwnd, WM_CATALOG_LOADED, 0, 0));
@@ -558,7 +550,6 @@ internal sealed partial class App
             }
         }
         if (!EffectOn(how == Power.Lock ? "lockdown" : "shutdown") || !app.PlayWholeScreen(how == Power.Lock ? new Lockdown() : new Drain { Hold = true })) { Do(); return; }
-        Sound.Play(how == Power.Lock ? "lockdown" : "shutdown");
         long at = Environment.TickCount64 + (long)((how == Power.Lock ? Lockdown.Slam + 1.25f : 3.3f) * 1000);
         app.WaitFor(() => { if (Environment.TickCount64 < at) return false; Do(); return true; }, 8000);
     }
@@ -613,7 +604,6 @@ internal sealed partial class App
             case "shutdown": app.PlayWholeScreen(new Drain()); break;
             default: return false;
         }
-        Sound.Play(key);
         return true;
     }
 

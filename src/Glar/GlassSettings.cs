@@ -119,7 +119,6 @@ internal sealed class AppSettings
     /// <summary>Windows shatter, files get shredded and so on. <see cref="EffectsOff"/> lists the ones switched off.</summary>
     public bool Effects { get; set; } = true;
     public List<string> EffectsOff { get; set; } = [];
-    public bool EffectSounds { get; set; } = true;
     /// <summary>Start elevated at sign-in, so windows running as administrator can be restored.</summary>
     public bool RunAsAdmin { get; set; }
     /// <summary>Apps last opened from the launcher, newest first.</summary>

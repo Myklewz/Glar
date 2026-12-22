@@ -80,29 +80,62 @@ internal static class ShellFiles
     public static void CopyOrMove(IReadOnlyList<string> paths, string folder, bool move)
     {
         var list = paths.Where(p => !string.Equals(Path.GetDirectoryName(p)?.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) || !move).ToList();
-        if (list.Count == 0) return;
-        var t = new Thread(() =>
-        {
-            try
-            {
-                var op = new SHFILEOPSTRUCT
-                {
-                    wFunc = move ? FO_MOVE : FO_COPY,
-                    pFrom = string.Join("\0", list) + "\0",
-                    pTo = folder + "\0",
-                    fFlags = FOF_ALLOWUNDO,
-                };
-                int hr = SHFileOperationW(ref op);
-                if (hr != 0 && op.fAnyOperationsAborted == 0) Log.Write($"File {(move ? "move" : "copy")} failed (0x{hr:X})");
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"File operation failed: {ex.Message}");
-            }
-        })
-        { IsBackground = true, Name = "File operation" };
+        if (list.Count == 0 || AsUser(move ? "move" : "copy", folder, list)) return;
+        var t = new Thread(() => CopyOrMoveNow(list, folder, move)) { IsBackground = true, Name = "File operation" };
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
+    }
+
+    /// <summary>
+    /// An elevated Glar leaves work on files to a copy of itself with the user's ordinary rights:
+    /// what is dropped on the dock gets no more power over the disk than it would in Explorer.
+    /// False when that isn't needed.
+    /// </summary>
+    public static bool AsUser(string what, string folder, IReadOnlyList<string> paths)
+    {
+        if (!Elevation.IsSelfElevated || Environment.ProcessPath is not { } exe) return false;
+        string list = Path.Combine(Path.GetTempPath(), $"glar-files-{Guid.NewGuid():N}.txt");
+        try
+        {
+            File.WriteAllLines(list, paths.Prepend(folder)); // too long for a command line, maybe
+            if (UserLaunch.Ordinary(exe, ["--files", what, list])) return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"File operation: {ex.Message}");
+        }
+        try { File.Delete(list); } catch { }
+        return false;
+    }
+
+    /// <summary>Glar.exe --files: the other side of <see cref="AsUser"/>.</summary>
+    public static int RunAsUser(string what, string list)
+    {
+        var lines = File.ReadAllLines(list);
+        File.Delete(list);
+        if (what == "recycle") SystemStatus.RecycleNow(lines[1..]);
+        else CopyOrMoveNow(lines[1..], lines[0], what == "move");
+        return 0;
+    }
+
+    private static void CopyOrMoveNow(IReadOnlyList<string> list, string folder, bool move)
+    {
+        try
+        {
+            var op = new SHFILEOPSTRUCT
+            {
+                wFunc = move ? FO_MOVE : FO_COPY,
+                pFrom = string.Join("\0", list) + "\0",
+                pTo = folder + "\0",
+                fFlags = FOF_ALLOWUNDO,
+            };
+            int hr = SHFileOperationW(ref op);
+            if (hr != 0 && op.fAnyOperationsAborted == 0) Log.Write($"File {(move ? "move" : "copy")} failed (0x{hr:X})");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"File operation failed: {ex.Message}");
+        }
     }
 
     private const uint FO_MOVE = 1, FO_COPY = 2;

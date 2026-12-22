@@ -501,6 +501,48 @@ internal static unsafe class Native
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(nint token, int cls, out int info, int size, out int returned);
 
     /// <summary>Does the process run as administrator? (False when it can't be told.)</summary>
+    [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(nint token, int what, byte[] info, int size, out int needed);
+    [DllImport("advapi32.dll")] private static extern bool SetTokenInformation(nint token, int what, ref TOKEN_MANDATORY_LABEL info, int size);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] private static extern bool ConvertStringSidToSidW(string text, out nint sid);
+    [DllImport("kernel32.dll")] private static extern nint LocalFree(nint p);
+    [StructLayout(LayoutKind.Sequential)] private struct TOKEN_MANDATORY_LABEL { public nint Sid; public uint Attributes; }
+
+    /// <summary>
+    /// Whether the program is above ordinary ones, which is what decides if it can send messages
+    /// and drags to an elevated window.
+    /// </summary>
+    public static bool IsHighIntegrity(uint pid)
+    {
+        nint h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == 0) return false;
+        try
+        {
+            if (!OpenProcessToken(h, 0x0008 /* TOKEN_QUERY */, out nint token)) return false;
+            try
+            {
+                // A pointer to the SID and its attributes, then the SID: its last number is the level.
+                var info = new byte[128];
+                return GetTokenInformation(token, 25 /* TokenIntegrityLevel */, info, info.Length, out int n) && n >= 4 && n <= info.Length
+                    && BitConverter.ToUInt32(info, 2 * nint.Size + 8) >= 0x3000;
+            }
+            finally { CloseHandle(token); }
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    /// <summary>Gives a token the level ordinary programs have.</summary>
+    public static bool LowerToMedium(nint token)
+    {
+        if (!ConvertStringSidToSidW("S-1-16-8192", out nint sid)) return false;
+        var label = new TOKEN_MANDATORY_LABEL { Sid = sid, Attributes = 0x20 /* SE_GROUP_INTEGRITY */ };
+        bool ok = SetTokenInformation(token, 25, ref label, Marshal.SizeOf<TOKEN_MANDATORY_LABEL>() + 12);
+        LocalFree(sid);
+        return ok;
+    }
+
     public static bool IsElevated(uint pid)
     {
         nint h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);

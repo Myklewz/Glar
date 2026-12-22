@@ -14,16 +14,20 @@ jobs:
   try:
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [windows, files, drag]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
       - run: dotnet build src/Glar/Glar.csproj -c Release -o out
-      - run: ./tools/try.ps1 -Exe out/Glar.exe
+      - run: ./tools/try.ps1 -Exe out/Glar.exe -Part ${{ matrix.part }}
         shell: pwsh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: try
+          name: try-${{ matrix.part }}
           path: try-out

@@ -1,5 +1,5 @@
 # Runs Glar on this desktop, uses it, takes screenshots and collects its log.
-param([string]$Exe)
+param([string]$Exe, [ValidateSet("windows", "files", "drag")][string]$Part = "windows")
 $ErrorActionPreference = "Continue"
 $out = New-Item -ItemType Directory -Force try-out
 $script:failed = @()
@@ -53,10 +53,11 @@ function Item($name) {
 
 "screen $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds), shell window $([W]::GetShellWindow()), explorer $((Get-Process explorer -ErrorAction SilentlyContinue).Count)"
 '{ "VisibleInCapture": true, "WelcomeShown": true, "RunAsAdmin": true, "AutoHide": "never", "PinsInitialized": true, "Pinned": [] }' | Set-Content "$dir\settings.json"
-# The effects first, drawn to pictures.
+if ($Part -eq "windows") { # The effects first, drawn to pictures.
 $fx = Start-Process (Resolve-Path $Exe) -ArgumentList "--effects", "$($out.FullName)\effects" -PassThru -Wait
 Get-Content "$out\effects\effects.txt"
 Check "effects draw" (($fx.ExitCode -eq 0) -and -not (Select-String -Path "$out\effects\effects.txt" -Pattern "FAILED" -Quiet))
+}
 
 $np = Start-Process charmap -PassThru
 Start-Sleep 3; Shot "0-before"
@@ -67,6 +68,8 @@ Check "Glar runs" (-not $p.HasExited)
 Shot "1-dock"
 Get-Content "$dir\trace.txt"
 
+[W]::W0 = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width; [W]::H0 = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
+if ($Part -eq "windows") {
 $np.Refresh(); $h = $np.MainWindowHandle
 [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
 "foreground: $([W]::Class([W]::GetForegroundWindow()))"
@@ -82,7 +85,6 @@ if ($i) {
 } else { Check "the app is on the dock" $false }
 
 # Throwing a window
-[W]::W0 = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width; [W]::H0 = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
 [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
 $a = Rect $h
 [W]::Fling($a.L + 150, $a.T + 14, 170, 30, 7); $b = Rect $h
@@ -119,7 +121,9 @@ Start-Sleep 9; "hung: $([W]::IsHungAppWindow($s)), in front: $([W]::Class([W]::G
 Check "a hung app turns to stone" (Select-String -Path "$dir\log.txt" -Pattern "doesn.t answer: stone" -Quiet)
 Start-Sleep 6; Burst "7-wakes" 14 350
 Stop-Process -Id $hang.Id -Force -ErrorAction SilentlyContinue
+}
 
+if ($Part -eq "files") {
 # Deleting a file
 "hello" | Set-Content "$env:USERPROFILE\Desktop\letter.txt"
 Add-Type -AssemblyName Microsoft.VisualBasic
@@ -149,12 +153,14 @@ $url = ((Get-Content "$dir\trace.txt" | Where-Object { $_ -match "^Phone" }) -sp
 $got = try { (Invoke-WebRequest "$url/0" -UseBasicParsing -TimeoutSec 5).Content } catch { "$_" }; if ($got -is [byte[]]) { $got = [Text.Encoding]::UTF8.GetString($got) }
 "phone: $got"; Check "phone page is served" ($got -match "swallow me")
 [W]::Click(5, 400); Start-Sleep 1
-Play "swallow"; Start-Sleep -Milliseconds 350; Burst "b-hole" 7 150; Start-Sleep 2
+Play "swallow"; Start-Sleep -Milliseconds 350; Burst "b-hole" 7 150; Start-Sleep 5
 Check "the bin got the file" (-not (Test-Path "$env:USERPROFILE\Desktop\try.txt"))
 [W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
 Play "crush"; Burst "a-crush" 6 170; Start-Sleep 2
 Check "force quit ends it" (-not [W]::IsWindow($h2))
+}
 
+if ($Part -eq "drag") {
 # Files dragged onto the dock: from a program with administrator rights, and from an ordinary one like Explorer
 @'
 param($file, $name)
@@ -165,7 +171,7 @@ $f.Add_MouseDown({ $d = New-Object Windows.Forms.DataObject; $l = New-Object Sys
   $e = $f.DoDragDrop($d, [Windows.Forms.DragDropEffects]::All); "$name dropped: $e" | Add-Content "$file.info" })
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content "$env:PUBLIC\drag.ps1"
-foreach ($who in "admin", "ordinary") {
+foreach ($who in "admin", "ordinary", "deleting") {
   $file = "$env:PUBLIC\drag-$who.txt"; "drag me" | Set-Content $file
   $line = "powershell -NoProfile -ExecutionPolicy Bypass -File $env:PUBLIC\drag.ps1 $file $who"
   if ($who -eq "admin") { Start-Process powershell -ArgumentList $line.Substring(11) } else { runas /trustlevel:0x20000 $line }
@@ -173,9 +179,15 @@ foreach ($who in "admin", "ordinary") {
   [W]::SetCursorPos(450, 320) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300
   for ($k = 1; $k -le 20; $k++) { [W]::SetCursorPos(450 + ($t.X - 450) * $k / 20, 320 + ($t.Y - 320) * $k / 20) | Out-Null; [W]::mouse_event(1,0,1,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
   for ($k = 0; $k -lt 12; $k++) { [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+  if ($who -eq "deleting") {
+    $b = Item "^Trash"; "bin at $($b.X), $($b.Y)"
+    for ($k = 1; $k -le 15; $k++) { [W]::SetCursorPos($t.X + ($b.X - $t.X) * $k / 15, $b.Y) | Out-Null; [W]::mouse_event(1,0,1,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+    $b = Item "^Trash"; [W]::SetCursorPos($b.X, $b.Y) | Out-Null; Start-Sleep -Milliseconds 500
+  }
   Shot "d-drag-$who"; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2
   Get-Content "$file.info"
-  Check "a file dragged from an $who program lands" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who")
+  if ($who -eq "deleting") { Start-Sleep 5; Check "a file dragged to the bin is gone" (-not (Test-Path $file)) }
+  else { Check "a file dragged from an $who program lands" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   Shot "d-dropped-$who"
   $w = [W]::FindWindowW($null, "Drag $who"); if ($w.ToInt64()) { [W]::PostMessageW($w, 16, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2
 }
@@ -192,6 +204,8 @@ Check "live: undo puts it back" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]:
 Play "swallow"; Start-Sleep -Milliseconds 350; Burst "c-hole" 5 200; Start-Sleep 2
 Play "shutdown"; Burst "c-shutdown" 8 350; Start-Sleep 3
 Play "crush"; Burst "c-crush" 5 200; Start-Sleep 2
+}
+
 Check "no effect failed" (-not (Select-String -Path "$dir\log.txt" -Pattern "Effects failed|could not start|Effects:|Screen picture" -Quiet))
 
 schtasks /Query /TN Glar /FO LIST | Out-Host
