@@ -52,6 +52,7 @@ internal sealed class DropBridge
     /// <summary>Called on every pass of the loop, with where the dock's glass is (screen px; empty when hidden).</summary>
     public void Tick(long t, RectF dock)
     {
+        if (App._tracing && File.Exists(Path.Combine(AppPaths.Folder, "nobridge"))) return;
         bool down = GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0;
         Native.GetCursorPos(out var pt);
         if (down && !_down)

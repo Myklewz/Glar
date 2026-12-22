@@ -171,11 +171,13 @@ $f.Add_MouseDown({ $d = New-Object Windows.Forms.DataObject; $l = New-Object Sys
   $e = $f.DoDragDrop($d, [Windows.Forms.DragDropEffects]::All); "$name dropped: $e" | Add-Content "$file.info" })
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content "$env:PUBLIC\drag.ps1"
-foreach ($who in "admin", "ordinary", "deleting") {
+foreach ($who in "admin", "blocked", "ordinary", "program", "deleting") {
+  if ($who -eq "blocked") { "" | Set-Content "$dir\nobridge" } else { Remove-Item "$dir\nobridge" -ErrorAction SilentlyContinue }
   $file = "$env:PUBLIC\drag-$who.txt"; "drag me" | Set-Content $file
-  $line = "powershell -NoProfile -ExecutionPolicy Bypass -File $env:PUBLIC\drag.ps1 $file $who"
-  if ($who -eq "admin") { Start-Process powershell -ArgumentList $line.Substring(11) } else { runas /trustlevel:0x20000 $line }
-  Start-Sleep 7; $t = Item "^Launcher"
+  if ($who -eq "program") { $file = "$env:PUBLIC\drag-$who.exe"; Copy-Item C:\Windows\System32\charmap.exe $file }
+  $line = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:PUBLIC\drag.ps1 $file $who"
+  if ($who -eq "admin") { Start-Process powershell -ArgumentList $line.Substring(15) } else { Start-Process (Resolve-Path $Exe) -ArgumentList "--ordinary C:\Windows\System32\WindowsPowerShell\v1.0\$line" }
+  Start-Sleep 7; $t = if ($who -eq "program") { Item "Terminal" } else { Item "^Launcher" }
   [W]::SetCursorPos(450, 320) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300
   for ($k = 1; $k -le 20; $k++) { [W]::SetCursorPos(450 + ($t.X - 450) * $k / 20, 320 + ($t.Y - 320) * $k / 20) | Out-Null; [W]::mouse_event(1,0,1,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
   for ($k = 0; $k -lt 12; $k++) { [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
@@ -187,6 +189,8 @@ foreach ($who in "admin", "ordinary", "deleting") {
   Shot "d-drag-$who"; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2
   Get-Content "$file.info"
   if ($who -eq "deleting") { Start-Sleep 5; Check "a file dragged to the bin is gone" (-not (Test-Path $file)) }
+  elseif ($who -eq "blocked") { Check "without the helper it doesn't land (Windows blocks it)" (-not ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who")) }
+  elseif ($who -eq "program") { Check "a program dropped on another app's icon is pinned" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   else { Check "a file dragged from an $who program lands" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   Shot "d-dropped-$who"
   $w = [W]::FindWindowW($null, "Drag $who"); if ($w.ToInt64()) { [W]::PostMessageW($w, 16, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2

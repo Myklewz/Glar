@@ -30,6 +30,8 @@ internal static class Program
         }
         if (args.Length >= 2 && args[0] == "--effects") return EffectSheet.Run(args[1], args.Length > 2 ? args[2] : null);
 
+        // For tools/try.ps1: starts a program with ordinary rights.
+        if (args.Length >= 2 && args[0] == "--ordinary" && App._tracing) return UserLaunch.Ordinary(args[1], args[2..]) ? 0 : 1;
         // Helpers with ordinary rights, for a Glar that runs as administrator.
         if (args.Length >= 2 && args[0] == "--drops" && nint.TryParse(args[1], out nint main)) return DropBridge.Run(main);
         if (args.Length >= 3 && args[0] == "--files") return ShellFiles.RunAsUser(args[1], args[2]);

@@ -211,7 +211,7 @@ internal sealed class DockView : PanelView, IDropHandler
         float baseTotal = 0;
         for (int i = 0; i < _items.Count; i++) baseTotal += BaseWidth(_items[i]) * _items[i].Appear.Value + GapAfter(i);
         baseTotal += 2 * HPad;
-        float bx = (winW - baseTotal) / 2 + HPad;
+        float bx = (winW - baseTotal) / 2 + DropShift(winW, baseTotal) + HPad;
         var gl = Panel.Glass;
         bool near = _hover is not null && _drag is null && _mouse.Y >= gl.Y - 4;
 
@@ -317,6 +317,19 @@ internal sealed class DockView : PanelView, IDropHandler
         return moving;
     }
 
+    /// <summary>
+    /// What turns up only for a drag makes the dock longer on the right: the icons stay where
+    /// they are, or the one aimed at would slide away from under the pointer.
+    /// </summary>
+    private float DropShift(float winW, float total)
+    {
+        float extra = 0;
+        for (int i = 0; i < _items.Count; i++)
+            if (_items[i].Kind == Kind.Phone || (_items[i].Kind == Kind.Trash && !App.Settings.RecycleBinOnDock))
+                extra += BaseWidth(_items[i]) * _items[i].Appear.Value + GapAfter(i);
+        return Math.Clamp(extra / 2, 0, Math.Max(0, (winW - total) / 2 - 6));
+    }
+
     private void Layout(float winW)
     {
         float total = 2 * HPad;
@@ -329,14 +342,15 @@ internal sealed class DockView : PanelView, IDropHandler
         }
         for (int i = 0; i < _items.Count; i++) total += GapAfter(i);
 
-        float x = (winW - total) / 2 + HPad;
+        float left = (winW - total) / 2 + DropShift(winW, total);
+        float x = left + HPad;
         for (int i = 0; i < _items.Count; i++)
         {
             _items[i].X = x;
             x += _items[i].W + GapAfter(i);
         }
         float glassY = WindowHeight - BottomMargin - GlassH;
-        var glass = new RectF(MathF.Round((winW - total) / 2), glassY, MathF.Round(total), GlassH);
+        var glass = new RectF(MathF.Round(left), glassY, MathF.Round(total), GlassH);
         Panel.SetGlass(glass, MathF.Round(GlassH * 0.27f)); // a squarer, more architectural shape than a pill
     }
 
@@ -1199,6 +1213,23 @@ internal sealed class DockView : PanelView, IDropHandler
     private static bool IsPinnable(DropPayload p) => p.Paths.Count > 0;
 
     private bool _dropMove;
+    private Item? _dropOver;
+
+    /// <summary>
+    /// What a drop here is for: an app or folder to open it with, the bin, the phone, or
+    /// nothing (null), which pins it to the dock. Programs and shortcuts are always pinned; other
+    /// files open with an app when they are over the middle of its icon.
+    /// </summary>
+    private static Item? DropHit(Item? over, Vector2 p, DropPayload drop)
+    {
+        if (over is null || drop.Paths.Count == 0 || over.Kind is Kind.Trash or Kind.Phone) return over;
+        if (over.Kind != Kind.App || over.App is not { } app || MathF.Abs(p.X - over.CenterX) > over.W * 0.34f) return null;
+        if (app.IsFolder) return over;
+        return drop.Paths.All(IsProgram) || !OpenWith.CanOpen(app, drop) ? null : over;
+    }
+
+    private static bool IsProgram(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".lnk" or ".url" or ".appref-ms";
 
     private static bool CanAccept(AppEntry app, DropPayload p) => app.IsFolder ? p.Paths.Count > 0 : OpenWith.CanOpen(app, p);
 
@@ -1217,14 +1248,19 @@ internal sealed class DockView : PanelView, IDropHandler
         if (_drop is null) return DropTarget.DROPEFFECT_NONE;
         var p = Panel.FromScreen(screen.X, screen.Y);
         _mouse = p;
-        var hit = HitTest(p);
-        _hover = hit;
+        var over = HitTest(p);
+        var hit = DropHit(over, p, _drop);
+        _hover = over;
         long now = Environment.TickCount64;
-        if (hit != _dropItem)
+        if (over != _dropOver)
         {
-            _dropItem = hit;
+            _dropOver = over;
             _dropSince = now;
             _dropSprung = false;
+        }
+        if (hit != _dropItem || _tipItem is null && hit is null)
+        {
+            _dropItem = hit;
             ShowDropTip();
         }
         _insertX = InsertionX(p.X);
@@ -1237,16 +1273,19 @@ internal sealed class DockView : PanelView, IDropHandler
             if (move != _dropMove) { _dropMove = move; ShowDropTip(); }
             return move ? DropTarget.DROPEFFECT_MOVE : DropTarget.DROPEFFECT_COPY;
         }
-        if (hit is { Kind: Kind.App, App: { } app })
+        if (over is { Kind: Kind.App, App: { IsFolder: false } held } && !_dropSprung && now - _dropSince > 650)
         {
             // Hold over a running app and its window comes forward, so you can drop right into it.
-            var wins = App.Windows.WindowsOf(app).ToList();
-            if (!_dropSprung && wins.Count > 0 && now - _dropSince > 650)
+            _dropSprung = true;
+            var wins = App.Windows.WindowsOf(held).ToList();
+            if (wins.Count > 0)
             {
-                _dropSprung = true;
                 (wins.FirstOrDefault(w => w.Handle == App.Windows.Foreground) ?? wins[^1]).Activate();
-                hit.Bounce.Velocity = -180;
+                over.Bounce.Velocity = -180;
             }
+        }
+        if (hit is { Kind: Kind.App, App: { } app })
+        {
             return OpenWith.CanOpen(app, _drop) ? DropTarget.DROPEFFECT_COPY : DropTarget.DROPEFFECT_NONE;
         }
         if (hit is { Kind: Kind.Trash })
@@ -1326,6 +1365,7 @@ internal sealed class DockView : PanelView, IDropHandler
     {
         _drop = null;
         _dropItem = null;
+        _dropOver = null;
         _hover = null;
         _mouse = new(-1000, -1000);
         App.HideTooltip();
