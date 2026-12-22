@@ -163,6 +163,13 @@ fullscreen.
 
 <br>
 
+## Boss key
+
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> covers every screen with a quarterly budget and mutes the sound; the same keys bring
+everything back. Your windows are only covered, never closed or moved, and you can type into the spreadsheet.
+
+<br>
+
 ## Install
 
 Glar runs on Windows 10 (version 2004 or later) and Windows 11.
@@ -186,6 +193,7 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + click | Run as administrator, from the dock or the launcher |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Run the launcher's selection as administrator |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | Screenshot with the glass included, saved to `Pictures\Glar` |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> | Boss key: a dull spreadsheet covers everything and the sound goes off; press again to go back |
 
 ## Settings
 

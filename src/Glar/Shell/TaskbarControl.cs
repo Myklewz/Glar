@@ -102,6 +102,7 @@ internal static class TaskbarControl
     {
         // Every way out (quit, crash watchdog, --restore-taskbar, uninstall) passes here.
         MinimizeAnimation.Restore();
+        Rescue.Run();
         foreach (var t in FindTaskbars()) Native.ShowWindow(t, Native.SW_SHOWNOACTIVATE);
         nint tb = PrimaryTaskbar();
         if (tb == 0) return;
@@ -130,9 +131,12 @@ internal static class TaskbarControl
         }
     }
 
+    private static bool _watched;
+
     /// <summary>Starts a second copy of Glar that waits for this one to end, then restores the taskbar.</summary>
     public static void StartWatchdog()
     {
+        if (_watched) return;
         try
         {
             string? exe = Environment.ProcessPath;
@@ -142,6 +146,7 @@ internal static class TaskbarControl
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
+            _watched = true;
         }
         catch (Exception ex)
         {

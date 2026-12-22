@@ -13,7 +13,7 @@ namespace Glar;
 /// animating it paces itself to the display with DwmFlush; otherwise it sleeps
 /// until there is input or 16 ms have passed.
 /// </summary>
-internal sealed class App : IDisposable
+internal sealed partial class App : IDisposable
 {
     public static App Current { get; private set; } = null!;
 
@@ -109,6 +109,7 @@ internal sealed class App : IDisposable
 
         Engine.Initialize();
         CreatePanels();
+        StartTools();
         ApplyCaptureMode();
         LoadWallpaper();
         // Drop files on a dock app to open them with it, or on the dock to pin them.
@@ -389,6 +390,7 @@ internal sealed class App : IDisposable
         {
             try { a(); } catch (Exception ex) { Log.Write($"Posted action: {ex.Message}"); }
         }
+        ToolsTimer(t);
         UpdateDockVisibility(t);
         CheckHoverPreview(t);
 
@@ -566,7 +568,7 @@ internal sealed class App : IDisposable
 
     private void CheckFullscreen()
     {
-        bool raw = DetectFullscreen();
+        bool raw = !BossActive && DetectFullscreen(); // the boss key's spreadsheet fills the screen, but the dock stays
         // Switch only once the answer has been steady for a moment (0.5 s in, 1 s out),
         // so a window flashing past never makes the dock flicker.
         _fullscreenVotes = raw == _fullscreen ? 0 : _fullscreenVotes + 1;
@@ -653,6 +655,7 @@ internal sealed class App : IDisposable
     /// </summary>
     private void CheckMaximized()
     {
+        if (BossActive) { _maximized = false; return; }
         float s = Scale;
         var g = _dock.Glass;
         var strip = new Native.RECT(
@@ -760,10 +763,12 @@ internal sealed class App : IDisposable
                     return 0;
                 case Native.WM_HOTKEY:
                     if ((int)wParam == HotkeyScreenshot) TakeScreenshot();
+                    else OnToolHotkey((int)wParam);
                     return 0;
                 case Native.WM_DISPLAYCHANGE:
                 case Native.WM_DPICHANGED:
                     OnDisplayChanged();
+                    _boss?.Relayout();
                     return 0;
                 case Native.WM_SETTINGCHANGE:
                     if ((int)wParam == Native.SPI_SETDESKWALLPAPER) LoadWallpaper();
@@ -1254,6 +1259,7 @@ internal sealed class App : IDisposable
     public static void ShowPreviews(AppEntry entry, int anchorX)
     {
         var app = Current;
+        if (BossActive) return;
         if (app._stack.Contains(app._preview))
         {
             // A click on the app whose previews opened on hover keeps them open (no flicker).
@@ -1292,6 +1298,7 @@ internal sealed class App : IDisposable
     public static void HoverPreview(AppEntry entry, int anchorX)
     {
         var app = Current;
+        if (BossActive) return;
         var view = (PreviewView)app._preview.View;
         if (app._stack.Contains(app._preview))
         {
@@ -1620,6 +1627,7 @@ internal sealed class App : IDisposable
     private void Shutdown()
     {
         Log.Write("Shutting down");
+        StopTools();
         foreach (var p in _panels) p.Hide(false);
         if (_dropTarget is not null) DropTarget.Unregister(_dock.InputHandle);
         _hooks?.Dispose();

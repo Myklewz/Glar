@@ -66,6 +66,7 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             Log.Write($"Unhandled: {e.ExceptionObject}");
+            Rescue.RunNow();
             TaskbarControl.Restore();
         };
 
@@ -78,6 +79,7 @@ internal static class Program
         catch (Exception ex)
         {
             Log.Write($"Fatal: {ex}");
+            Rescue.RunNow();
             TaskbarControl.Restore();
             Native.MessageBoxW(0, ex.Message, "Glar", Native.MB_ICONERROR);
             return 1;

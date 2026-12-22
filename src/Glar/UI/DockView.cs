@@ -817,6 +817,7 @@ internal sealed class DockView : PanelView, IDropHandler
                 StepAppVolume();
                 return;
             }
+            if (App.BossActive) return;
             // Scroll over an app to flip through its windows.
             var wins = App.Windows.WindowsOf(app).ToList();
             if (wins.Count == 0) return;
@@ -888,6 +889,8 @@ internal sealed class DockView : PanelView, IDropHandler
     private void Click(Item it, MouseButton button)
     {
         int ax = AnchorX(it);
+        // Behind the boss key's spreadsheet there is nothing to see: no window titles, no desktop.
+        if (App.BossActive && it.Kind is (Kind.App or Kind.Desktop)) return;
         if (button == MouseButton.Right)
         {
             if (it.Kind == Kind.App) ShowAppMenu(it);
@@ -1032,7 +1035,7 @@ internal sealed class DockView : PanelView, IDropHandler
     public void ActivateSlot(int index)
     {
         var apps = _items.Where(i => i.Kind == Kind.App && !i.Removing).ToList();
-        if (index < 0 || index >= apps.Count) return;
+        if (index < 0 || index >= apps.Count || App.BossActive) return;
         var it = apps[index];
         App.ClosePopups();
         var wins = App.Windows.WindowsOf(it.App!).ToList();
