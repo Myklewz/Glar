@@ -27,6 +27,9 @@ internal sealed class InputHooks : IDisposable
     public const uint WM_HOOK_ALTF4 = Native.WM_APP + 28;
     private const ushort MaskKey = 0xE8;
 
+    /// <summary>tools/try.ps1 clicks with made-up input.</summary>
+    private static readonly bool TakeInjected = Environment.GetEnvironmentVariable("GLAR_TRACE") == "1";
+
     private readonly nint _target;
     private Thread? _thread;
     private uint _threadId;
@@ -163,7 +166,7 @@ internal sealed class InputHooks : IDisposable
             if (msg is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
             {
                 var m = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
-                if ((m.flags & Native.LLMHF_INJECTED) == 0)
+                if (((m.flags & Native.LLMHF_INJECTED) == 0 || TakeInjected))
                 {
                     if (_winDown) _otherKey = true; // Win + click is a combination too
                     Native.PostMessageW(_target, WM_HOOK_MOUSEDOWN, (nint)msg, Native.MakeLParam(m.pt.X, m.pt.Y));
@@ -172,7 +175,7 @@ internal sealed class InputHooks : IDisposable
             else if (msg == Native.WM_LBUTTONUP)
             {
                 var m = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
-                if ((m.flags & Native.LLMHF_INJECTED) == 0)
+                if (((m.flags & Native.LLMHF_INJECTED) == 0 || TakeInjected))
                     Native.PostMessageW(_target, WM_HOOK_MOUSEUP, (nint)msg, Native.MakeLParam(m.pt.X, m.pt.Y));
             }
         }

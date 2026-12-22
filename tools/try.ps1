@@ -101,7 +101,14 @@ Check "undo opens it again" ($null -ne $again)
 if ($again) { $c = Rect $again.MainWindowHandle; "was at $($a.L),$($a.T), is at $($c.L),$($c.T)"; Check "in the same place" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]::Abs($a.T - $c.T) -lt 12)) }
 
 # An app that stops answering
-$hang = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', 'Add-Type -A System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = \"Stuck\"; $f.Width = 520; $f.Height = 360; $f.StartPosition = \"CenterScreen\"; $l = New-Object Windows.Forms.Label; $l.Text = \"This app is about to hang\"; $l.AutoSize = $true; $l.Font = New-Object Drawing.Font(\"Segoe UI\", 20); $l.Top = 100; $l.Left = 60; $f.Controls.Add($l); $f.Add_Shown({ $f.Activate(); $t = New-Object Windows.Forms.Timer; $t.Interval = 1500; $t.Add_Tick({ $t.Stop(); Start-Sleep 16 }); $t.Start() }); [Windows.Forms.Application]::Run($f)'
+@'
+Add-Type -A System.Windows.Forms
+$f = New-Object Windows.Forms.Form; $f.Text = "Stuck"; $f.Width = 520; $f.Height = 360; $f.StartPosition = "CenterScreen"
+$l = New-Object Windows.Forms.Label; $l.Text = "This app is about to hang"; $l.AutoSize = $true; $l.Font = New-Object Drawing.Font("Segoe UI", 20); $l.Top = 100; $l.Left = 60; $f.Controls.Add($l)
+$f.Add_Shown({ $f.Activate(); $f.Refresh(); Start-Sleep 16 })
+[Windows.Forms.Application]::Run($f)
+'@ | Set-Content hang.ps1
+$hang = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "hang.ps1"
 Start-Sleep 12; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
 Start-Sleep 5; Burst "7-wakes" 4 120
 Stop-Process -Id $hang.Id -Force -ErrorAction SilentlyContinue

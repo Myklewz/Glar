@@ -45,7 +45,6 @@ internal sealed class EffectRenderer : IDisposable
 {
     public readonly ID3D11Device Device;
     public readonly ID3D11DeviceContext Context;
-    private readonly string _source;
     private readonly ID3D11VertexShader _vs;
     private readonly ID3D11InputLayout _layout;
     private readonly ID3D11BlendState _blend;
@@ -67,9 +66,7 @@ internal sealed class EffectRenderer : IDisposable
     {
         Device = device;
         Context = context;
-        using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Effects.hlsl") ?? throw new InvalidOperationException("Effects.hlsl is missing from the build."))
-        using (var r = new StreamReader(s)) _source = r.ReadToEnd();
-        var vs = Compiler.Compile(_source, "VSMesh", "Effects.hlsl", "vs_4_0", ShaderFlags.OptimizationLevel3);
+        var vs = Code("VSMesh");
         _vs = device.CreateVertexShader(vs.Span);
         _layout = device.CreateInputLayout(new[]
         {
@@ -96,7 +93,41 @@ internal sealed class EffectRenderer : IDisposable
     private ID3D11PixelShader Shader(string name)
     {
         if (_ps.TryGetValue(name, out var ps)) return ps;
-        return _ps[name] = Device.CreatePixelShader(Compiler.Compile(_source, name, "Effects.hlsl", "ps_4_0", ShaderFlags.OptimizationLevel3).Span);
+        return _ps[name] = Device.CreatePixelShader(Code(name).Span);
+    }
+
+    // Compiling takes a while for the larger shaders, so it happens once, ahead of time and in
+    // the background; what is needed sooner is waited for.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<ReadOnlyMemory<byte>>> _code = new();
+    private static readonly Lazy<string> Source = new(() =>
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Effects.hlsl") ?? throw new InvalidOperationException("Effects.hlsl is missing from the build.");
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
+    });
+
+    private static ReadOnlyMemory<byte> Code(string name) => _code.GetOrAdd(name, n => new Lazy<ReadOnlyMemory<byte>>(() =>
+        Compiler.Compile(Source.Value, n, "Effects.hlsl", n.StartsWith("VS", StringComparison.Ordinal) ? "vs_4_0" : "ps_4_0", ShaderFlags.OptimizationLevel3))).Value;
+
+    /// <summary>Compiles every shader on a quiet background thread.</summary>
+    public static void CompileAhead()
+    {
+        var t = new Thread(() =>
+        {
+            try
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Code("VSMesh");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(Source.Value, @"float4 (PS\w+)\(")) Code(m.Groups[1].Value);
+                Log.Write($"Effects ready ({clock.ElapsedMilliseconds} ms)");
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Effect shaders: {ex.Message}");
+            }
+        })
+        { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Effect shaders" };
+        t.Start();
     }
 
     /// <summary>Starts a frame on a cleared target.</summary>

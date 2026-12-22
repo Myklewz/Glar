@@ -128,6 +128,7 @@ internal sealed partial class App : IDisposable
         _winEventHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZESTART + 1, 0, _winEventProc, 0, 0,
             Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
         StartThrowing();
+        if (_settings.Effects) EffectRenderer.CompileAhead();
         Engine.EffectsLost = () =>
         {
             // The graphics were rebuilt: pictures kept for later went with them.

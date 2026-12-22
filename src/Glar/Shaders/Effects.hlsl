@@ -291,7 +291,7 @@ float4 PSDrain(V2P i) : SV_Target
     // Smeared along the fall.
     for (int k = 0; k < 6; k++)
     {
-        float2 q = P0.xy + u * from * (1.0 + (k - 2.5) * 0.006 * min(stretch, 6.0));
+        float2 q = P0.xy + u * from * (1.0 + (k - 2.5) * 0.007 * min(stretch - 1.0, 5.0));
         float2 uv = q / Screen;
         float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
         col += Behind.SampleLevel(Lin, uv, min(log2(stretch) * 0.6, 4.0)).rgb * inside / 6.0;
