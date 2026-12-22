@@ -9,7 +9,7 @@ namespace Glar;
 /// </summary>
 internal sealed class ShatterFlight
 {
-    public const float Frame = 1 / 60f, Crack = 0.13f, Total = 2.1f;
+    public const float Frame = 1 / 60f, Crack = 0.13f, Total = 1.9f;
     public required List<Shard> Shards;
     public required ShardState[][] Frames;
     public required Vector2 Size, Vanishing;
@@ -47,7 +47,7 @@ internal sealed class ShatterFlight
             spin[i] = R(1.2f, 5.5f) * MathF.Sqrt(light) * (rnd.Next(2) == 0 ? 1 : -1);
             turn[i] = Quaternion.Identity;
             free[i] = Crack + dist * 0.10f + R(0, 0.02f); // the break travels outwards
-            life[i] = R(1.25f, 2.0f);
+            life[i] = R(0.95f, 1.55f);
         }
 
         var all = new ShardState[frames][];

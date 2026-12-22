@@ -204,6 +204,15 @@ internal static class Demos
         ("shatter", s => new Shatter(Flight(new Vector2(596, 16)), s.Window(Win))),
         ("rebuild", s => new Rebuild(Flight(new Vector2(596, 16)), s.Window(Win))),
         ("shatter-middle", s => new Shatter(Flight(new Vector2(300, 240)), s.Window(Win))),
+        ("hole", s => new BlackHole(new Vector2(820, 640), [(s.Cut(d => DrawPage(d, new RectF(640, 380, 120, 150)), new RectF(640, 380, 120, 150)), new RectF(600, 400, 120, 150))])),
+        ("shutdown", _ => new Drain()),
+        ("lockdown", _ => new Lockdown()),
+        ("crush", s => new Crush(s.Window(Win), Win)),
+        ("stone", s => new Petrify(s.Window(Win), Win, new Vector2(640, 345)) { Ground = EffectSheet.H, Floor = EffectSheet.Dock, DemoEnd = 1.9f }),
+        ("dust", s => new Dust(s.Cut(d => DrawIcon(d, Icon(2)), Icon(2)), Icon(2))),
+        ("stamp", s => new Stamp(s.Cut(d => DrawIcon(d, Icon(3)), Icon(3)), Icon(3))),
+        ("shredder", s => new Shredder(s.Cut(d => DrawPage(d, new RectF(560, 300, 150, 190)), new RectF(560, 300, 150, 190)), new RectF(565, 300, 150, 190), EffectSheet.H)),
+        ("compactor", _ => new Compactor(new Vector2(640, 470), EffectSheet.Dock, EffectSheet.W)),
     ];
 
     private static ShatterFlight Flight(Vector2 hit) =>
@@ -219,6 +228,21 @@ internal static class Demos
     }
 
     public static RectF Icon(int i) => new(EffectSheet.Dock.X + 14 + i * 50, EffectSheet.Dock.Y + 9, 40, 40);
+
+    private static void DrawIcon(DrawContext d, RectF r)
+    {
+        d.FillRoundGradient(r, 10, (0, new Color4(1, 0.80f, 0.32f, 1)), (1, new Color4(0.95f, 0.52f, 0.15f, 1)));
+        d.FillCircle(new Vector2(r.CenterX, r.CenterY), 10, new Color4(1, 1, 1, 1));
+        d.FillCircle(new Vector2(r.CenterX, r.CenterY), 4.5f, new Color4(0.95f, 0.45f, 0.2f, 1));
+    }
+
+    private static void DrawPage(DrawContext d, RectF r)
+    {
+        d.FillRect(r, new Color4(0.98f, 0.98f, 0.97f, 1));
+        d.FillRoundGradient(new RectF(r.X + 12, r.Y + 12, r.W - 24, r.H * 0.42f), 4, (0, new Color4(0.45f, 0.70f, 0.95f, 1)), (1, new Color4(0.98f, 0.62f, 0.40f, 1)));
+        d.FillCircle(new Vector2(r.X + r.W * 0.7f, r.Y + r.H * 0.26f), r.W * 0.09f, new Color4(1, 0.95f, 0.75f, 1));
+        for (int i = 0; i < 7; i++) d.FillRect(new RectF(r.X + 12, r.Y + r.H * 0.56f + i * r.H * 0.058f, (r.W - 24) * (i % 3 == 2 ? 0.6f : 1), 3), new Color4(0.35f, 0.38f, 0.45f, 0.8f));
+    }
 
     private static void DrawWindow(DrawContext d, RectF r)
     {
