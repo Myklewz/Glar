@@ -491,7 +491,7 @@ internal sealed partial class App : IDisposable
         }
         if (t >= _nextFileCheck)
         {
-            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _dockView.Trace());
+            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _dockView.Trace().Append("Phone\t" + PhoneShare.Current?.Url));
             _nextFileCheck = t + 1000;
             ReloadFiles();
         }
@@ -759,7 +759,7 @@ internal sealed partial class App : IDisposable
             if (msg == _playMsg && _playMsg != 0)
             {
                 if ((int)wParam == 100) OpenEffects();
-                else if ((int)wParam == 101) { if (_tracing && _windows.Windows.FirstOrDefault(_windows.IsActive) is { } front) ForceQuit(front.App); }
+                else if ((int)wParam > 100) { if (_tracing) TryOut((int)wParam); }
                 else if ((int)wParam >= 0 && (int)wParam < EffectList.Length) Demo(EffectList[(int)wParam].Key);
                 return 0;
             }

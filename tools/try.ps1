@@ -96,9 +96,9 @@ Start-Sleep 2
 Check "it closed" (-not [W]::IsWindow($h))
 [W]::Keys(0x11, 0x12, 0x5A); Burst "6-undo" 7 120
 Start-Sleep 3; Shot "6-undone"
-$again = Get-Process charmap -ErrorAction SilentlyContinue
+$again = Get-Process charmap -ErrorAction SilentlyContinue; $h = [W]::GetForegroundWindow()
 Check "undo opens it again" ($null -ne $again)
-if ($again) { $c = Rect $again.MainWindowHandle; "was at $($a.L),$($a.T), is at $($c.L),$($c.T)"; Check "in the same place" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]::Abs($a.T - $c.T) -lt 12)) }
+if ($again) { $c = Rect $h; "was at $($a.L),$($a.T), is at $($c.L),$($c.T)"; Check "in the same place" (([Math]::Abs($a.L - $c.L) -lt 12) -and ([Math]::Abs($a.T - $c.T) -lt 12)) }
 
 # An app that stops answering
 @'
@@ -108,7 +108,7 @@ $l = New-Object Windows.Forms.Label; $l.Text = "This app is about to hang"; $l.A
 $f.Add_Shown({ $f.Activate(); $f.Refresh(); Start-Sleep 16 })
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content hang.ps1
-$hang = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "hang.ps1"
+$hang = Start-Process powershell -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "hang.ps1"
 Start-Sleep 12; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
 Start-Sleep 5; Burst "7-wakes" 4 120
 Stop-Process -Id $hang.Id -Force -ErrorAction SilentlyContinue
@@ -123,16 +123,27 @@ Play "panel"; Start-Sleep 2; Shot "9-panel"; [W]::Click(5, 400); Start-Sleep 1
 foreach ($e in "lockdown", "shutdown") { Play $e; Start-Sleep -Milliseconds 900; Shot "9-$e"; Start-Sleep 7 }
 
 # Force quit, mini window, boss key
+Stop-Process -Name charmap -ErrorAction SilentlyContinue; Start-Sleep 2
 $cm = Start-Process charmap -PassThru; Start-Sleep 3; $cm.Refresh(); $h2 = $cm.MainWindowHandle
 [W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
 $a = Rect $h2
 [W]::Keys(0x11, 0x12, 0x4D); Start-Sleep 2; Shot "a-mini"; $m = Rect $h2
 Check "mini parks the window" (([Math]::Abs($m.L - $a.L) + [Math]::Abs($m.T - $a.T)) -gt 100)
-if ($i) { [W]::Click($i.X, $i.Y); Start-Sleep 2 }
+Start-Sleep 1; $i = Item "Character Map"; if ($i) { [W]::Click($i.X, $i.Y); Start-Sleep 2 }
 $c = Rect $h2; Shot "a-mini-back"
 "mini: was $($a.L),$($a.T) parked $($m.L),$($m.T) back $($c.L),$($c.T)"
 Check "and brings it back" (($c.L -eq $a.L) -and ($c.T -eq $a.T))
 [W]::Keys(0x11, 0x12, 0x42); Start-Sleep 2; Shot "a-boss"; [W]::Keys(0x11, 0x12, 0x42); Start-Sleep 1; Shot "a-boss-off"
+[W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
+Play "pin"; Start-Sleep -Milliseconds 250; Burst "b-stamp" 6 120; Start-Sleep 2
+"swallow me" | Set-Content "$env:USERPROFILE\Desktop\try.txt"
+Play "phone"; Start-Sleep 3; Shot "b-phone"
+$url = ((Get-Content "$dir\trace.txt" | Where-Object { $_ -match "^Phone" }) -split "`t")[1]
+$got = try { (Invoke-WebRequest "$url/0" -UseBasicParsing -TimeoutSec 5).Content } catch { "$_" }; if ($got -is [byte[]]) { $got = [Text.Encoding]::UTF8.GetString($got) }
+"phone: $got"; Check "phone page is served" ($got -match "swallow me")
+[W]::Click(5, 400); Start-Sleep 1
+Play "swallow"; Start-Sleep -Milliseconds 350; Burst "b-hole" 7 150; Start-Sleep 2
+Check "the bin got the file" (-not (Test-Path "$env:USERPROFILE\Desktop\try.txt"))
 [W]::SetForegroundWindow($h2) | Out-Null; Start-Sleep 1
 Play "crush"; Burst "a-crush" 6 170; Start-Sleep 2
 Check "force quit ends it" (-not [W]::IsWindow($h2))

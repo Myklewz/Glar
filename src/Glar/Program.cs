@@ -23,7 +23,7 @@ internal static class Program
         if (args.Length >= 2 && args[0] == "--play")
         {
             nint running = Native.FindWindowW("Glar.Main", null);
-            int which = args[1] == "panel" ? 100 : args[1] == "crush" ? 101 : Array.FindIndex(App.EffectList, e => e.Key == args[1]);
+            int which = args[1] == "panel" ? 100 : Array.IndexOf(["crush", "phone", "pin", "swallow"], args[1]) is >= 0 and var t ? 101 + t : Array.FindIndex(App.EffectList, e => e.Key == args[1]);
             if (running == 0 || which < 0) return 1;
             Native.PostMessageW(running, Native.RegisterWindowMessageW("Glar.Play"), which, 0);
             return 0;

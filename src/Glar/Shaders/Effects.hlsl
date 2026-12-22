@@ -97,7 +97,7 @@ float4 PSShard(V2P i) : SV_Target
     col += shine * (pow(saturate(dot(nb, half_)), 70.0) * 0.85 * saturate(length(n.xy) * 6.0) + pow(1.0 - saturate(nb.z), 2.0) * 0.35);
     float lit = saturate(dot(normalize(i.e.xy + 0.0001), light.xy) * 0.5 + 0.5);
     col += loose * pow(saturate(1.0 - edge / (1.6 * Scale)), 1.5) * lerp(0.10, 0.75, lit) * float3(0.86, 1.0, 0.97) * (1.0 - 0.7 * stone);
-    col *= lerp(1.0, 0.74 + 0.36 * saturate(dot(n, light) + 0.35), loose);
+    col *= lerp(1.0, 0.84 + 0.28 * saturate(dot(n, light) + 0.35), loose);
     col *= i.n.w;
     col += Heat(i.e.w) * i.e.w * 1.4;
 

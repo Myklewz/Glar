@@ -95,7 +95,7 @@ internal sealed class ShatterFlight
                 {
                     Pos = p, Turn = turn[i], Size = 1, Shade = 1,
                     Loose = since > 0 ? 1 : cracked * 0.55f,
-                    Glassy = 0.72f * drain * drain * (3 - 2 * drain),
+                    Glassy = 0.46f * drain * drain * (3 - 2 * drain),
                     Opacity = fade * fade * (3 - 2 * fade),
                 };
             }

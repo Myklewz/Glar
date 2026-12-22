@@ -173,7 +173,9 @@ internal sealed partial class App
         bool fast = false;
         foreach (var c in _closing.ToArray())
         {
-            bool gone = !Native.IsWindow(c.Hwnd) || !Native.IsWindowVisible(c.Hwnd) || Native.IsCloaked(c.Hwnd);
+            // Store apps are cloaked first and end later. But so is everything on a virtual desktop
+            // one leaves, so that only counts right after the click.
+            bool gone = !Native.IsWindow(c.Hwnd) || !Native.IsWindowVisible(c.Hwnd) || (c.Cover is not null && Native.IsCloaked(c.Hwnd));
             if (gone) { _closing.Remove(c); Break(c); continue; }
             if (c.Cover is not null && now > c.CoverUntil) { c.Cover.Lifted = true; c.Cover = null; }
             if (now > c.Until || Native.IsIconic(c.Hwnd)) { _closing.Remove(c); c.Drop(); continue; }
@@ -607,6 +609,21 @@ internal sealed partial class App
         }
         Sound.Play(key);
         return true;
+    }
+
+    /// <summary>For tools/try.ps1: the things that otherwise take a menu or dragging files.</summary>
+    private void TryOut(int what)
+    {
+        var front = _windows.Windows.FirstOrDefault(_windows.IsActive)?.App;
+        string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "try.txt");
+        int middle = (_monitor.Left + _monitor.Right) / 2;
+        switch (what)
+        {
+            case 101 when front is not null: ForceQuit(front); break;
+            case 102: SendToPhone([file], middle); break;
+            case 103 when front is not null: Pin(front); break;
+            case 104: SwallowFiles([file], middle, new Native.POINT(middle, _monitor.Bottom - 60)); break;
+        }
     }
 
     /// <summary>Which effects can be shown any time; the others need a window to happen to.</summary>
