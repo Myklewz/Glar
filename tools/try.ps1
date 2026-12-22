@@ -107,14 +107,16 @@ if ($again) { $c = Rect $h; "was at $($a.L),$($a.T), is at $($c.L),$($c.T)"; Che
 Add-Type -A System.Windows.Forms
 $f = New-Object Windows.Forms.Form; $f.Text = "Stuck"; $f.Width = 520; $f.Height = 360; $f.StartPosition = "CenterScreen"
 $l = New-Object Windows.Forms.Label; $l.Text = "This app is about to hang"; $l.AutoSize = $true; $l.Font = New-Object Drawing.Font("Segoe UI", 20); $l.Top = 100; $l.Left = 60; $f.Controls.Add($l)
-$f.Add_Shown({ $f.Activate(); $f.Refresh(); Start-Sleep 20 })
+$f.Add_Shown({ $f.Activate(); $f.Refresh(); $until = [DateTime]::Now.AddSeconds(22); while ([DateTime]::Now -lt $until) { } })
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content hang.ps1
 $hang = Start-Process powershell -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "hang.ps1"
-Start-Sleep 3; $s = [W]::FindWindowW($null, "Stuck"); [W]::SetForegroundWindow($s) | Out-Null
+for ($k = 0; $k -lt 20 -and -not ($s = [W]::FindWindowW($null, "Stuck")).ToInt64(); $k++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep 1; $s = [W]::FindWindowW($null, "Stuck"); [W]::SetForegroundWindow($s) | Out-Null
 "stuck window $s, in front: $([W]::GetForegroundWindow())"
 Start-Sleep 9; "hung: $([W]::IsHungAppWindow($s)), in front: $([W]::Class([W]::GetForegroundWindow()))"; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
-Start-Sleep 5; Burst "7-wakes" 12 300
+Check "a hung app turns to stone" (Select-String -Path "$dir\log.txt" -Pattern "doesn.t answer: stone" -Quiet)
+Start-Sleep 6; Burst "7-wakes" 14 350
 Stop-Process -Id $hang.Id -Force -ErrorAction SilentlyContinue
 
 # Deleting a file
