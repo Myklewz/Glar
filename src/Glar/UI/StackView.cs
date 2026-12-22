@@ -171,6 +171,7 @@ internal sealed class StackView : PopupView
             new(f.Name, Header: true, Icon: App.Icons.Get(f.FullName, 32)),
             new(L.T("open"), Glyphs.Open, () => { App.ClosePopups(); ShellFiles.Open(f.FullName); }),
             new(L.T("show.in.folder"), Glyphs.Folder, () => { App.ClosePopups(); ShellFiles.ShowInFolder(f.FullName); }),
+            new(L.T("phone.send"), PhoneView.PhoneGlyph, () => App.SendToPhone(new[] { f.FullName }, Anchor.X)),
         };
         App.ShowMenuAt(items, Panel.ToScreen(p));
     }
