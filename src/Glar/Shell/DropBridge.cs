@@ -27,6 +27,8 @@ internal sealed class DropBridge
     private readonly nint _main;
     private nint _helper;
     private bool _down, _ordinary, _shown;
+    /// <summary>The helper lies over the dock, which must not climb above it then.</summary>
+    public bool Shown => _shown;
     private long _hideAt, _nextStart, _nextPlace;
 
     public DropBridge(nint main)
@@ -52,7 +54,6 @@ internal sealed class DropBridge
     /// <summary>Called on every pass of the loop, with where the dock's glass is (screen px; empty when hidden).</summary>
     public void Tick(long t, RectF dock)
     {
-        if (App._tracing && File.Exists(Path.Combine(AppPaths.Folder, "nobridge"))) return;
         bool down = GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0;
         Native.GetCursorPos(out var pt);
         if (down && !_down)

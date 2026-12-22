@@ -413,7 +413,7 @@ internal sealed partial class App : IDisposable
         }
         ToolsTimer(t);
         UpdateDockVisibility(t);
-        if (!_fullscreen) _drops?.Tick(t, DockOn(_monitor));
+        if (_drops is not null && (!_fullscreen || _drops.Shown)) _drops.Tick(t, _fullscreen ? default : DockOn(_monitor));
         CheckHoverPreview(t);
 
         if (t >= _nextStats)
@@ -462,7 +462,7 @@ internal sealed partial class App : IDisposable
         {
             _nextFullscreenCheck = t + 250;
             CheckFullscreen();
-            if (!_fullscreen) { CheckMaximized(); _dock.KeepOnTop(); }
+            if (!_fullscreen) { CheckMaximized(); if (_drops is not { Shown: true }) _dock.KeepOnTop(); }
         }
         if (_settings.ReplaceTaskbar && !_fullscreen && t >= _nextEnforce)
         {

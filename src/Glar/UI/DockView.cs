@@ -1214,6 +1214,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     private bool _dropMove;
     private Item? _dropOver;
+    private bool _dropTip;
 
     /// <summary>
     /// What a drop here is for: an app or folder to open it with, the bin, the phone, or
@@ -1238,6 +1239,7 @@ internal sealed class DockView : PanelView, IDropHandler
         _drop = payload;
         _dropItem = null;
         _dropMove = false;
+        _dropTip = false;
         App.ClosePopups();
         Rebuild(); // brings in the phone
         return DragOver(screen, keys);
@@ -1258,8 +1260,9 @@ internal sealed class DockView : PanelView, IDropHandler
             _dropSince = now;
             _dropSprung = false;
         }
-        if (hit != _dropItem || _tipItem is null && hit is null)
+        if (hit != _dropItem || !_dropTip)
         {
+            _dropTip = true;
             _dropItem = hit;
             ShowDropTip();
         }

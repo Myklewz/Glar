@@ -171,8 +171,7 @@ $f.Add_MouseDown({ $d = New-Object Windows.Forms.DataObject; $l = New-Object Sys
   $e = $f.DoDragDrop($d, [Windows.Forms.DragDropEffects]::All); "$name dropped: $e" | Add-Content "$file.info" })
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content "$env:PUBLIC\drag.ps1"
-foreach ($who in "admin", "blocked", "ordinary", "program", "deleting") {
-  if ($who -eq "blocked") { "" | Set-Content "$dir\nobridge" } else { Remove-Item "$dir\nobridge" -ErrorAction SilentlyContinue }
+foreach ($who in "admin", "ordinary", "program", "deleting") {
   $file = "$env:PUBLIC\drag-$who.txt"; "drag me" | Set-Content $file
   if ($who -eq "program") { $file = "$env:PUBLIC\drag-$who.exe"; Copy-Item C:\Windows\System32\charmap.exe $file }
   $line = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:PUBLIC\drag.ps1 $file $who"
@@ -189,7 +188,6 @@ foreach ($who in "admin", "blocked", "ordinary", "program", "deleting") {
   Shot "d-drag-$who"; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2
   Get-Content "$file.info"
   if ($who -eq "deleting") { Start-Sleep 5; Check "a file dragged to the bin is gone" (-not (Test-Path $file)) }
-  elseif ($who -eq "blocked") { Check "without the helper it doesn't land (Windows blocks it)" (-not ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who")) }
   elseif ($who -eq "program") { Check "a program dropped on another app's icon is pinned" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   else { Check "a file dragged from an $who program lands" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   Shot "d-dropped-$who"

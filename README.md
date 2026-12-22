@@ -161,7 +161,8 @@ dock's menu switches each one off, or all of them. Nothing plays while a game is
   resize it, double-click it to get the window back.
 - Drag files over the dock and a phone appears: drop them on it and scan the code to download them over your Wi‑Fi. Only
   those files are shared, directly from your PC, and the link ends after ten minutes.
-- Drop files on an app to open them with it. Drop an app, file or folder on the dock to pin it.
+- Drop an app or shortcut anywhere on the dock to pin it; files and folders too, between the icons. Drop files on the
+  middle of an app's icon to open them with it.
 - Pinned folders open as stacks: a grid of their newest files that you can drag out of, or into.
 - Over a maximised window the dock steps aside, and returns when the pointer touches the bottom of the screen.
 - On several monitors it follows you: push the pointer against the bottom of another screen and it moves there.
