@@ -13,6 +13,7 @@ internal static class Rescue
     public static void Run()
     {
         if (Live) return;
+        Parking.Rescue();
         BossSound.Restore();
     }
 

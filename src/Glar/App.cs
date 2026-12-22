@@ -767,9 +767,11 @@ internal sealed partial class App : IDisposable
                     return 0;
                 case Native.WM_DISPLAYCHANGE:
                 case Native.WM_DPICHANGED:
-                    OnDisplayChanged();
-                    _boss?.Relayout();
+                    OnMonitorsChanged();
                     return 0;
+                case 0x0011 /* WM_QUERYENDSESSION */:
+                    EndAllMinis(); // signing out: apps save where their windows are
+                    break;
                 case Native.WM_SETTINGCHANGE:
                     if ((int)wParam == Native.SPI_SETDESKWALLPAPER) LoadWallpaper();
                     Ui.ResetAccent();
@@ -915,6 +917,7 @@ internal sealed partial class App : IDisposable
     public static void MinimizeWindow(TrackedWindow w)
     {
         var app = Current;
+        if (MiniBack(w)) return; // a click on the icon of a mini window wants the window
         if (app._settings.GenieMinimize && !app._fullscreen && app.Engine.Ready && app.ArmGenie(w.Handle))
         {
             Native.DwmFlush(); // the picture is on screen before the window goes

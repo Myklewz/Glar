@@ -88,15 +88,9 @@ internal sealed class BossKey
 
     private void OpenSheets()
     {
-        var monitors = new List<Native.RECT>();
-        Native.EnumDisplayMonitors(0, 0, (nint m, nint _, ref Native.RECT r, nint _) =>
-        {
-            monitors.Add(r);
-            return true;
-        }, 0);
         // The one that takes the keyboard is on the dock's monitor.
         var home = Native.GetMonitorInfo(Native.MonitorFromWindow(_dock().InputHandle, Native.MONITOR_DEFAULTTONEAREST)).rcMonitor;
-        foreach (var r in monitors.OrderBy(r => r.Equals(home) ? 0 : 1))
+        foreach (var r in Parking.Monitors().OrderBy(r => r.Equals(home) ? 0 : 1))
         {
             try
             {

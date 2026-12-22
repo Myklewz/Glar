@@ -18,6 +18,7 @@ internal sealed class TrackedWindow
 
     public void Activate()
     {
+        if (Glar.App.MiniBack(this)) return; // it is a mini window: that brings it back and activates it
         Native.AllowSetForegroundWindow(-1);
         bool wasIconic = Native.IsIconic(Handle);
         if (wasIconic) Native.ShowWindow(Handle, Native.SW_RESTORE);
@@ -66,7 +67,13 @@ internal sealed class TrackedWindow
             if (elevated && !Elevation.IsSelfElevated) Glar.App.Elevated(this);
         });
     }
-    public void Close() => Native.PostMessageW(Handle, Native.WM_CLOSE, 0, 0);
+    public void Close()
+    {
+        // A mini window goes back to its place first: apps remember where they were closed,
+        // and may have a question to ask ("Save changes?").
+        Glar.App.MiniBack(this);
+        Native.PostMessageW(Handle, Native.WM_CLOSE, 0, 0);
+    }
 }
 
 /// <summary>

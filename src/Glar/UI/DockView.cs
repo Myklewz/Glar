@@ -1096,6 +1096,15 @@ internal sealed class DockView : PanelView, IDropHandler
             items.Add(new MenuItem(string.IsNullOrWhiteSpace(w.Title) ? app.Name : w.Title, Glyphs.Open, () => win.Activate()));
         }
         if (wins.Count > 0) items.Add(MenuItem.Sep);
+        foreach (var w in wins.Take(6))
+        {
+            var win = w;
+            string name = string.IsNullOrWhiteSpace(w.Title) ? app.Name : w.Title;
+            items.Add(App.IsMini(w)
+                ? new MenuItem(wins.Count == 1 ? L.T("mini.back") : L.T("mini.back.of", name), App.FullSizeGlyph, () => App.MiniBack(win))
+                : new MenuItem(wins.Count == 1 ? L.T("mini") : L.T("mini.of", name), App.MiniGlyph, () => App.StartMini(win)));
+        }
+        if (wins.Count > 0) items.Add(MenuItem.Sep);
         // Recent files, from the app's own jump list: open one with this app.
         var recent = JumpList.Recent(app);
         if (recent.Count > 0)

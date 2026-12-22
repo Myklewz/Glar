@@ -125,6 +125,14 @@ internal sealed partial class GlassEngine : IDisposable
 
     public void Register(GlassPanel panel) => _panels.Add(panel);
 
+    /// <summary>Forgets a panel for good and frees what it holds on the graphics card.</summary>
+    public void Unregister(GlassPanel panel)
+    {
+        ReleasePanel(panel);
+        _panels.Remove(panel);
+        _compDirty = true;
+    }
+
     // ------------------------------------------------------------------ lifetime
 
     public void Initialize()
@@ -511,12 +519,25 @@ internal sealed partial class GlassEngine : IDisposable
         }
     }
 
+    /// <summary>For a panel on another monitor than the dock's: that monitor's picture, if there is one to bend.</summary>
+    private DesktopCapture? OtherScreenBehind(GlassPanel p)
+    {
+        if (UseWallpaper || _otherScreens.Count == 0) return null;
+        var cap = CaptureFor(p.Bounds);
+        if (cap is null || cap == _capture || !cap.HasImage) return null;
+        return cap.Desktop?.Description.Format == Format.B8G8R8A8_UNorm ? cap : null;
+    }
+
+    /// <summary>Is the panel on the monitor whose changes redraw the glass by themselves?</summary>
+    public bool BehindIsWatched(GlassPanel p) => _otherScreens.Count == 0 || CaptureFor(p.Bounds) == _capture;
+
     private bool PrepareBackdrop(GlassPanel p, out GlassConstants constants)
     {
         constants = default;
         var look = App.Look;
         var b = p.Bounds;
-        var monitor = _capture!.Bounds;
+        var other = OtherScreenBehind(p);
+        var monitor = (other ?? _capture!).Bounds;
         int monW = monitor.Right - monitor.Left, monH = monitor.Bottom - monitor.Top;
         float s = p.Scale;
         // Every panel is the same glass as the dock (the glass style picks it for all of them).
@@ -532,7 +553,7 @@ internal sealed partial class GlassEngine : IDisposable
 
         EnsureBackdrop(p, rw, rh);
         int sx = rl - monitor.Left, sy = rt - monitor.Top;
-        var source = Source;
+        var source = other?.Desktop ?? Source;
         if (source is null) return false;
         var sd = source.Description;
         int cw = Math.Min(rw, (int)sd.Width - sx), ch = Math.Min(rh, (int)sd.Height - sy);

@@ -130,6 +130,8 @@ in between.
 - Hold <kbd>Ctrl</kbd> and scroll over an app to change the volume of that app alone.
 - The player you're listening to wears its album art and a progress bar on its icon.
 - An app's menu holds its recent files, from Windows' own jump lists.
+- *Mini window*, in an app's menu, shrinks a window to a small live tile that stays on top: drag it anywhere, scroll to
+  resize it, double-click it to get the window back.
 - Drop files on an app to open them with it. Drop an app, file or folder on the dock to pin it.
 - Pinned folders open as stacks: a grid of their newest files that you can drag out of, or into.
 - Over a maximised window the dock steps aside, and returns when the pointer touches the bottom of the screen.
@@ -193,6 +195,7 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + click | Run as administrator, from the dock or the launcher |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Run the launcher's selection as administrator |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | Screenshot with the glass included, saved to `Pictures\Glar` |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> | Shrink the window in use to a mini window |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> | Boss key: a dull spreadsheet covers everything and the sound goes off; press again to go back |
 
 ## Settings
