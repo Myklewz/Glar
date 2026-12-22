@@ -44,7 +44,7 @@ internal sealed class App : IDisposable
     private GlassPanel _dock = null!;
     private DockView _dockView = null!;
     private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
-        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!, _control = null!, _osd = null!;
+        _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!, _control = null!, _osd = null!, _phone = null!;
     private long _osdHideAt;
     private readonly List<GlassPanel> _stack = new(); // open popups, bottom to top
 
@@ -196,6 +196,7 @@ internal sealed class App : IDisposable
         _calendar = Add(new CalendarView(), "Calendar", false);
         _control = Add(new ControlView(), "Control Center", false);
         _osd = Add(new OsdView(), "Notice", false);
+        _phone = Add(new PhoneView(), "Send to phone", false);
         _preview = Add(new PreviewView(), "Windows", false);
         _folderStack = Add(new StackView(), "Folder", false);
         _welcome = Add(new WelcomeView(), "Welcome", true);
@@ -1284,6 +1285,21 @@ internal sealed class App : IDisposable
         app.Open(app._folderStack, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
     }
 
+    /// <summary>Offers files to a phone on the same network, and shows the code to scan.</summary>
+    public static void SendToPhone(IReadOnlyList<string> paths, int anchorX)
+    {
+        PhoneShare.Start(paths);
+        ShowPhone(anchorX);
+    }
+
+    /// <summary>Opens the panel of the current phone share above the dock.</summary>
+    public static void ShowPhone(int anchorX)
+    {
+        if (PhoneShare.Current is not { } share) return;
+        ((PhoneView)Current._phone.View).Set(share);
+        Current.Open(Current._phone, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
+    }
+
     /// <summary>
     /// Window previews from resting the mouse on a dock app, like the Windows 11 taskbar.
     /// Moving to another app switches them in place; leaving both the dock app and the
@@ -1362,6 +1378,7 @@ internal sealed class App : IDisposable
                 return;
             }
         }
+        if (_stack[^1] == _phone && ((PhoneView)_phone.View).OnPrompt(x, y)) return;
         ClosePopups();
     }
 
@@ -1620,6 +1637,7 @@ internal sealed class App : IDisposable
     private void Shutdown()
     {
         Log.Write("Shutting down");
+        PhoneShare.StopCurrent();
         foreach (var p in _panels) p.Hide(false);
         if (_dropTarget is not null) DropTarget.Unregister(_dock.InputHandle);
         _hooks?.Dispose();

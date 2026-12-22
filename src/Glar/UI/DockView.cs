@@ -14,7 +14,7 @@ namespace Glar;
 /// </summary>
 internal sealed class DockView : PanelView, IDropHandler
 {
-    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock, Trash, Lang, Desktop }
+    private enum Kind { Launcher, App, Separator, Chevron, Network, Volume, Battery, Clock, Trash, Phone, Lang, Desktop }
 
     private sealed class Item
     {
@@ -104,7 +104,7 @@ internal sealed class DockView : PanelView, IDropHandler
         Kind.Chevron or Kind.Network or Kind.Volume or Kind.Battery => MathF.Round(S * 0.58f),
         Kind.Lang => MathF.Round(MathF.Max(S * 0.58f, Ui.Measure("ENG", 11.5f, FontWeight.SemiBold) + 10)),
         Kind.Desktop => MathF.Round(S * 0.2f),
-        Kind.Trash => MathF.Round(S * 0.58f),
+        Kind.Trash or Kind.Phone => MathF.Round(S * 0.58f),
         Kind.Clock => MathF.Max(Ui.Measure(TimeText, 14, FontWeight.SemiBold), Ui.Measure(DateText, 11.5f)) + 12,
         _ => S,
     };
@@ -143,6 +143,8 @@ internal sealed class DockView : PanelView, IDropHandler
         {
             wanted.Add((Kind.Trash, "trash", null, false));
         }
+        // Only there while files are dragged over the dock: somewhere to drop them for the phone.
+        if (_drop is { Paths.Count: > 0 }) wanted.Add((Kind.Phone, "phone", null, false));
         wanted.Add((Kind.Chevron, "chevron", null, false));
         if (App.Status.LayoutCount > 1) wanted.Add((Kind.Lang, "lang", null, false));
         wanted.Add((Kind.Network, "net", null, false));
@@ -175,7 +177,7 @@ internal sealed class DockView : PanelView, IDropHandler
             if (result.Contains(it)) continue;
             it.Removing = true;
             it.Appear.Target = 0;
-            int sep = result.FindIndex(x => x.Key is "trash" or "chevron");
+            int sep = result.FindIndex(x => x.Key == "chevron" || x.Key == "trash" && it.Kind != Kind.Phone);
             int at = Math.Min(i, sep < 0 ? result.Count : sep);
             result.Insert(Math.Max(1, at), it);
         }
@@ -233,7 +235,7 @@ internal sealed class DockView : PanelView, IDropHandler
             it.HoverGlow.Target = it == _hover && _drag is null && _drop is null && !Magnifies(it) ? 1 : 0;
             moving |= it.HoverGlow.Step(dt);
             it.DropGlow.Target = it == _dropItem && _drop is not null
-                && ((it.App is not null && CanAccept(it.App, _drop)) || (it.Kind == Kind.Trash && _drop.Paths.Count > 0)) ? 1 : 0;
+                && ((it.App is not null && CanAccept(it.App, _drop)) || (it.Kind is Kind.Trash or Kind.Phone && _drop.Paths.Count > 0)) ? 1 : 0;
             moving |= it.DropGlow.Step(dt);
             if (it.LaunchUntil != 0)
             {
@@ -370,6 +372,9 @@ internal sealed class DockView : PanelView, IDropHandler
                     break;
                 case Kind.Trash:
                     DrawTrash(dc, cx, it, a);
+                    break;
+                case Kind.Phone:
+                    DrawPhone(dc, it, a);
                     break;
                 case Kind.Separator:
                 {
@@ -577,6 +582,19 @@ internal sealed class DockView : PanelView, IDropHandler
         GlyphS(dc, "\uE74D", r, 15, a);
         // Something in it: a small dot under the symbol, like a running app's.
         if (full) dc.FillCircle(new System.Numerics.Vector2(r.CenterX, r.CenterY + 12), 1.6f, dc.InkColor(0.55f * alpha));
+    }
+
+    private void DrawPhone(DrawContext dc, Item it, float alpha)
+    {
+        var r = new RectF(it.X + it.Shift.Value, Panel.Glass.CenterY - TileH / 2, it.W, TileH);
+        float d = MathF.Min(r.W + 2, TileH - 8), k = it.DropGlow.Value;
+        var disc = RectF.FromCenter(r.CenterX, r.CenterY, d, d);
+        if (k > 0.01f)
+        {
+            dc.FillRound(disc, d / 2, Ui.WithAlpha(Ui.Accent, 0.30f * k * alpha));
+            dc.StrokeRound(disc, d / 2, Ui.WithAlpha(Ui.Accent, 0.85f * k * alpha), 1.5f);
+        }
+        GlyphS(dc, PhoneView.PhoneGlyph, r, 16, alpha * (0.75f + 0.25f * k));
     }
 
     private void DrawLauncher(DrawContext dc, float cx, float baseY, Item it, float alpha)
@@ -1106,6 +1124,9 @@ internal sealed class DockView : PanelView, IDropHandler
             MenuItem.Sep,
             new(L.T("quit.dock"), Glyphs.Exit, () => App.Quit(), Danger: true),
         };
+        // The phone panel was closed but its files are still on offer: a way back to it.
+        if (PhoneShare.Current is { Now.Phase: PhoneShare.Phase.Running })
+            items.Insert(0, new MenuItem(L.T("phone.sharing"), PhoneView.PhoneGlyph, () => App.ShowPhone(Panel.ToScreen(p).X)));
         // Offer the Downloads stack until it's on the dock.
         string? downloads = KnownFolders.Downloads;
         if (downloads is not null && App.Catalog.Loaded)
@@ -1130,6 +1151,7 @@ internal sealed class DockView : PanelView, IDropHandler
         _dropItem = null;
         _dropMove = false;
         App.ClosePopups();
+        Rebuild(); // brings in the phone
         return DragOver(screen, keys);
     }
 
@@ -1174,6 +1196,7 @@ internal sealed class DockView : PanelView, IDropHandler
         {
             return _drop.Paths.Count > 0 ? DropTarget.DROPEFFECT_MOVE : DropTarget.DROPEFFECT_NONE;
         }
+        if (hit is { Kind: Kind.Phone }) return DropTarget.DROPEFFECT_COPY;
         if (hit is null || hit.Kind == Kind.Launcher)
         {
             return IsPinnable(_drop) ? DropTarget.DROPEFFECT_LINK : DropTarget.DROPEFFECT_NONE;
@@ -1200,6 +1223,11 @@ internal sealed class DockView : PanelView, IDropHandler
             Osd.Show("\uE74D", L.T("bin"), L.T("bin.moved", payload.Paths.Count));
             target.Bounce.Velocity = -260;
             return DropTarget.DROPEFFECT_MOVE;
+        }
+        if (target is { Kind: Kind.Phone })
+        {
+            App.SendToPhone(payload.Paths, AnchorX(target));
+            return DropTarget.DROPEFFECT_COPY;
         }
         if (target is { Kind: Kind.App, App: { IsFolder: true } folder })
         {
@@ -1246,7 +1274,7 @@ internal sealed class DockView : PanelView, IDropHandler
         _mouse = new(-1000, -1000);
         App.HideTooltip();
         _tipItem = null;
-        Invalidate();
+        Rebuild(); // the phone leaves again
     }
 
     /// <summary>How many pinned apps sit left of x: where a dropped app goes.</summary>
@@ -1316,6 +1344,11 @@ internal sealed class DockView : PanelView, IDropHandler
         else if (it is { Kind: Kind.Trash } && _drop.Paths.Count > 0)
         {
             text = L.T("bin.drop");
+            x = it.CenterX;
+        }
+        else if (it is { Kind: Kind.Phone })
+        {
+            text = L.T("phone.send");
             x = it.CenterX;
         }
         else if ((it is null || it.Kind == Kind.Launcher) && IsPinnable(_drop))
