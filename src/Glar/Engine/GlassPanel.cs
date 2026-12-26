@@ -101,7 +101,9 @@ internal sealed class GlassPanel : IDisposable
     /// <summary>Where the glass sits inside the window, in DIPs.</summary>
     public RectF Glass { get; private set; }
     public float Radius { get; private set; }
-    public float Scale => App.Current.Scale;
+    /// <summary>Pixels per DIP on the monitor it is on: set for docks and when a popup is placed.</summary>
+    public float Scale { get => _scale ?? App.Current.Scale; set => _scale = value; }
+    private float? _scale;
 
     public bool IsShown { get; private set; }
     /// <summary>When the panel was last hidden (TickCount64), so idle panels can hand back their GPU memory.</summary>
@@ -166,16 +168,26 @@ internal sealed class GlassPanel : IDisposable
                 "This Windows version can't leave a window out of screen capture. " +
                 "Glar needs Windows 10 version 2004 (May 2020 Update) or newer.");
         }
+        SetSeen(true); // until it shows
         ByInputHandle[InputHandle] = this;
     }
 
     /// <summary>
-    /// Shows the panel to screen capture and streaming apps, or hides it from them.
-    /// Hidden is the default: the glass reads the live screen, and would see itself.
+    /// Whether screen capture and streaming apps see the panels. Off by default: the glass
+    /// reads the live screen, and would see itself.
     /// </summary>
-    public void SetCaptureVisible(bool visible)
+    public static volatile bool SeenByCapture;
+
+    /// <summary>
+    /// Brings what capture apps see of it up to date. Only a panel on show is ever left out:
+    /// some game recorders stop when any window at all, even a hidden one, asks for that.
+    /// Works from any thread.
+    /// </summary>
+    public void ApplySeen() => SetSeen(SeenByCapture || !IsShown);
+
+    private void SetSeen(bool seen)
     {
-        uint mode = visible ? Native.WDA_NONE : Native.WDA_EXCLUDEFROMCAPTURE;
+        uint mode = seen ? Native.WDA_NONE : Native.WDA_EXCLUDEFROMCAPTURE;
         Native.SetWindowDisplayAffinity(VisualHandle, mode);
         Native.SetWindowDisplayAffinity(InputHandle, mode);
     }
@@ -243,6 +255,7 @@ internal sealed class GlassPanel : IDisposable
         if (!IsShown)
         {
             IsShown = true;
+            ApplySeen();
             Dirty = true;
             if (animate)
             {
@@ -301,6 +314,7 @@ internal sealed class GlassPanel : IDisposable
             IsShown = false;
             HiddenAt = Environment.TickCount64;
             Native.ShowWindow(VisualHandle, Native.SW_HIDE);
+            ApplySeen();
             return false;
         }
         return moving;
@@ -311,6 +325,22 @@ internal sealed class GlassPanel : IDisposable
     /// (it climbed above us in the topmost band), puts the panel back on top.
     /// </summary>
     private long _nextOnTopLog;
+
+    public void Raise()
+    {
+        Native.SetWindowPos(InputHandle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        Native.SetWindowPos(VisualHandle, InputHandle, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+    }
+
+    /// <summary>The window is where it was put. Windows moves windows itself when monitors change or wake up.</summary>
+    public void KeepInPlace()
+    {
+        if (!Native.GetWindowRect(InputHandle, out var a) || !Native.GetWindowRect(VisualHandle, out var b) || a.Equals(Bounds) && b.Equals(Bounds)) return;
+        Log.Write($"{Name}: found at {a}, belongs at {Bounds}: put back");
+        var want = Bounds;
+        Bounds = default;
+        SetBounds(want);
+    }
 
     public void KeepOnTop()
     {
@@ -373,6 +403,7 @@ internal sealed class GlassPanel : IDisposable
     private nint HandleInput(nint hwnd, uint msg, nint wParam, nint lParam)
     {
         Vector2 Point() => new(Native.LoWordSigned(lParam) / Scale, Native.HiWordSigned(lParam) / Scale);
+        if (msg is >= Native.WM_MOUSEMOVE and <= Native.WM_MOUSEWHEEL) App.PointerOn(this, pressed: msg != Native.WM_MOUSEMOVE);
 
         switch (msg)
         {

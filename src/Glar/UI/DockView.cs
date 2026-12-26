@@ -1237,6 +1237,7 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public uint DragEnter(DropPayload payload, Native.POINT screen, uint keys)
     {
+        App.PointerOn(Panel, pressed: true);
         _drop = payload;
         _dropItem = null;
         _dropMove = false;

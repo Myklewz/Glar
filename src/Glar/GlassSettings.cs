@@ -100,8 +100,18 @@ internal sealed class AppSettings
     public bool WinKeyOpensLauncher { get; set; } = true;
     /// <summary>Collect the notification-area icons into the background apps panel.</summary>
     public bool HostTrayIcons { get; set; } = true;
-    /// <summary>Show the dock to screen capture and streams; the glass then bends the wallpaper.</summary>
-    public bool VisibleInCapture { get; set; } = false;
+    /// <summary>
+    /// What the glass bends: "screen" (live; the dock is then hidden from recordings and streams),
+    /// "wallpaper" or "color" (both visible there).
+    /// </summary>
+    public string GlassShows { get; set; } = "";
+    /// <summary>The colour behind the glass when it shows one colour.</summary>
+    public string GlassColor { get; set; } = "#0B0B0D";
+    /// <summary>Until 1.2: true was what "wallpaper" is now.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? VisibleInCapture { get; set; }
+    /// <summary>The dock is in screenshots taken with Print Screen or Win+Shift+S, even while its glass is live.</summary>
+    public bool InScreenshots { get; set; } = true;
     public double IconSizeDip { get; set; } = 39;
     /// <summary>How much icons grow under the mouse, in percent (0 = off; at most 36 so they stay inside the glass).</summary>
     public double MagnifyPercent { get; set; } = 11;
@@ -119,11 +129,13 @@ internal sealed class AppSettings
     /// <summary>Windows shatter, files get shredded and so on. <see cref="EffectsOff"/> lists the ones switched off.</summary>
     public bool Effects { get; set; } = true;
     public List<string> EffectsOff { get; set; } = [];
+    /// <summary>Which defaults <see cref="EffectsOff"/> started from. Before 2 (Glar 1.2) every effect was on.</summary>
+    public int EffectsVersion { get; set; }
     /// <summary>Start elevated at sign-in, so windows running as administrator can be restored.</summary>
     public bool RunAsAdmin { get; set; }
     /// <summary>Apps last opened from the launcher, newest first.</summary>
     public List<string> RecentApps { get; set; } = [];
-    /// <summary>"follow": push the mouse to the bottom of another monitor and the dock moves there. "primary": main monitor only.</summary>
+    /// <summary>"follow": push the mouse to the bottom of another monitor and the dock moves there. "primary": main monitor only. "all": a dock on every monitor.</summary>
     public string DockMonitor { get; set; } = "follow";
     /// <summary>The glass reacts: a lens and light under the mouse, ripples on click, icon colours in the glass.</summary>
     public bool LivingGlass { get; set; } = true;
@@ -132,12 +144,43 @@ internal sealed class AppSettings
 
     public static string FilePath => Path.Combine(AppPaths.Folder, "settings.json");
 
-    public static AppSettings Load() => Json.LoadOrCreate(FilePath, new AppSettings(), s =>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Vortice.Mathematics.Color4 GlassColour
+    {
+        get
+        {
+            uint.TryParse(GlassColor.TrimStart('#'), System.Globalization.NumberStyles.HexNumber, null, out uint c);
+            return new((c >> 16 & 255) / 255f, (c >> 8 & 255) / 255f, (c & 255) / 255f, 1);
+        }
+    }
+
+    public static AppSettings Load()
+    {
+        var s = Read();
+        bool changed = false;
+        if (s.GlassShows is not ("screen" or "wallpaper" or "color"))
+        {
+            s.GlassShows = s.VisibleInCapture == true ? "wallpaper" : "screen";
+            changed = true;
+        }
+        if (s.VisibleInCapture is not null) { s.VisibleInCapture = null; changed = true; }
+        if (s.EffectsVersion < 2)
+        {
+            s.EffectsVersion = 2;
+            s.EffectsOff = App.EffectList.Select(e => e.Key).Except(App.EffectsAtFirst).ToList();
+            changed = true;
+        }
+        if (changed) s.Save();
+        return s;
+    }
+
+    private static AppSettings Read() => Json.LoadOrCreate(FilePath, new AppSettings(), s =>
     {
         s.IconSizeDip = Math.Clamp(s.IconSizeDip, 28, 80);
         s.BottomMarginDip = Math.Clamp(s.BottomMarginDip, 0, 200);
         s.Pinned ??= [];
         s.EffectsOff ??= [];
+        s.GlassColor ??= "#0B0B0D";
         return s;
     });
 

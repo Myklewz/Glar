@@ -1223,7 +1223,7 @@ internal sealed class SettingsView : PopupView
     private const float Wd = 2 * ColW + ColGap + 2 * Pad;
     private static float TileW => (ColW - 2 * TileGap) / 3;
 
-    private enum Kind { Toggle, Action, Language, Segments, Slider }
+    private enum Kind { Toggle, Action, Language, Segments, Slider, Colors }
     private sealed record Elem(string Key, Kind Kind, RectF Rect, string Label, string? Glyph = null, string? Hint = null, string[]? Options = null);
 
     private readonly Dictionary<string, Smooth> _anim = new();
@@ -1231,11 +1231,11 @@ internal sealed class SettingsView : PopupView
     private string? _dragging;
 
     private static string[] Tiles(int col) => col == 0
-        ? ["startup", "taskbar", "winkey", "tray", "capture", "updates"]
+        ? ["startup", "taskbar", "winkey", "tray", "shots", "updates"]
         : ["living", "genie", "bin", "admin", "effects", "advanced"];
 
     private static string[] CardRows(int col) => col == 0
-        ? ["language", "monitor", "autohide"]
+        ? App.Settings.GlassShows == "color" ? ["shows", "color", "monitor", "autohide", "language"] : ["shows", "monitor", "autohide", "language"]
         : ["glass", "icons", "magnify", "refraction"];
 
     private static (string Label, string Glyph, string? Hint, Kind Kind) TileInfo(string key) => key switch
@@ -1244,7 +1244,7 @@ internal sealed class SettingsView : PopupView
         "taskbar" => (L.T("replace.taskbar"), Glyphs.Apps, null, Kind.Toggle),
         "winkey" => (L.T("win.key"), Glyphs.Search, null, Kind.Toggle),
         "tray" => (L.T("host.tray"), Glyphs.More, L.T("restart.needed"), Kind.Toggle),
-        "capture" => (L.T("capture.visible"), Glyphs.Camera, L.T("capture.hint"), Kind.Toggle),
+        "shots" => (L.T("shots"), Glyphs.Camera, L.T("shots.hint"), Kind.Toggle),
         "updates" => (L.T("updates"), Glyphs.Restart, UpdateHint(), Kind.Action),
         "living" => (L.T("living"), Glyphs.Color, L.T("living.hint"), Kind.Toggle),
         "genie" => (L.T("genie"), Glyphs.Genie, L.T("genie.hint"), Kind.Toggle),
@@ -1256,8 +1256,8 @@ internal sealed class SettingsView : PopupView
 
     private static float RowHeight(string key) => key switch
     {
-        "language" => RowInline,
-        "monitor" or "autohide" or "glass" => RowStacked,
+        "language" or "color" => RowInline,
+        "shows" or "monitor" or "autohide" or "glass" => RowStacked,
         _ => RowSlider,
     };
 
@@ -1295,7 +1295,9 @@ internal sealed class SettingsView : PopupView
                 list.Add(key switch
                 {
                     "language" => new Elem(key, Kind.Language, r, L.T("language"), Glyphs.Globe),
-                    "monitor" => new Elem(key, Kind.Segments, r, L.T("monitor"), Glyphs.Monitor, Options: ["monitor.follow", "monitor.primary"]),
+                    "monitor" => new Elem(key, Kind.Segments, r, L.T("monitor"), Glyphs.Monitor, Options: ["monitor.follow", "monitor.primary", "monitor.all"]),
+                    "shows" => new Elem(key, Kind.Segments, r, L.T("shows"), Options: ["shows.screen", "shows.wallpaper", "shows.color"]),
+                    "color" => new Elem(key, Kind.Colors, r, L.T("shows.pick")),
                     "autohide" => new Elem(key, Kind.Segments, r, L.T("autohide"), Glyphs.Apps, Options: AutoHideModes.Select(m => "autohide." + m).ToArray()),
                     "glass" => new Elem(key, Kind.Segments, r, L.T("glass.style"), Glyphs.Color, Options: GlassStyles.Select(g => g.Key).ToArray()),
                     "icons" => new Elem(key, Kind.Slider, r, L.T("icon.size")),
@@ -1310,7 +1312,7 @@ internal sealed class SettingsView : PopupView
 
     private static RectF CardRect(List<Elem> els, int col)
     {
-        var rows = els.Where(e => e.Kind is Kind.Language or Kind.Segments or Kind.Slider && CardRows(col).Contains(e.Key)).ToList();
+        var rows = els.Where(e => e.Kind is not (Kind.Toggle or Kind.Action) && CardRows(col).Contains(e.Key)).ToList();
         float top = rows.Min(e => e.Rect.Y) - CardPad, bottom = rows.Max(e => e.Rect.Bottom) + CardPad;
         return new RectF(rows[0].Rect.X, top, ColW, bottom - top);
     }
@@ -1324,6 +1326,12 @@ internal sealed class SettingsView : PopupView
         return new RectF(s.X + i * w, s.Y, w, s.H);
     }
     private static RectF SliderTrack(RectF r) => new(r.X + 22, r.Y + 34, r.W - 44, 24);
+    /// <summary>Colours that look good behind the glass; the last swatch opens Windows' own picker.</summary>
+    private static readonly string[] GlassColors = ["#0B0B0D", "#2B2D33", "#F2F2F4", "#1F6FEB", "#6E3CE0", "#D6336C", "#E8590C", "#12805C"];
+    private static RectF SwatchRect(RectF r, int i) => new(r.Right - 14 - (GlassColors.Length + 1 - i) * 31, r.CenterY - 14, 28, 28);
+    private static Color4 Parse(string hex) => new AppSettings { GlassColor = hex }.GlassColour;
+    private static Color4 OnTop(Color4 c) => 0.2126f * c.R + 0.7152f * c.G + 0.0722f * c.B > 0.55f ? new Color4(0, 0, 0, 0.85f) : new Color4(1, 1, 1, 0.95f);
+
     private static RectF LanguageRect(RectF r) => new(r.Right - 12 - 200, r.Y + 9, 200, r.H - 18);
 
     private static string UpdateHint() => Updater.State switch
@@ -1344,7 +1352,7 @@ internal sealed class SettingsView : PopupView
         "taskbar" => App.Settings.ReplaceTaskbar,
         "winkey" => App.Settings.WinKeyOpensLauncher,
         "tray" => App.Settings.HostTrayIcons,
-        "capture" => App.Settings.VisibleInCapture,
+        "shots" => App.Settings.InScreenshots || App.Settings.GlassShows != "screen",
         "living" => App.Settings.LivingGlass,
         "genie" => App.Settings.GenieMinimize,
         "bin" => App.Settings.RecycleBinOnDock,
@@ -1370,7 +1378,8 @@ internal sealed class SettingsView : PopupView
 
     private static int SegmentValue(string key) => key switch
     {
-        "monitor" => App.Settings.DockMonitor == "follow" ? 0 : 1,
+        "monitor" => App.Settings.DockMonitor switch { "follow" => 0, "all" => 2, _ => 1 },
+        "shows" => App.Settings.GlassShows switch { "wallpaper" => 1, "color" => 2, _ => 0 },
         "autohide" => Math.Max(0, Array.IndexOf(AutoHideModes, App.Settings.AutoHide)),
         "glass" => CurrentStyle(),
         _ => -1,
@@ -1391,7 +1400,7 @@ internal sealed class SettingsView : PopupView
             moving |= a.Step(dt);
             _anim[key] = a;
         }
-        foreach (var key in new[] { "monitor", "autohide", "glass" })
+        foreach (var key in new[] { "shows", "monitor", "autohide", "glass" })
         {
             float target = Math.Max(0, SegmentValue(key));
             string k = "seg." + key;
@@ -1449,6 +1458,23 @@ internal sealed class SettingsView : PopupView
                 case Kind.Segments:
                     DrawRowLabel(dc, e, e.Rect.Y + 4, 28);
                     DrawSegments(dc, e);
+                    if (e.Key == "shows")
+                        dc.Text(L.T(App.Settings.GlassShows == "screen" ? "shows.hidden" : "shows.seen"), new RectF(e.Rect.Right - 262, e.Rect.Y + 4, 246, 28), 12, dc.InkColor(0.55f), HAlign.Right);
+                    break;
+                case Kind.Colors:
+                    DrawRowLabel(dc, e, e.Rect.Y, e.Rect.H);
+                    for (int i = 0; i <= GlassColors.Length; i++)
+                    {
+                        var c = SwatchRect(e.Rect, i);
+                        bool over = Hover(c);
+                        bool own = i == GlassColors.Length;
+                        bool chosen = own ? !GlassColors.Contains(App.Settings.GlassColor, StringComparer.OrdinalIgnoreCase) : GlassColors[i].Equals(App.Settings.GlassColor, StringComparison.OrdinalIgnoreCase);
+                        var dot = c.Inflate(over ? -1 : -3);
+                        // The last one is any colour at all: it shows the one picked with it.
+                        if (!own || chosen) dc.FillRound(dot, dot.W / 2, own ? App.Settings.GlassColour : Parse(GlassColors[i]));
+                        dc.StrokeRound(dot, dot.W / 2, dc.InkColor(chosen ? 0.95f : 0.28f), chosen ? 2 : 1);
+                        if (own) dc.Glyph(Glyphs.Color, dot, 11, chosen ? OnTop(App.Settings.GlassColour) : dc.InkColor(0.85f));
+                    }
                     break;
                 case Kind.Slider:
                 {
@@ -1466,7 +1492,7 @@ internal sealed class SettingsView : PopupView
         {
             var a = els[i - 1];
             var b = els[i];
-            bool rows = a.Kind is Kind.Language or Kind.Segments or Kind.Slider && b.Kind is Kind.Language or Kind.Segments or Kind.Slider;
+            bool rows = a.Kind is not (Kind.Toggle or Kind.Action) && b.Kind is not (Kind.Toggle or Kind.Action) && b.Kind != Kind.Colors;
             if (rows && Math.Abs(a.Rect.X - b.Rect.X) < 1) Ui.Divider(dc, b.Rect.X + 16, b.Rect.Right - 16, b.Rect.Y);
         }
 
@@ -1563,8 +1589,17 @@ internal sealed class SettingsView : PopupView
                 s.Language = L.Languages[idx].Code;
                 break;
             }
+            case "color":
+                for (int i = 0; i <= GlassColors.Length; i++)
+                {
+                    if (!SwatchRect(e.Rect, i).Contains(p)) continue;
+                    if (i == GlassColors.Length) { App.PickGlassColor(); return; }
+                    s.GlassColor = GlassColors[i];
+                }
+                break;
             case "autohide":
             case "glass":
+            case "shows":
             case "monitor":
             {
                 int n = e.Options!.Length;
@@ -1576,7 +1611,7 @@ internal sealed class SettingsView : PopupView
             case "taskbar": s.ReplaceTaskbar = !s.ReplaceTaskbar; break;
             case "winkey": s.WinKeyOpensLauncher = !s.WinKeyOpensLauncher; break;
             case "tray": s.HostTrayIcons = !s.HostTrayIcons; break;
-            case "capture": s.VisibleInCapture = !s.VisibleInCapture; break;
+            case "shots": s.InScreenshots = !s.InScreenshots; break;
             case "living": s.LivingGlass = !s.LivingGlass; App.MarkAllDirty(); break;
             case "genie": s.GenieMinimize = !s.GenieMinimize; break;
             case "bin": s.RecycleBinOnDock = !s.RecycleBinOnDock; App.RelayoutDock(); break;
@@ -1623,9 +1658,12 @@ internal sealed class SettingsView : PopupView
             case "autohide":
                 App.Settings.AutoHide = AutoHideModes[i];
                 break;
+            case "shows":
+                App.Settings.GlassShows = i switch { 1 => "wallpaper", 2 => "color", _ => "screen" };
+                break;
             case "monitor":
             {
-                string v = i == 0 ? "follow" : "primary";
+                string v = i switch { 0 => "follow", 1 => "primary", _ => "all" };
                 if (App.Settings.DockMonitor == v) return;
                 App.Settings.DockMonitor = v;
                 App.DockMonitorChanged();

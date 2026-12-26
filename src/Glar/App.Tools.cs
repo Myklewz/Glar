@@ -74,10 +74,9 @@ internal sealed partial class App
         boss.Begin(front == 0 || GetPid(front) == (uint)Environment.ProcessId ? app.TopWindow() : front);
         // Out of fullscreen mode at once: the dock belongs on the spreadsheet, and the
         // keyboard hook has to be back to hold Alt+Tab.
-        if (app._fullscreen)
+        if (app._docks.Any(d => d.Fullscreen) || app._hooksOff)
         {
-            app._fullscreenVotes = 100;
-            app.CheckFullscreen();
+            app.CheckFullscreen(now: true);
         }
     }
 
@@ -168,7 +167,7 @@ internal sealed partial class App
         }
         app._panels.Add(panel);
         app.Engine.Register(panel);
-        if (app._settings.VisibleInCapture) panel.SetCaptureVisible(true);
+        panel.Scale = ScaleOf(MonitorRect(from));
         app._minis.Add((panel, view));
 
         // The picture is connected first: a window that has none stays as it is.

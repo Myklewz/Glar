@@ -99,11 +99,11 @@ internal sealed partial class GlassEngine
             if (!value)
             {
                 DropGenieSnapshots();
-                DropOtherScreens();
+                if (!_watchAll) DropOtherScreens();
             }
             else if (Ready)
             {
-                if (_otherScreens.Count == 0) WatchOtherScreens();
+                if (_otherScreens.Count == 0) { WatchOtherScreens(); ApplyPauses(); }
                 WarmGenie();
             }
         }
@@ -202,57 +202,42 @@ internal sealed partial class GlassEngine
                 var o1 = output.QueryInterface<IDXGIOutput1>();
                 output.Dispose();
                 var cap = new DesktopCapture(_device, _context!, o1) { KeepPrevious = true };
-                cap.SetPaused(_paused);
                 _otherScreens.Add(cap);
-                Log.Write($"Genie also watches the monitor at {r.Left},{r.Top}");
+                Log.Write($"Also watching the monitor at {r.Left},{r.Top}");
             }
         }
         catch (Exception ex)
         {
-            Log.Write($"Other monitors unavailable for the genie: {ex.Message}");
+            Log.Write($"Other monitors unavailable: {ex.Message}");
         }
     }
 
     private void DropOtherScreens()
     {
-        foreach (var c in _otherScreens) c.Dispose();
+        foreach (var c in _otherScreens) { _resting.Remove(c); c.Dispose(); }
         _otherScreens.Clear();
     }
 
-    /// <summary>Keeps the other monitors' pictures fresh (cheap: a copy on the graphics card when something changed).</summary>
-    private void PollOtherScreens()
-    {
-        foreach (var c in _otherScreens)
-        {
-            c.Update(0);
-            c.ClearDirty();
-        }
-    }
-
-    private void PauseOtherScreens(bool paused)
-    {
-        foreach (var c in _otherScreens) c.SetPaused(paused);
-    }
-
-    /// <summary>The capture of the monitor holding most of this rectangle.</summary>
+    /// <summary>The capture of the monitor holding the middle of this rectangle; null if that one isn't captured.</summary>
     private DesktopCapture? CaptureFor(Native.RECT rect)
     {
         int cx = (rect.Left + rect.Right) / 2, cy = (rect.Top + rect.Bottom) / 2;
         static bool Has(RawRect b, int x, int y) => x >= b.Left && x < b.Right && y >= b.Top && y < b.Bottom;
         if (_capture is not null && Has(_capture.Bounds, cx, cy)) return _capture;
         foreach (var c in _otherScreens) if (Has(c.Bounds, cx, cy)) return c;
-        return _capture;
+        return null;
     }
 
     /// <summary>Copies the window's picture from the last frame that still showed it.</summary>
     public bool GenieCapture(nint hwnd, Native.RECT rect, uint eventTime, bool latest = false)
     {
-        if (!Ready || !_genieEnabled || StreamingMode || _capture is null) return false;
+        if (!Ready || !_genieEnabled) return false;
         try
         {
-            _capture.KeepPrevious = true;
-            var cap = CaptureFor(rect);
-            if (cap is null || !cap.HasImage) return false;
+            if (_capture is not null) _capture.KeepPrevious = true;
+            var cap = StreamingMode || Held ? null : CaptureFor(rect);
+            // No live picture there: a still does, as long as the window is still in view.
+            if (cap is null || !cap.HasImage) return latest && GenieStill(hwnd, rect);
             var frame = latest ? cap.Desktop : cap.FrameBefore(eventTime);
             if (frame is null) return false;
             var o = cap.Bounds;
@@ -277,23 +262,37 @@ internal sealed partial class GlassEngine
             var srv = _device.CreateShaderResourceView(tex);
             _context.GenerateMips(srv);
 
-            if (_snaps.Remove(hwnd, out var old) && !IsRunning(old)) old.Dispose();
-            _snapOrder.Remove(hwnd);
-            _snaps[hwnd] = new GenieSnapshot { Texture = tex, Srv = srv, Rect = new Native.RECT(l + o.Left, t + o.Top, r + o.Left, b + o.Top) };
-            _snapOrder.Add(hwnd);
-            // A few pictures at most: each one is a full window.
-            while (_snapOrder.Count > 5)
-            {
-                nint oldest = _snapOrder[0];
-                _snapOrder.RemoveAt(0);
-                if (_snaps.Remove(oldest, out var s) && !IsRunning(s)) s.Dispose();
-            }
+            KeepSnapshot(hwnd, new GenieSnapshot { Texture = tex, Srv = srv, Rect = new Native.RECT(l + o.Left, t + o.Top, r + o.Left, b + o.Top) });
             return true;
         }
         catch (Exception ex)
         {
             Log.Write($"Genie capture failed: {ex.Message}");
             return false;
+        }
+    }
+
+    private bool GenieStill(nint hwnd, Native.RECT rect)
+    {
+        var m = MonitorAt(rect);
+        var r = new Native.RECT(Math.Max(rect.Left, m.Left), Math.Max(rect.Top, m.Top), Math.Min(rect.Right, m.Right), Math.Min(rect.Bottom, m.Bottom));
+        if (r.Width < 16 || r.Height < 16 || ScreenGrab.Screen(r) is not { } px) return false;
+        KeepSnapshot(hwnd, new GenieSnapshot { Pixels = px, W = r.Width, H = r.Height, Format = Format.B8G8R8A8_UNorm, Rect = r });
+        return true;
+    }
+
+    private void KeepSnapshot(nint hwnd, GenieSnapshot snap)
+    {
+        if (_snaps.Remove(hwnd, out var old) && !IsRunning(old)) old.Dispose();
+        _snapOrder.Remove(hwnd);
+        _snaps[hwnd] = snap;
+        _snapOrder.Add(hwnd);
+        // A few pictures at most: each one is a full window.
+        while (_snapOrder.Count > 5)
+        {
+            nint oldest = _snapOrder[0];
+            _snapOrder.RemoveAt(0);
+            if (_snaps.Remove(oldest, out var s) && !IsRunning(s)) s.Dispose();
         }
     }
 
@@ -543,6 +542,7 @@ internal sealed partial class GlassEngine
         ctx.PSSetShaderResource(0, null!);
         ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
         _genieSwap.Present(0, PresentFlags.None);
+        SetGenieSeen(StreamingMode);
         // Only now is the overlay moved and shown: the new picture is ready, so it never
         // appears for a frame with the last animation's leftovers.
         Native.SetWindowPos(_genieWindow, Native.HWND_TOPMOST, gr.Left, gr.Top, _genieW, _genieH,
@@ -554,6 +554,7 @@ internal sealed partial class GlassEngine
     {
         if (_genieWindow == 0) return;
         Native.ShowWindow(_genieWindow, 0);
+        SetGenieSeen(true);
         try
         {
             if (_genieSwap is not null && _device is not null)
@@ -576,6 +577,19 @@ internal sealed partial class GlassEngine
         return k * k * (3 - 2 * k);
     }
 
+    private bool _genieHidden;
+
+    /// <summary>
+    /// Out of our own capture while it shows, but not otherwise: some recorders stop when any
+    /// window at all, even a hidden one, asks not to be recorded.
+    /// </summary>
+    private void SetGenieSeen(bool seen)
+    {
+        if (_genieHidden == !seen) return;
+        _genieHidden = !seen;
+        Native.SetWindowDisplayAffinity(_genieWindow, seen ? Native.WDA_NONE : Native.WDA_EXCLUDEFROMCAPTURE);
+    }
+
     private void EnsureGenieResources()
     {
         if (_genieVs is null)
@@ -593,7 +607,6 @@ internal sealed partial class GlassEngine
                 "Glar.Visual", "Glar Genie", Native.WS_POPUP, 0, 0, 1, 1, 0, 0, instance, 0);
             if (_genieWindow == 0) throw new InvalidOperationException("Could not create the genie window.");
             Native.SetLayeredWindowAttributes(_genieWindow, 0, 255, Native.LWA_ALPHA);
-            Native.SetWindowDisplayAffinity(_genieWindow, Native.WDA_EXCLUDEFROMCAPTURE);
         }
     }
 
@@ -632,7 +645,7 @@ internal sealed partial class GlassEngine
         _genieVs?.Dispose(); _genieVs = null;
         _geniePs?.Dispose(); _geniePs = null;
         _genieConstants?.Dispose(); _genieConstants = null;
-        if (_genieWindow != 0) Native.ShowWindow(_genieWindow, 0);
+        if (_genieWindow != 0) { Native.ShowWindow(_genieWindow, 0); SetGenieSeen(true); }
         _genieHideAt = 0;
         // A window on its way back out must still come back, animation or not.
         if (run is { Armed: false })

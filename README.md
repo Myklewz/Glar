@@ -116,7 +116,8 @@ in between.
 
 ## Everything breaks
 
-Ordinary things have consequences.
+Ordinary things have consequences, if you want them to. At first only the two black holes are on: the bin and shutting down.
+Right-click the dock and choose *Effects* to switch on the others, one by one or all at once.
 
 <img src="docs/effects.png" alt="A closed window shattering, the desktop torn into a black hole at shutdown, a frozen app turned to stone, and a deleted photo in the shredder" width="100%">
 
@@ -136,8 +137,9 @@ Ordinary things have consequences.
 | Shut down or restart from the launcher | is pulled into a black hole, dock and all |
 
 A window only breaks once it has really closed: if the app asks about unsaved work, it stays whole. Undo brings back the app,
-its place and, where the app was started with one, its file; it can't bring back work that was never saved. *Effects* in the
-dock's menu switches each one off, or all of them. Nothing plays while a game is fullscreen.
+its place and, where the app was started with one, its file; it can't bring back work that was never saved. With several
+monitors, each effect plays on the one it belongs to, and locking or shutting down takes all of them. Nothing plays over a
+fullscreen game.
 
 <br>
 
@@ -165,7 +167,8 @@ dock's menu switches each one off, or all of them. Nothing plays while a game is
   middle of an app's icon to open them with it.
 - Pinned folders open as stacks: a grid of their newest files that you can drag out of, or into.
 - Over a maximised window the dock steps aside, and returns when the pointer touches the bottom of the screen.
-- On several monitors it follows you: push the pointer against the bottom of another screen and it moves there.
+- On several monitors it follows you: push the pointer against the bottom of another screen and it moves there. Settings can
+  put a dock on every screen instead.
 
 ## The launcher
 
@@ -188,8 +191,8 @@ Every panel is the same glass as the dock, and glides to its new size when a lis
 
 ## Games
 
-When anything goes fullscreen on the dock's monitor, a game, a video, a presentation, Glar leaves completely. It
-stops capturing the screen, removes its keyboard and mouse hooks so it neither sees nor sends any input, and hands
+When anything goes fullscreen, a game, a video, a presentation, the dock on that monitor leaves completely; docks on other
+monitors stay. While you play, Glar stops capturing that screen, removes its keyboard and mouse hooks so it neither sees nor sends any input, and hands
 the Windows key back. Nothing of it remains for the game, or for an anti-cheat, to notice. It returns when you leave
 fullscreen.
 
@@ -263,9 +266,16 @@ describes the glass itself and is reloaded the moment it changes, so the look ca
 
 ## Screen capture
 
-To see behind itself, Glar hides from screen capture, so ordinary screenshots and streams don't show it. Turn on
-*Show in screen capture and streams* in Settings to include it in recordings, Discord and OBS; in that mode the glass
-refracts your wallpaper rather than the live screen.
+To see behind itself, Glar hides from recordings and streams. *Glass shows* in Settings decides that:
+
+| | The glass bends | In recordings, Discord and OBS |
+| --- | --- | --- |
+| **Live screen** | whatever is behind it, live | hidden |
+| **Wallpaper** | your wallpaper | visible |
+| **One colour** | a colour you pick | visible |
+
+Screenshots taken with <kbd>Print Screen</kbd> or <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> include the dock in every mode;
+*Show in screenshots* turns that off.
 
 ## Building
 

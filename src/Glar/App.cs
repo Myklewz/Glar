@@ -27,7 +27,8 @@ internal sealed partial class App : IDisposable
     public static int PinsVersion => Current._pinsVersion;
 
     public GlassEngine Engine { get; } = new();
-    public float Scale { get; private set; } = 1;
+    /// <summary>Pixels per DIP on the monitor of the dock in use.</summary>
+    public float Scale => _at.Scale;
 
     private AppSettings _settings;
     private GlassLook _look;
@@ -41,8 +42,8 @@ internal sealed partial class App : IDisposable
 
     // Panels
     private readonly List<GlassPanel> _panels = new();
-    private GlassPanel _dock = null!;
-    private DockView _dockView = null!;
+    private GlassPanel _dock => _at.Panel;
+    private DockView _dockView => _at.View;
     private GlassPanel _launcher = null!, _menu = null!, _tooltip = null!, _tray_ = null!, _volume = null!, _network = null!,
         _calendar = null!, _preview = null!, _settingsPanel = null!, _folderStack = null!, _welcome = null!, _control = null!, _osd = null!, _effectsPanel = null!, _phone = null!;
     private long _osdHideAt;
@@ -59,10 +60,7 @@ internal sealed partial class App : IDisposable
     private Native.WndProc? _wndProc;
     private uint _shellHookMsg, _taskbarCreatedMsg, _playMsg;
     private const uint WM_CATALOG_LOADED = Native.WM_APP + 31;
-    private const uint WM_WALLPAPER_LOADED = Native.WM_APP + 47;
-    private volatile WallpaperImage? _loadedWallpaper;
     private long _trimAt;
-    private DropTarget? _dropTarget;
     private DropBridge? _drops;
     private bool _previewByHover;
     private long _welcomeAt, _nextUpdateCheck;
@@ -74,12 +72,9 @@ internal sealed partial class App : IDisposable
 
     // State
     private bool _running = true;
+    /// <summary>A fullscreen app on every monitor that has a dock: nothing of ours shows.</summary>
     private bool _fullscreen;
-    private int _fullscreenVotes;
-    private bool _maximized, _revealed;
-    private long _revealLeaveAt;
-    private string _fullscreenWhy = "";
-    private Native.RECT _monitor;
+    private Native.RECT _monitor => _at.Rect;
     private DateTime _lookStamp, _settingsStamp;
     private long _nextWindowRefresh, _nextEnforce, _nextFullscreenCheck, _nextTrayKeep, _nextFileCheck, _nextStatus, _nextEngineRetry;
     private long _tooltipHideAt;
@@ -87,13 +82,13 @@ internal sealed partial class App : IDisposable
     private long _lastCaptureRender, _nextStats;
     private int _renders;
     private long _nextGpuTrim;
-    private nint _monitorHandle;
     private long _switchAt;
     private long _popupOpenedAt;
 
     public App()
     {
         Current = this;
+        _at = _dropDock = _docks[0];
         _settings = AppSettings.Load();
         _look = GlassLook.LoadOrCreate();
         _lookStamp = Json.Stamp(GlassLook.FilePath);
@@ -114,8 +109,6 @@ internal sealed partial class App : IDisposable
         StartTools();
         ApplyCaptureMode();
         LoadWallpaper();
-        // Drop files on a dock app to open them with it, or on the dock to pin them.
-        if (!CrashReport.SafeMode) _dropTarget = DropTarget.Register(_dock.InputHandle, _dockView);
         if (!CrashReport.SafeMode && Elevation.IsSelfElevated) _drops = new DropBridge(_hwnd);
         _trimAt = Environment.TickCount64 + 10000;
 
@@ -154,14 +147,14 @@ internal sealed partial class App : IDisposable
                 _tray = null;
             }
         }
-        _hooks = new InputHooks(_hwnd);
+        _hooks = new InputHooks(_hwnd) { Screenshot = OnScreenshotKey };
         _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher;
         _hooks.Start();
         // Only the installed copy starts with Windows: a copy tried from Downloads mustn't register itself.
         if (Installer.RunningInstalled || !_settings.StartWithWindows || _settings.RunAsAdmin && Elevation.IsSelfElevated) SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
         else SystemStatus.KeepStartup(_settings.StartWithWindows);
 
-        _dock.Show(animate: true);
+        foreach (var d in _docks) d.Panel.Show(animate: true);
         long now0 = Environment.TickCount64;
         if (!_settings.WelcomeShown) _welcomeAt = now0 + 1200;
         _nextUpdateCheck = now0 + 60_000;
@@ -198,15 +191,7 @@ internal sealed partial class App : IDisposable
 
     private void CreatePanels()
     {
-        GlassPanel Add(PanelView view, string name, bool activatable)
-        {
-            var p = new GlassPanel(view, name, activatable);
-            _panels.Add(p);
-            Engine.Register(p);
-            return p;
-        }
-        _dockView = new DockView();
-        _dock = Add(_dockView, "Dock", false);
+        SyncDocks();
         _launcher = Add(new LauncherView(), "Launcher", true);
         _tray_ = Add(new TrayView(), "Background apps", false);
         _volume = Add(new VolumeView(), "Volume", false);
@@ -225,41 +210,15 @@ internal sealed partial class App : IDisposable
         LayoutDock();
     }
 
+    private GlassPanel Add(PanelView view, string name, bool activatable)
+    {
+        var p = new GlassPanel(view, name, activatable);
+        _panels.Add(p);
+        Engine.Register(p);
+        return p;
+    }
+
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
-
-    private void UpdateMonitor()
-    {
-        nint primary = Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY);
-        nint hmon = _monitorHandle;
-        Native.MONITORINFO mi = default;
-        // The monitor the dock was moved to, if it is still there; otherwise the main one.
-        if (hmon == 0 || _settings.DockMonitor != "follow" || !Native.TryGetMonitorInfo(hmon, out mi))
-        {
-            hmon = primary;
-            mi = Native.GetMonitorInfo(primary);
-        }
-        _monitorHandle = hmon;
-        _monitor = mi.rcMonitor;
-        Engine.TargetMonitor = _monitor;
-        float scale = 1;
-        try
-        {
-            if (GetDpiForMonitor(hmon, 0, out uint dx, out _) == 0 && dx > 0) scale = dx / 96f;
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"DPI query failed: {ex.Message}");
-        }
-        Scale = scale;
-    }
-
-    /// <summary>The dock's window spans the bottom of the primary monitor; the glass inside it sizes itself.</summary>
-    private void LayoutDock()
-    {
-        int h = (int)Math.Ceiling(DockView.WindowHeight * Scale);
-        _dock.SetBounds(new Native.RECT(_monitor.Left, _monitor.Bottom - h, _monitor.Right, _monitor.Bottom));
-        _dock.ZoomOrigin = new Vector2(_monitor.Width / Scale / 2, DockView.WindowHeight);
-    }
 
     // ------------------------------------------------------------------ main loop
 
@@ -380,20 +339,28 @@ internal sealed partial class App : IDisposable
 
     private void LoadWallpaper()
     {
-        var hwnd = _hwnd;
-        WallpaperSource.LoadAsync(_monitor, img =>
-        {
-            _loadedWallpaper = img;
-            Native.PostMessageW(hwnd, WM_WALLPAPER_LOADED, 0, 0);
-        });
+        Engine.KeepWallpapers(_docks.Select(d => d.Rect).ToList());
+        foreach (var rect in _docks.Select(d => d.Rect).ToList())
+            WallpaperSource.LoadAsync(rect, img => Post(() =>
+            {
+                if (!_docks.Any(d => d.Rect.Equals(rect))) return; // that monitor changed meanwhile
+                Engine.SetWallpaper(rect, img);
+                if (img is not null) Log.Write($"Wallpaper: {img.Width}x{img.Height} ({img.Source})");
+            }));
     }
+
+    private (string, string) _shownAs;
 
     private void ApplyCaptureMode()
     {
-        bool visible = _settings.VisibleInCapture;
-        foreach (var p in _panels) p.SetCaptureVisible(visible);
-        Engine.SetStreamingMode(visible);
-        Log.Write(visible ? "Streaming mode: visible to screen capture, glass bends the wallpaper" : "Hidden from screen capture, glass bends the live screen");
+        bool visible = _settings.GlassShows != "screen";
+        _shownAs = (_settings.GlassShows, _settings.GlassColor);
+        _shotUntil = 0;
+        Engine.Held = false;
+        GlassPanel.SeenByCapture = visible;
+        foreach (var p in _panels) p.ApplySeen();
+        Engine.SetBehind(visible, _settings.GlassShows == "color" ? _settings.GlassColour : null);
+        Log.Write(visible ? $"Visible to screen capture, glass over {(_settings.GlassShows == "color" ? _settings.GlassColor : "the wallpaper")}" : "Hidden from screen capture, glass bends the live screen");
     }
 
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
@@ -417,8 +384,15 @@ internal sealed partial class App : IDisposable
         }
         ToolsTimer(t);
         WatchAppDrag();
-        UpdateDockVisibility(t);
-        if (_drops is not null && (!_fullscreen || _drops.Shown)) _drops.Tick(t, _fullscreen ? default : DockOn(_monitor));
+        foreach (var d in _docks) UpdateDockVisibility(d, t);
+        WatchScreenshot(t);
+        WatchClicks();
+        if (_drops is not null && (!_fullscreen || _drops.Shown))
+        {
+            if (!_drops.Shown) _dropDock = DockAtPointer();
+            if (!_docks.Contains(_dropDock)) _dropDock = _at;
+            _drops.Tick(t, _fullscreen ? default : DockOn(_dropDock.Rect));
+        }
         CheckHoverPreview(t);
 
         if (t >= _nextStats)
@@ -461,13 +435,18 @@ internal sealed partial class App : IDisposable
             _nextStatus = t + 250;
             int v = _status.Version;
             _status.Poll();
-            if (v != _status.Version) _dock.Dirty = true;
+            if (v != _status.Version) foreach (var d in _docks) d.Panel.Dirty = true;
         }
         if (t >= _nextFullscreenCheck)
         {
             _nextFullscreenCheck = t + 250;
             CheckFullscreen();
-            if (!_fullscreen) { CheckMaximized(); if (_drops is not { Shown: true }) _dock.KeepOnTop(); }
+            foreach (var d in _docks)
+            {
+                if (d.Fullscreen) continue;
+                CheckMaximized(d);
+                if (_drops is not { Shown: true }) d.Panel.KeepOnTop();
+            }
         }
         if (_settings.ReplaceTaskbar && !_fullscreen && t >= _nextEnforce)
         {
@@ -481,6 +460,7 @@ internal sealed partial class App : IDisposable
             if (!_fullscreen) FindTrayApps();
         }
         CheckMonitorSwitch(t);
+        CheckMonitors(t);
         if (t >= _nextGpuTrim)
         {
             _nextGpuTrim = t + 3000;
@@ -499,7 +479,7 @@ internal sealed partial class App : IDisposable
         }
         if (t >= _nextFileCheck)
         {
-            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _dockView.Trace().Concat(_stack.Contains(_launcher) ? ((LauncherView)_launcher.View).Trace() : []).Append("Phone\t" + PhoneShare.Current?.Url));
+            if (_tracing) File.WriteAllLines(Path.Combine(AppPaths.Folder, "trace.txt"), _docks[0].View.Trace().Concat(_docks.Skip(1).SelectMany(d => d.View.Trace().Select(l => "On2 " + l))).Concat(_stack.Contains(_launcher) ? ((LauncherView)_launcher.View).Trace() : []).Append("Phone\t" + PhoneShare.Current?.Url));
             _nextFileCheck = t + 1000;
             ReloadFiles();
         }
@@ -547,109 +527,139 @@ internal sealed partial class App : IDisposable
     /// Over a maximised window the dock gets out of the way; push the mouse against
     /// the bottom of the screen to bring it back. Over normal windows it always shows.
     /// </summary>
-    private void UpdateDockVisibility(long t)
+    private void UpdateDockVisibility(DockSlot d, long t)
     {
-        if (_fullscreen) return; // fully hidden, handled by CheckFullscreen
+        if (d.Fullscreen) return; // fully hidden, handled by CheckFullscreen
         bool want = true;
         bool autoHide = _settings.AutoHide switch
         {
             "always" => true,
             "never" => false,
-            _ => _maximized,
+            _ => d.Maximized,
         };
         if (autoHide)
         {
             Native.GetCursorPos(out var pt);
-            bool onMonitor = pt.X >= _monitor.Left && pt.X < _monitor.Right;
+            var m = d.Rect;
+            bool onMonitor = pt.X >= m.Left && pt.X < m.Right && pt.Y >= m.Top && pt.Y < m.Bottom;
+            float s = d.Scale;
             // "Almost touching" the bottom is enough: the last few pixels of the screen.
-            bool atEdge = onMonitor && pt.Y >= _monitor.Bottom - (int)Math.Ceiling(6 * Scale);
-            var g = _dock.Glass;
-            float s = Scale;
-            int gl = _dock.Bounds.Left + (int)((g.X - 40) * s), gr = _dock.Bounds.Left + (int)((g.Right + 40) * s);
-            bool overDock = onMonitor && pt.X >= gl && pt.X <= gr && pt.Y >= DockGlassTop - (int)(30 * s);
-            if (atEdge || overDock && _revealed)
+            bool atEdge = onMonitor && pt.Y >= m.Bottom - (int)Math.Ceiling(6 * s);
+            var g = d.Panel.Glass;
+            int gl = d.Panel.Bounds.Left + (int)((g.X - 40) * s), gr = d.Panel.Bounds.Left + (int)((g.Right + 40) * s);
+            bool overDock = onMonitor && pt.X >= gl && pt.X <= gr && pt.Y >= d.View.GlassTopScreen - (int)(30 * s);
+            bool popup = AnyPopupOpen && d == _at;
+            if (atEdge || overDock && d.Revealed)
             {
-                _revealed = true;
-                _revealLeaveAt = 0;
+                d.Revealed = true;
+                d.RevealLeaveAt = 0;
             }
-            else if (_revealed && !AnyPopupOpen)
+            else if (d.Revealed && !popup)
             {
-                if (_revealLeaveAt == 0) _revealLeaveAt = t + 500;
-                else if (t >= _revealLeaveAt) _revealed = false;
+                if (d.RevealLeaveAt == 0) d.RevealLeaveAt = t + 500;
+                else if (t >= d.RevealLeaveAt) d.Revealed = false;
             }
-            want = _revealed || AnyPopupOpen;
+            want = d.Revealed || popup;
         }
         else
         {
-            _revealed = false;
+            d.Revealed = false;
         }
-        if (want && !_dock.Wanted) _dock.Show();
-        else if (!want && _dock.Wanted)
+        if (want && !d.Panel.Wanted) d.Panel.Show();
+        else if (!want && d.Panel.Wanted)
         {
-            _dock.Hide();
-            HideTooltipNow();
+            d.Panel.Hide();
+            if (d == _at) HideTooltipNow();
         }
     }
 
     // ------------------------------------------------------------------ fullscreen games
 
-    private void CheckFullscreen()
+    private void CheckFullscreen(bool now = false)
     {
-        bool raw = !BossActive && DetectFullscreen(); // the boss key's spreadsheet fills the screen, but the dock stays
-        // Switch only once the answer has been steady for a moment (0.5 s in, 1 s out),
-        // so a window flashing past never makes the dock flicker.
-        _fullscreenVotes = raw == _fullscreen ? 0 : _fullscreenVotes + 1;
-        if (_fullscreenVotes < (raw ? 2 : 4)) return;
-        _fullscreenVotes = 0;
-        bool fs = raw;
-        _fullscreen = fs;
-        if (fs) StopEffects();
-        Log.Write(fs ? $"Fullscreen app ({_fullscreenWhy}): dock steps aside, input hooks off" : "Fullscreen app gone: dock back");
-        if (fs)
+        bool changed = false;
+        foreach (var d in _docks)
         {
-            ClosePopups();
-            _tooltip.Hide(false);
-            _dock.Hide(false); // gone at once, not faded
-            Engine.SetPaused(true);
-            Native.TrimWorkingSet();
+            bool raw = !BossActive && DetectFullscreen(d); // the boss key's spreadsheet fills the screen, but the dock stays
+            // Switch only once the answer has been steady for a moment (0.5 s in, 1 s out),
+            // so a window flashing past never makes the dock flicker.
+            d.FullscreenVotes = raw == d.Fullscreen ? 0 : d.FullscreenVotes + 1;
+            if (raw == d.Fullscreen || !now && d.FullscreenVotes < (raw ? 2 : 4)) continue;
+            d.FullscreenVotes = 0;
+            d.Fullscreen = raw;
+            changed = true;
+            string where = _docks.Count > 1 || Parking.Monitors().Count() > 1 ? $" on the monitor at {d.Rect.Left},{d.Rect.Top}" : "";
+            Log.Write(raw ? $"Fullscreen app{where} ({d.Why}): dock steps aside" : $"Fullscreen app gone{where}: dock back");
+            if (!raw) continue; // UpdateDockVisibility brings the dock back (unless a maximised window is in front)
+            if (d == _at) { ClosePopups(); _tooltip.Hide(false); }
+            d.Panel.Hide(false); // gone at once, not faded
         }
-        else
+
+        // A game in use on a monitor without a dock counts for the keyboard and mouse too.
+        nint fg = Native.GetForegroundWindow();
+        bool playing = !BossActive && fg != 0 && GetPid(fg) != (uint)Environment.ProcessId && IsFullscreenWindow(fg);
+        bool all = _docks.All(d => d.Fullscreen);
+        bool hold = all || playing;
+        _hookVotes = hold == _hooksOff ? 0 : _hookVotes + 1;
+        Engine.SetQuiet(_docks.Where(d => d.Fullscreen).Select(d => d.Rect));
+        if (all != _fullscreen)
         {
-            Engine.SetPaused(false);
-            // UpdateDockVisibility brings the dock back (unless a maximised window is in front).
+            _fullscreen = all;
+            if (all) StopEffects();
+            Engine.SetPaused(all);
+            if (all) Native.TrimWorkingSet();
         }
-        if (_hooks is not null)
+        if (!all && _at.Fullscreen) UseDock(_docks.First(d => !d.Fullscreen));
+        if (hold != _hooksOff && (now || all && changed || _hookVotes >= (hold ? 2 : 4)))
         {
             // In a game, unhook the keyboard and mouse entirely: nothing of ours watches or sends input.
-            _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher && !fs;
-            _hooks.SetSuspended(fs);
+            _hooksOff = hold;
+            _hookVotes = 0;
+            if (_hooks is not null)
+            {
+                _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher && !hold;
+                _hooks.SetSuspended(hold);
+            }
         }
     }
 
-    private bool DetectFullscreen()
+    private bool _hooksOff, _buttonWasDown;
+    private int _hookVotes;
+
+    /// <summary>With the mouse hook off (a game on another monitor), clicks beside an open panel are noticed this way.</summary>
+    private void WatchClicks()
     {
+        if (!_hooksOff || _stack.Count == 0) { _buttonWasDown = true; return; }
+        bool down = Native.GetAsyncKeyState(1) < 0 || Native.GetAsyncKeyState(2) < 0;
+        if (down && !_buttonWasDown && Native.GetCursorPos(out var pt)) OnGlobalMouseDown(pt.X, pt.Y);
+        _buttonWasDown = down;
+    }
+
+    private static bool DetectFullscreen(DockSlot d)
+    {
+        nint fg = Native.GetForegroundWindow();
+        bool here = fg == 0 || Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST) == d.Monitor;
         // Windows' own signal: 2 = busy (a fullscreen app), 3 = Direct3D exclusive fullscreen, 4 = presentation mode.
-        if (Native.SHQueryUserNotificationState(out int state) == 0 && state is 2 or 3 or 4)
+        // It doesn't say on which monitor: with several only a game that owns its screen (3) is sure to be the one in use.
+        if (Native.SHQueryUserNotificationState(out int state) == 0 && (state == 3 && here || state is 2 or 4 && Parking.Monitors().Count() == 1))
         {
-            _fullscreenWhy = $"Windows reports state {state}";
+            d.Why = $"Windows reports state {state}";
             return true;
         }
 
-        // The window you're using is fullscreen on any monitor (a game on the second screen counts too).
-        nint fg = Native.GetForegroundWindow();
-        if (fg != 0)
+        if (fg != 0 && here)
         {
-            Native.GetWindowThreadProcessId(fg, out uint fgPid);
-            if (fgPid == Environment.ProcessId) return _fullscreen; // our own launcher/menus have focus
+            if (GetPid(fg) == (uint)Environment.ProcessId) return d.Fullscreen; // our own launcher/menus have focus
             if (IsFullscreenWindow(fg))
             {
-                _fullscreenWhy = Native.GetClassName(fg);
+                d.Why = Native.GetClassName(fg);
                 return true;
             }
         }
 
         // Focus may be on another monitor while a fullscreen video or game fills the dock's monitor.
         // Walk the windows from the top: the first real window on the dock's monitor decides.
+        var m = d.Rect;
         bool found = false;
         uint own = (uint)Environment.ProcessId;
         Native.EnumWindows((h, _) =>
@@ -660,19 +670,17 @@ internal sealed partial class App : IDisposable
             string cls = Native.GetClassName(h);
             if (cls is "Progman" or "WorkerW") return false; // reached the desktop
             if (!Native.GetWindowRect(h, out var r)) return true;
-            if (r.Right <= _monitor.Left || r.Left >= _monitor.Right || r.Bottom <= _monitor.Top || r.Top >= _monitor.Bottom) return true;
+            if (r.Right <= m.Left || r.Left >= m.Right || r.Bottom <= m.Top || r.Top >= m.Bottom) return true;
             if (r.Width < 50 || r.Height < 50) return true;
             long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
-            bool covers = r.Left <= _monitor.Left && r.Top <= _monitor.Top && r.Right >= _monitor.Right && r.Bottom >= _monitor.Bottom;
+            bool covers = r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom;
             if (!covers && (ex & Native.WS_EX_TOPMOST) != 0) return true; // small always-on-top window (picture-in-picture)
             found = IsFullscreenWindow(h);
-            if (found) _fullscreenWhy = cls;
+            if (found) d.Why = cls;
             return false;
         }, 0);
         return found;
     }
-
-    private int _maximizedVotes;
 
     /// <summary>
     /// Is a maximised window behind the dock? Only windows that reach the dock's strip at the
@@ -681,17 +689,17 @@ internal sealed partial class App : IDisposable
     /// keeps it in front. The answer must hold for a moment before it changes anything,
     /// so windows opening and closing don't make the dock jump.
     /// </summary>
-    private void CheckMaximized()
+    private static void CheckMaximized(DockSlot d)
     {
-        if (BossActive) { _maximized = false; return; }
-        float s = Scale;
-        var g = _dock.Glass;
+        if (BossActive) { d.Maximized = false; return; }
+        float s = d.Scale;
+        var g = d.Panel.Glass;
         var strip = new Native.RECT(
-            _dock.Bounds.Left + (int)((g.X - 20) * s), DockGlassTop - (int)(8 * s),
-            _dock.Bounds.Left + (int)((g.Right + 20) * s), _monitor.Bottom);
+            d.Panel.Bounds.Left + (int)((g.X - 20) * s), d.View.GlassTopScreen - (int)(8 * s),
+            d.Panel.Bounds.Left + (int)((g.Right + 20) * s), d.Rect.Bottom);
         bool zoomed = false;
         uint own = (uint)Environment.ProcessId;
-        var mon = _monitor;
+        var mon = d.Rect;
         Native.EnumWindows((h, _) =>
         {
             if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || IsOverlay(h) || Native.IsCloaked(h)) return true;
@@ -713,10 +721,10 @@ internal sealed partial class App : IDisposable
             return false;
         }, 0);
 
-        if (zoomed == _maximized) { _maximizedVotes = 0; return; }
-        if (++_maximizedVotes < 2) return; // the same answer twice in a row (about a third of a second)
-        _maximizedVotes = 0;
-        _maximized = zoomed;
+        if (zoomed == d.Maximized) { d.MaximizedVotes = 0; return; }
+        if (++d.MaximizedVotes < 2) return; // the same answer twice in a row (about a third of a second)
+        d.MaximizedVotes = 0;
+        d.Maximized = zoomed;
     }
 
     /// <summary>
@@ -767,6 +775,7 @@ internal sealed partial class App : IDisposable
             if (msg == _playMsg && _playMsg != 0)
             {
                 if ((int)wParam == 100) OpenEffects();
+                else if ((int)wParam == 105) OpenSettings();
                 else if ((int)wParam > 100) { if (_tracing) TryOut((int)wParam); }
                 else if ((int)wParam >= 0 && (int)wParam < EffectList.Length) Demo(EffectList[(int)wParam].Key);
                 return 0;
@@ -774,12 +783,12 @@ internal sealed partial class App : IDisposable
             switch (msg)
             {
                 case Native.WM_COPYDATA when _drops is not null:
-                    return _drops.Receive(lParam, _dockView);
+                    return _drops.Receive(lParam, _dropDock.View);
                 case InputHooks.WM_HOOK_WINKEY:
-                    if (!_fullscreen) ToggleLauncher();
+                    if (!_fullscreen) { if (_stack.Count == 0) UseDock(DockAtPointer()); ToggleLauncher(); }
                     return 0;
                 case InputHooks.WM_HOOK_WINNUM:
-                    if (!_fullscreen) _dockView.ActivateSlot((int)wParam);
+                    if (!_fullscreen) { if (_stack.Count == 0) UseDock(DockAtPointer()); _dockView.ActivateSlot((int)wParam); }
                     return 0;
                 case InputHooks.WM_HOOK_MOUSEDOWN:
                     OnGlobalMouseDown(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
@@ -799,10 +808,6 @@ internal sealed partial class App : IDisposable
                 case WM_CATALOG_LOADED:
                     OnCatalogLoaded();
                     return 0;
-                case WM_WALLPAPER_LOADED:
-                    Engine.SetWallpaper(_loadedWallpaper);
-                    if (_loadedWallpaper is not null) Log.Write($"Wallpaper: {_loadedWallpaper.Width}x{_loadedWallpaper.Height} ({_loadedWallpaper.Source})");
-                    return 0;
                 case WM_CHECK_FOCUS:
                     CheckFocus();
                     return 0;
@@ -813,8 +818,14 @@ internal sealed partial class App : IDisposable
                     return 0;
                 case Native.WM_DISPLAYCHANGE:
                 case Native.WM_DPICHANGED:
-                    OnMonitorsChanged();
+                    // Not in the middle of whatever is going on: docks may go.
+                    Post(OnMonitorsChanged);
+                    SettleSoon(1500);
                     return 0;
+                case 0x0218 /* WM_POWERBROADCAST */ when (int)wParam is 0x07 or 0x12:
+                    Log.Write("Awake again");
+                    SettleSoon(2500);
+                    break;
                 case 0x0011 /* WM_QUERYENDSESSION */:
                     EndAllMinis(); // signing out: apps save where their windows are
                     break;
@@ -859,19 +870,19 @@ internal sealed partial class App : IDisposable
     private void EngineFailedOnMonitor()
     {
         nint primary = Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY);
-        if (++_engineFailures < 3 || _monitorHandle == primary) return;
+        if (++_engineFailures < 3 || _docks[0].Monitor == primary) return;
         _engineFailures = 0;
         Log.Write("The dock can't draw on this monitor: back to the main one");
-        _monitorHandle = primary;
+        _docks[0].Monitor = primary;
         OnDisplayChanged();
     }
 
     private void CheckMonitorSwitch(long t)
     {
-        if (_settings.DockMonitor != "follow" || _fullscreen) { _switchAt = 0; return; }
+        if (_settings.DockMonitor != "follow") { _switchAt = 0; return; }
         Native.GetCursorPos(out var pt);
         nint hmon = Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST);
-        if (hmon == 0 || hmon == _monitorHandle || !Native.TryGetMonitorInfo(hmon, out var mi)
+        if (hmon == 0 || hmon == _at.Monitor || !Native.TryGetMonitorInfo(hmon, out var mi)
             || pt.Y < mi.rcMonitor.Bottom - (int)Math.Ceiling(2 * Scale))
         {
             _switchAt = 0;
@@ -881,10 +892,13 @@ internal sealed partial class App : IDisposable
         else if (t >= _switchAt)
         {
             _switchAt = 0;
-            _monitorHandle = hmon;
+            if (FullscreenAt(hmon)) return; // a game there keeps its screen
+            _at.Monitor = hmon;
+            _at.Fullscreen = _at.Maximized = false;
             Log.Write($"Dock moved to the monitor at {mi.rcMonitor.Left},{mi.rcMonitor.Top}");
             OnDisplayChanged();
-            _revealed = true; // it arrives showing, even over a maximised window
+            CheckFullscreen(now: true);
+            _at.Revealed = true; // it arrives showing, even over a maximised window
         }
     }
 
@@ -923,15 +937,16 @@ internal sealed partial class App : IDisposable
         if (!_settings.GenieMinimize || _fullscreen || !Engine.Ready) return;
         var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
         var app = w?.App ?? _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), Native.GetProcessPath(GetPid(hwnd))?.ToLowerInvariant());
+        var dock = DockFor(hwnd);
         if (Engine.GenieGo(hwnd)) // it was ready and waiting: just let it fly
         {
-            _dockView.GenieOpen(app);
+            dock.View.GenieOpen(app);
             return;
         }
         if (!WindowRestoreRect(hwnd, out var rect)) return;
         if (!Engine.GenieCapture(hwnd, rect, time)) return;
-        var icon = GenieTarget(app);
-        if (Engine.GenieStart(hwnd, icon, restore: false, () => _dockView.Receive(app))) _dockView.GenieOpen(app);
+        var icon = GenieTarget(dock, app);
+        if (Engine.GenieStart(hwnd, icon, restore: false, () => dock.View.Receive(app))) dock.View.GenieOpen(app);
     }
 
     /// <summary>
@@ -957,7 +972,8 @@ internal sealed partial class App : IDisposable
         if (rect.Right - rect.Left < 40 || rect.Bottom - rect.Top < 40) return false;
         var w = _windows.Windows.FirstOrDefault(x => x.Handle == hwnd);
         var app = w?.App ?? _catalog.ForWindow(ShellInterop.WindowAppId(hwnd), Native.GetProcessPath(GetPid(hwnd))?.ToLowerInvariant());
-        return Engine.GenieArm(hwnd, rect, GenieTarget(app), () => _dockView.Receive(app));
+        var dock = DockFor(hwnd);
+        return Engine.GenieArm(hwnd, rect, GenieTarget(dock, app), () => dock.View.Receive(app));
     }
 
     /// <summary>Minimises a window from the dock, with the genie ready before it disappears.</summary>
@@ -979,16 +995,16 @@ internal sealed partial class App : IDisposable
     }
 
     /// <summary>The app's icon on the dock, or the middle of the dock if it isn't there.</summary>
-    private Native.RECT GenieTarget(AppEntry app)
+    private static Native.RECT GenieTarget(DockSlot dock, AppEntry app)
     {
-        if (_dockView.IconScreenRect(app, out var r)) return r;
-        int cx = (_dock.Bounds.Left + _dock.Bounds.Right) / 2, s = (int)(40 * Scale);
-        int bottom = _monitor.Bottom - (int)(12 * Scale);
+        if (dock.View.IconScreenRect(app, out var r)) return r;
+        int cx = (dock.Rect.Left + dock.Rect.Right) / 2, s = (int)(40 * dock.Scale);
+        int bottom = dock.Rect.Bottom - (int)(12 * dock.Scale);
         return new Native.RECT(cx - s / 2, bottom - s, cx + s / 2, bottom);
     }
 
     /// <summary>Where the window sits when shown (its maximised or normal rectangle), without the invisible resize border.</summary>
-    private bool WindowRestoreRect(nint hwnd, out Native.RECT rect)
+    private static bool WindowRestoreRect(nint hwnd, out Native.RECT rect)
     {
         rect = default;
         var wp = new Native.WINDOWPLACEMENT { length = (uint)Marshal.SizeOf<Native.WINDOWPLACEMENT>() };
@@ -1001,7 +1017,7 @@ internal sealed partial class App : IDisposable
         else
         {
             var r = wp.rcNormalPosition;
-            int b = (int)Math.Round(7 * Scale); // Windows 10/11's invisible resize border
+            int b = (int)Math.Round(7 * ScaleOf(MonitorRect(r))); // Windows 10/11's invisible resize border
             rect = new Native.RECT(r.Left + b, r.Top, r.Right - b, r.Bottom - b);
         }
         return rect.Right - rect.Left > 40 && rect.Bottom - rect.Top > 40;
@@ -1016,16 +1032,17 @@ internal sealed partial class App : IDisposable
         var app = Current;
         if (!app._settings.GenieMinimize || app._fullscreen || !app.Engine.GenieHasSnapshot(w.Handle)) return false;
         app._genieRestoring = w.Handle;
-        bool ok = app.Engine.GenieStart(w.Handle, app.GenieTarget(w.App), restore: true, () =>
+        var dock = app.DockFor(w.Handle);
+        bool ok = app.Engine.GenieStart(w.Handle, GenieTarget(dock, w.App), restore: true, () =>
         {
             w.Activate();
             app._genieRestoring = 0;
-            app._dockView.Receive(w.App);
+            dock.View.Receive(w.App);
         });
         if (!ok) app._genieRestoring = 0;
         else
         {
-            app._dockView.GenieOpen(w.App);
+            dock.View.GenieOpen(w.App);
             // Whatever happens to the animation, the window comes back.
             Task.Delay(1500).ContinueWith(_ => Post(() =>
             {
@@ -1058,10 +1075,12 @@ internal sealed partial class App : IDisposable
             if (!Native.ReadProcessMemory(self, info, &shi, sizeof(ShellHookInfo), out _)) return 0;
             nint target = shi.hwnd;
             var w = _windows.Windows.FirstOrDefault(x => x.Handle == target);
-            if (w is null || !_dockView.IconScreenRect(w.App, out var r)) return 0;
+            if (w is null) return 0;
+            var dock = DockFor(target);
+            if (!dock.View.IconScreenRect(w.App, out var r)) return 0;
             shi.rc = r;
             if (!Native.WriteProcessMemory(self, info, &shi, sizeof(ShellHookInfo), out _)) return 0;
-            _dockView.Receive(w.App);
+            dock.View.Receive(w.App);
             if (!_minRectLogged)
             {
                 _minRectLogged = true;
@@ -1088,6 +1107,7 @@ internal sealed partial class App : IDisposable
         Log.Write("Display changed");
         ClosePopups();
         UpdateMonitor();
+        SyncDocks();
         Engine.Reset(); // the capture output may have changed
         _nextEngineRetry = Environment.TickCount64 + 300;
         LoadWallpaper();
@@ -1240,6 +1260,7 @@ internal sealed partial class App : IDisposable
     private void Place(GlassPanel panel, PopupView view, Vector2 size, Vector2 envelope)
     {
         float s = Scale, m = PopupView.Margin;
+        panel.Scale = s;
         view.PlacedSize = size;
         var (ex, ey, _) = Locate(view, envelope);
         var (gx, gy, origin) = Locate(view, size);
@@ -1538,7 +1559,10 @@ internal sealed partial class App : IDisposable
         SaveSettings();
     }
 
-    public static void BounceApp(AppEntry app) => Current._dock.Dirty = true;
+    public static void BounceApp(AppEntry app)
+    {
+        foreach (var d in Current._docks) d.Panel.Dirty = true;
+    }
 
     // ------------------------------------------------------------------ settings
 
@@ -1566,8 +1590,8 @@ internal sealed partial class App : IDisposable
         SystemStatus.SetStartWithWindows(s.StartWithWindows);
         if (s.ReplaceTaskbar) TaskbarControl.Enforce();
         else TaskbarControl.Restore();
-        if (app._hooks is not null) app._hooks.InterceptWinKey = s.WinKeyOpensLauncher && !app._fullscreen;
-        if (s.VisibleInCapture != app.Engine.StreamingMode) app.ApplyCaptureMode();
+        if (app._hooks is not null) app._hooks.InterceptWinKey = s.WinKeyOpensLauncher && !app._hooksOff;
+        if (app._shownAs != (s.GlassShows, s.GlassColor)) app.ApplyCaptureMode();
         app.ApplyGenie();
         app.LayoutDock();
         MarkAllDirty();
@@ -1581,15 +1605,12 @@ internal sealed partial class App : IDisposable
         MarkAllDirty();
     }
 
-    /// <summary>Back to the main monitor when following is switched off.</summary>
+    /// <summary>The setting for where the dock is changed: it moves back to the main monitor, or gets company on the others.</summary>
     public static void DockMonitorChanged()
     {
         var app = Current;
-        if (app._settings.DockMonitor != "follow" && app._monitorHandle != Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY))
-        {
-            app._monitorHandle = 0;
-            app.OnDisplayChanged();
-        }
+        if (app._settings.DockMonitor != "follow") app._docks[0].Monitor = 0;
+        app.OnDisplayChanged();
     }
 
     public static void MarkAllDirty()
@@ -1606,7 +1627,7 @@ internal sealed partial class App : IDisposable
         string? path = null;
         try
         {
-            path = app.Engine.Screenshot();
+            path = app.Engine.Screenshot(app._monitor);
         }
         catch (Exception ex)
         {
@@ -1707,7 +1728,7 @@ internal sealed partial class App : IDisposable
         PhoneShare.StopCurrent();
         StopTools();
         foreach (var p in _panels) p.Hide(false);
-        if (_dropTarget is not null) DropTarget.Unregister(_dock.InputHandle);
+        foreach (var d in _docks) if (d.Drop is not null) DropTarget.Unregister(d.Panel.InputHandle);
         _hooks?.Dispose();
         _tray?.Dispose();
         if (_settings.ReplaceTaskbar) TaskbarControl.Restore();

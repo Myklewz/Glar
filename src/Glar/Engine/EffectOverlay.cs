@@ -7,63 +7,66 @@ using Vortice.Mathematics;
 namespace Glar;
 
 /// <summary>
-/// The click-through overlay effects play on: one monitor at a time, above everything. It
-/// exists only while something plays (and a few seconds after).
+/// The click-through overlays effects play on, one for each monitor something plays on, above
+/// everything. They exist only while something plays (and a few seconds after).
 /// </summary>
 internal sealed partial class GlassEngine
 {
-    private readonly List<Effect> _fxRunning = new();
+    private sealed class Stage
+    {
+        public required Native.RECT Area;
+        public required float Scale;
+        public readonly List<Effect> Running = new();
+        public nint Window;
+        public IDXGISwapChain1? Swap;
+        public IDCompositionTarget? Target;
+        public IDCompositionVisual? Visual;
+        public ID3D11Texture2D? Behind;
+        public ID3D11ShaderResourceView? BehindSrv;
+        public EffectPicture? Frozen;
+        public long IdleSince, RaiseAt;
+        public bool Shown;
+    }
+
+    private readonly List<Stage> _stages = new();
     private EffectRenderer? _fx;
-    private nint _fxWindow;
-    private IDXGISwapChain1? _fxSwap;
-    private IDCompositionTarget? _fxTarget;
-    private IDCompositionVisual? _fxVisual;
-    private ID3D11Texture2D? _fxBehind;
-    private ID3D11ShaderResourceView? _fxBehindSrv;
-    private EffectPicture? _fxFrozen;
-    private Native.RECT _fxArea;
-    private long _fxIdleSince, _fxRaiseAt;
-    private bool _fxShown;
 
     /// <summary>Called when the graphics are rebuilt and every kept picture is gone.</summary>
     public Action? EffectsLost;
 
-    public bool FxBusy => _fxRunning.Count > 0;
+    public bool FxBusy => _stages.Any(s => s.Running.Count > 0);
 
     /// <summary>
     /// Starts an effect on this monitor (screen px). With <paramref name="frozen"/> it works on
-    /// that picture of the whole screen instead of what is live behind it.
+    /// that picture of the whole monitor instead of what is live behind it.
     /// </summary>
     public bool PlayEffect(Effect e, Native.RECT monitor, float scale, byte[]? frozen = null)
     {
         if (!Ready) { e.Dispose(); return false; }
+        var stage = _stages.FirstOrDefault(s => s.Area.Equals(monitor));
+        if (stage is null) _stages.Add(stage = new Stage { Area = monitor, Scale = scale });
         try
         {
-            if (_fxRunning.Count > 0 && !monitor.Equals(_fxArea)) EndEffects();
-            _fxArea = monitor;
-            var r = Fx;
-            r.Width = monitor.Width;
-            r.Height = monitor.Height;
-            r.Scale = scale;
-            r.Warm(e.Shaders);
-            // While screen recording is on there is no live picture of the desktop: a still does.
-            if (StreamingMode && _fxRunning.Count == 0) frozen ??= ScreenGrab.Screen(monitor);
+            stage.Scale = scale;
+            Fx.Warm(e.Shaders);
+            // Where there is no live picture of the desktop, a still does.
+            if (stage.Running.Count == 0 && (StreamingMode || Held || CaptureFor(monitor) is not { HasImage: true })) frozen ??= ScreenGrab.Screen(monitor);
             if (frozen is not null)
             {
-                _fxFrozen?.Dispose();
-                _fxFrozen = r.Upload(frozen, monitor.Width, monitor.Height);
+                stage.Frozen?.Dispose();
+                stage.Frozen = Fx.Upload(frozen, monitor.Width, monitor.Height);
             }
-            _fxRunning.Add(e);
+            stage.Running.Add(e);
             // The first frame goes up at once: what it happens to may be vanishing this very moment.
-            RenderEffects();
+            Render(stage);
             return true;
         }
         catch (Exception ex)
         {
             Log.Write($"Effect {e.GetType().Name} could not start: {ex.Message}");
-            if (!_fxRunning.Remove(e)) e.Dispose();
+            if (!stage.Running.Remove(e)) e.Dispose();
             Finish(e);
-            HideEffects();
+            Hide(stage);
             return false;
         }
     }
@@ -75,7 +78,7 @@ internal sealed partial class GlassEngine
     public EffectPicture? GrabScreen(Native.RECT rect)
     {
         if (!Ready || rect.Width < 8 || rect.Height < 8) return null;
-        var cap = StreamingMode ? null : CaptureFor(rect);
+        var cap = StreamingMode || Held ? null : CaptureFor(rect);
         if (cap is { HasImage: true, Desktop: { } frame })
         {
             var o = cap.Bounds;
@@ -100,40 +103,51 @@ internal sealed partial class GlassEngine
     /// <summary>Advances and draws the effects. True while any runs.</summary>
     public bool EffectStep(float dt)
     {
-        if (_fxRunning.Count == 0)
+        bool busy = false;
+        foreach (var s in _stages.ToArray())
         {
-            if (_fxShown) HideEffects();
-            if (_fxIdleSince != 0 && Environment.TickCount64 - _fxIdleSince > 6000) ReleaseEffectSurface();
-            return false;
-        }
-        try
-        {
-            foreach (var e in _fxRunning) e.Time += dt;
-            for (int i = _fxRunning.Count - 1; i >= 0; i--)
+            if (s.Running.Count == 0)
             {
-                if (_fxRunning[i].Time < _fxRunning[i].Length) continue;
-                var e = _fxRunning[i];
-                _fxRunning.RemoveAt(i);
-                Finish(e);
+                if (s.Shown) Hide(s);
+                if (s.IdleSince == 0) s.IdleSince = Environment.TickCount64;
+                if (Environment.TickCount64 - s.IdleSince > 6000) Drop(s);
+                continue;
             }
-            if (_fxRunning.Count > 0) RenderEffects();
-            else HideEffects();
+            busy = true;
+            try
+            {
+                foreach (var e in s.Running) e.Time += dt;
+                for (int i = s.Running.Count - 1; i >= 0; i--)
+                {
+                    if (i >= s.Running.Count || s.Running[i].Time < s.Running[i].Length) continue;
+                    var e = s.Running[i];
+                    s.Running.RemoveAt(i);
+                    Finish(e);
+                }
+                if (s.Running.Count > 0) Render(s);
+                else Hide(s);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Effects failed: {ex}");
+                End(s);
+            }
         }
-        catch (Exception ex)
-        {
-            Log.Write($"Effects failed: {ex}");
-            EndEffects();
-        }
-        return true;
+        return busy;
     }
 
     /// <summary>Stops everything at once (a game starts, the screen changes).</summary>
     public void EndEffects()
     {
-        var all = _fxRunning.ToArray();
-        _fxRunning.Clear();
+        foreach (var s in _stages.ToArray()) End(s);
+    }
+
+    private void End(Stage s)
+    {
+        var all = s.Running.ToArray();
+        s.Running.Clear();
         foreach (var e in all) Finish(e);
-        HideEffects();
+        Hide(s);
     }
 
     private static void Finish(Effect e)
@@ -143,95 +157,97 @@ internal sealed partial class GlassEngine
         e.Dispose();
     }
 
-    private void RenderEffects()
+    private void Render(Stage s)
     {
-        EnsureEffectSurface();
-        var r = _fx!;
-        r.Behind = _fxFrozen?.Srv ?? LiveBehind();
-        using (var back = _fxSwap!.GetBuffer<ID3D11Texture2D>(0))
+        EnsureSurface(s);
+        var r = Fx;
+        r.Width = s.Area.Width;
+        r.Height = s.Area.Height;
+        r.Scale = s.Scale;
+        r.Behind = s.Frozen?.Srv ?? LiveBehind(s);
+        using (var back = s.Swap!.GetBuffer<ID3D11Texture2D>(0))
         using (var rtv = _device!.CreateRenderTargetView(back))
         {
             r.Begin(rtv);
-            foreach (var e in _fxRunning) e.Draw(r);
+            foreach (var e in s.Running) e.Draw(r);
             r.End();
         }
-        _fxSwap.Present(0, PresentFlags.None);
+        s.Swap.Present(0, PresentFlags.None);
         long now = Environment.TickCount64;
-        if (!_fxShown || now >= _fxRaiseAt)
+        if (!s.Shown || now >= s.RaiseAt)
         {
+            // In streaming mode people watching should see it; otherwise it must stay out of our own capture.
+            if (!s.Shown) Native.SetWindowDisplayAffinity(s.Window, StreamingMode || App._tracing ? Native.WDA_NONE : Native.WDA_EXCLUDEFROMCAPTURE);
             // Above the dock too, which puts itself on top every now and then.
-            _fxRaiseAt = now + 120;
-            _fxShown = true;
-            Native.SetWindowPos(_fxWindow, Native.HWND_TOPMOST, _fxArea.Left, _fxArea.Top, _fxArea.Width, _fxArea.Height, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+            s.RaiseAt = now + 120;
+            s.Shown = true;
+            Native.SetWindowPos(s.Window, Native.HWND_TOPMOST, s.Area.Left, s.Area.Top, s.Area.Width, s.Area.Height, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
         }
     }
 
     /// <summary>The desktop as it is now, without this overlay in it; the wallpaper when that can't be had.</summary>
-    private ID3D11ShaderResourceView? LiveBehind()
+    private ID3D11ShaderResourceView? LiveBehind(Stage s)
     {
-        var cap = StreamingMode ? null : CaptureFor(_fxArea);
-        if (cap is not { HasImage: true, Desktop: { } frame }) { EnsureWallpaper(); return _wallpaperSrv; }
+        var cap = StreamingMode ? null : CaptureFor(s.Area);
+        if (cap is not { HasImage: true, Desktop: { } frame }) return WallFor(s.Area)?.Srv;
         var d = frame.Description;
-        if (_fxBehind is null || _fxBehind.Description.Width != d.Width || _fxBehind.Description.Height != d.Height || _fxBehind.Description.Format != d.Format)
+        if (s.Behind is null || s.Behind.Description.Width != d.Width || s.Behind.Description.Height != d.Height || s.Behind.Description.Format != d.Format)
         {
-            _fxBehindSrv?.Dispose();
-            _fxBehind?.Dispose();
-            _fxBehind = _device!.CreateTexture2D(new Texture2DDescription
+            s.BehindSrv?.Dispose();
+            s.Behind?.Dispose();
+            s.Behind = _device!.CreateTexture2D(new Texture2DDescription
             {
                 Width = d.Width, Height = d.Height, MipLevels = 6, ArraySize = 1, Format = d.Format, SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, MiscFlags = ResourceOptionFlags.GenerateMips,
             });
-            _fxBehindSrv = _device.CreateShaderResourceView(_fxBehind);
+            s.BehindSrv = _device.CreateShaderResourceView(s.Behind);
         }
-        _context!.CopySubresourceRegion(_fxBehind, 0, 0, 0, 0, frame, 0, new Box(0, 0, 0, (int)d.Width, (int)d.Height, 1));
-        _context.GenerateMips(_fxBehindSrv!);
-        return _fxBehindSrv;
+        _context!.CopySubresourceRegion(s.Behind, 0, 0, 0, 0, frame, 0, new Box(0, 0, 0, (int)d.Width, (int)d.Height, 1));
+        _context.GenerateMips(s.BehindSrv!);
+        return s.BehindSrv;
     }
 
-    private void EnsureEffectSurface()
+    private void EnsureSurface(Stage s)
     {
-        _fxIdleSince = 0;
-        if (_fxWindow == 0)
+        s.IdleSince = 0;
+        if (s.Window == 0)
         {
-            _fxWindow = Native.CreateWindowExW(
+            s.Window = Native.CreateWindowExW(
                 Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_NOREDIRECTIONBITMAP | Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT,
                 "Glar.Visual", "Glar Effects", Native.WS_POPUP, 0, 0, 1, 1, 0, 0, Native.GetModuleHandleW(null), 0);
-            if (_fxWindow == 0) throw new InvalidOperationException("Could not create the effects window.");
-            Native.SetLayeredWindowAttributes(_fxWindow, 0, 255, Native.LWA_ALPHA);
+            if (s.Window == 0) throw new InvalidOperationException("Could not create the effects window.");
+            Native.SetLayeredWindowAttributes(s.Window, 0, 255, Native.LWA_ALPHA);
         }
-        int w = _fxArea.Width, h = _fxArea.Height;
-        if (_fxSwap is not null && (_fxSwap.Description1.Width != w || _fxSwap.Description1.Height != h)) ReleaseEffectSurface();
-        if (_fxSwap is not null) return;
-        // In streaming mode people watching should see it; otherwise it must stay out of our own capture.
-        Native.SetWindowDisplayAffinity(_fxWindow, StreamingMode || App._tracing ? 0 : Native.WDA_EXCLUDEFROMCAPTURE);
-        _fxSwap = _factory!.CreateSwapChainForComposition(_device!, new SwapChainDescription1
+        if (s.Swap is not null) return;
+        s.Swap = _factory!.CreateSwapChainForComposition(_device!, new SwapChainDescription1
         {
-            Width = (uint)w, Height = (uint)h, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+            Width = (uint)s.Area.Width, Height = (uint)s.Area.Height, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
             BufferUsage = Usage.RenderTargetOutput, BufferCount = 2, Scaling = Scaling.Stretch, SwapEffect = SwapEffect.FlipSequential,
             AlphaMode = Vortice.DXGI.AlphaMode.Premultiplied,
         });
-        _dcomp!.CreateTargetForHwnd(_fxWindow, true, out _fxTarget).CheckError();
-        _dcomp.CreateVisual(out _fxVisual).CheckError();
-        _fxVisual.SetContent(_fxSwap).CheckError();
-        _fxTarget.SetRoot(_fxVisual).CheckError();
+        _dcomp!.CreateTargetForHwnd(s.Window, true, out s.Target).CheckError();
+        _dcomp.CreateVisual(out s.Visual).CheckError();
+        s.Visual.SetContent(s.Swap).CheckError();
+        s.Target.SetRoot(s.Visual).CheckError();
         _dcomp.Commit();
     }
 
-    private void HideEffects()
+    private void Hide(Stage s)
     {
-        _fxShown = false;
-        _fxFrozen?.Dispose();
-        _fxFrozen = null;
-        _fxIdleSince = Environment.TickCount64;
-        if (_fxWindow == 0) return;
-        Native.ShowWindow(_fxWindow, 0);
+        s.Shown = false;
+        s.Frozen?.Dispose();
+        s.Frozen = null;
+        s.IdleSince = Environment.TickCount64;
+        if (s.Window == 0) return;
+        Native.ShowWindow(s.Window, 0);
+        Native.SetWindowDisplayAffinity(s.Window, Native.WDA_NONE);
         try
         {
-            if (_fxSwap is null || _device is null) return;
-            using var back = _fxSwap.GetBuffer<ID3D11Texture2D>(0);
+            if (s.Swap is null || _device is null) return;
+            using var back = s.Swap.GetBuffer<ID3D11Texture2D>(0);
             using var rtv = _device.CreateRenderTargetView(back);
             _context!.ClearRenderTargetView(rtv, new Color4(0, 0, 0, 0));
-            _fxSwap.Present(0, PresentFlags.None);
+            s.Swap.Present(0, PresentFlags.None);
         }
         catch (Exception ex)
         {
@@ -239,14 +255,16 @@ internal sealed partial class GlassEngine
         }
     }
 
-    private void ReleaseEffectSurface()
+    private void Drop(Stage s)
     {
-        _fxIdleSince = 0;
-        _fxVisual?.Dispose(); _fxVisual = null;
-        _fxTarget?.Dispose(); _fxTarget = null;
-        _fxSwap?.Dispose(); _fxSwap = null;
-        _fxBehindSrv?.Dispose(); _fxBehindSrv = null;
-        _fxBehind?.Dispose(); _fxBehind = null;
+        s.Visual?.Dispose();
+        s.Target?.Dispose();
+        s.Swap?.Dispose();
+        s.BehindSrv?.Dispose();
+        s.Behind?.Dispose();
+        s.Frozen?.Dispose();
+        if (s.Window != 0) Native.DestroyWindow(s.Window);
+        _stages.Remove(s);
     }
 
     /// <summary>Called from Reset: everything on the graphics card goes.</summary>
@@ -254,7 +272,7 @@ internal sealed partial class GlassEngine
     {
         EndEffects();
         EffectsLost?.Invoke();
-        ReleaseEffectSurface();
+        foreach (var s in _stages.ToArray()) Drop(s);
         _fx?.Dispose();
         _fx = null;
     }

@@ -93,35 +93,58 @@ internal sealed partial class GlassEngine : IDisposable
     private bool _paused;
     private bool _compDirty;
 
-    // The wallpaper, which streaming mode bends instead of the live screen.
-    private ID3D11Texture2D? _wallpaper;
-    private ID3D11ShaderResourceView? _wallpaperSrv;
-    private WallpaperImage? _wallpaperImage;
-    private bool _wallpaperChanged;
+    /// <summary>One monitor's wallpaper, bent where the live screen can't be.</summary>
+    private sealed class Wall
+    {
+        public required Native.RECT Monitor;
+        public required WallpaperImage Image;
+        public ID3D11Texture2D? Texture;
+        public ID3D11ShaderResourceView? Srv;
+        public void Release() { Srv?.Dispose(); Srv = null; Texture?.Dispose(); Texture = null; }
+    }
+    private readonly List<Wall> _walls = new();
 
     /// <summary>
     /// Streaming mode: the panels are visible to screen capture (Discord, OBS), so they
-    /// can't bend the live screen (they would see themselves). They bend the wallpaper.
+    /// can't bend the live screen (they would see themselves). They bend the wallpaper,
+    /// or one plain colour (<see cref="Solid"/>).
     /// </summary>
     public bool StreamingMode { get; private set; }
 
-    public DrawContext? Draw { get; private set; }
-    public bool Ready => _device is not null;
-    public bool HasImage => UseWallpaper ? _wallpaperImage is not null : _capture?.HasImage == true;
-
-    /// <summary>What the glass bends: the live screen, or the wallpaper in streaming mode.</summary>
-    private ID3D11Texture2D? Source => UseWallpaper ? EnsureWallpaper() : _capture?.Desktop;
-
-    private long _readyAt;
-    private bool _fallbackLogged;
+    /// <summary>The colour behind the glass, if it isn't a picture.</summary>
+    public Color4? Solid { get; private set; }
 
     /// <summary>
-    /// Bend the wallpaper instead of the screen: in streaming mode, and whenever the screen
-    /// can't be captured (some monitors, often a second screen on another graphics chip,
-    /// refuse it). Without this the dock would draw nothing there and simply vanish.
+    /// The panels stay visible to a screenshot for a moment: until they are hidden from the
+    /// capture again no new screen image is taken, or the glass would show itself.
     /// </summary>
-    private bool UseWallpaper => StreamingMode
-        || (_capture is not null && !_capture.HasImage && Environment.TickCount64 - _readyAt > 1200);
+    public volatile bool Held;
+
+    public DrawContext? Draw { get; private set; }
+    public bool Ready => _device is not null;
+    private long _readyAt;
+    private bool _lateLogged;
+
+    /// <summary>
+    /// What a panel bends, and the part of the desktop it shows: its monitor's live picture,
+    /// or that monitor's wallpaper in streaming mode and wherever the screen can't be captured
+    /// (some monitors, often one on another graphics chip, refuse it). Without the wallpaper
+    /// the dock would draw nothing there and simply vanish.
+    /// </summary>
+    private (ID3D11Texture2D? Picture, RawRect Area) BehindOf(Native.RECT at)
+    {
+        if (!StreamingMode)
+        {
+            var cap = CaptureFor(at);
+            if (cap is { HasImage: true, Desktop: { } live } && live.Description.Format == Format.B8G8R8A8_UNorm) return (live, cap.Bounds);
+            if (Environment.TickCount64 - _readyAt <= 1200) return default;
+        }
+        var m = MonitorAt(at);
+        return (WallFor(at)?.Texture, new RawRect(m.Left, m.Top, m.Right, m.Bottom));
+    }
+
+    private static Native.RECT MonitorAt(Native.RECT r) => Native.GetMonitorInfo(Native.MonitorFromPoint(
+        new Native.POINT((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2), Native.MONITOR_DEFAULTTONEAREST)).rcMonitor;
 
     public void Register(GlassPanel panel) => _panels.Add(panel);
 
@@ -176,12 +199,10 @@ internal sealed partial class GlassEngine : IDisposable
 
         foreach (var p in _panels) p.Dirty = true;
         _readyAt = Environment.TickCount64;
-        if (_genieEnabled)
-        {
-            WatchOtherScreens();
-            WarmGenie();
-        }
-        _fallbackLogged = false;
+        if (_genieEnabled || _watchAll) WatchOtherScreens();
+        if (_genieEnabled) WarmGenie();
+        ApplyPauses();
+        _lateLogged = false;
         Log.Write($"Engine ready: {_device.FeatureLevel}, monitor {_capture.Bounds.Left},{_capture.Bounds.Top} {_capture.Bounds.Right - _capture.Bounds.Left}x{_capture.Bounds.Bottom - _capture.Bounds.Top}");
     }
 
@@ -260,8 +281,7 @@ internal sealed partial class GlassEngine : IDisposable
         ReleaseEffects();
         ReleaseGenie();
         foreach (var p in _panels) ReleasePanel(p);
-        _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
-        _wallpaper?.Dispose(); _wallpaper = null;
+        foreach (var w in _walls) w.Release();
         Draw?.Dispose(); Draw = null;
         _d2d?.Dispose(); _d2d = null;
         _d2dDevice?.Dispose(); _d2dDevice = null;
@@ -274,6 +294,7 @@ internal sealed partial class GlassEngine : IDisposable
         _ps?.Dispose(); _ps = null;
         _vs?.Dispose(); _vs = null;
         _capture?.Dispose(); _capture = null;
+        _resting.Clear();
         _context?.ClearState();
         _context?.Dispose(); _context = null;
         _device?.Dispose(); _device = null;
@@ -282,86 +303,135 @@ internal sealed partial class GlassEngine : IDisposable
 
     public void Dispose() => Reset();
 
-    /// <summary>Stops capturing the screen (for fullscreen games) or starts again.</summary>
+    /// <summary>Stops capturing the screens (for fullscreen games) or starts again.</summary>
     public void SetPaused(bool paused)
     {
         _paused = paused;
-        _capture?.SetPaused(paused || StreamingMode);
-        PauseOtherScreens(paused);
+        ApplyPauses();
     }
 
-    /// <summary>Copies a new screen image if there is one. Returns true when the backdrop changed.</summary>
+    private readonly List<Native.RECT> _quiet = new();
+
+    /// <summary>Monitors a fullscreen game or video fills: those aren't captured, the others go on.</summary>
+    public void SetQuiet(IEnumerable<Native.RECT> monitors)
+    {
+        var now = monitors.ToList();
+        if (now.Count == _quiet.Count && now.All(_quiet.Contains)) return;
+        _quiet.Clear();
+        _quiet.AddRange(now);
+        ApplyPauses();
+    }
+
+    private readonly HashSet<DesktopCapture> _resting = new();
+
+    private void ApplyPauses()
+    {
+        foreach (var c in Captures())
+        {
+            var b = c.Bounds;
+            bool rest = _paused || StreamingMode || _quiet.Contains(new Native.RECT(b.Left, b.Top, b.Right, b.Bottom));
+            if (rest ? _resting.Add(c) : _resting.Remove(c)) c.SetPaused(rest);
+        }
+    }
+
+    private IEnumerable<DesktopCapture> Captures()
+    {
+        if (_capture is not null) yield return _capture;
+        foreach (var c in _otherScreens) yield return c;
+    }
+
+    private bool _watchAll;
+
+    /// <summary>On when there are docks on other monitors too: their pictures are kept fresh as well.</summary>
+    public bool WatchAll
+    {
+        get => _watchAll;
+        set
+        {
+            if (_watchAll == value) return;
+            _watchAll = value;
+            if (!Ready) return;
+            if (value && _otherScreens.Count == 0) { WatchOtherScreens(); ApplyPauses(); }
+            else if (!value && !_genieEnabled) DropOtherScreens();
+        }
+    }
+
+    /// <summary>Copies new screen images if there are any. Returns true when a backdrop changed.</summary>
     public bool PollCapture()
     {
-        if (_paused) return false;
-        if (_otherScreens.Count > 0) PollOtherScreens();
-        if (StreamingMode)
+        if (_paused || StreamingMode || Held) return false;
+        bool changed = false;
+        foreach (var c in Captures())
         {
-            bool changed = _wallpaperChanged;
-            _wallpaperChanged = false;
-            return changed;
+            if (c.Update(0) != CaptureResult.NewImage) continue;
+            // A screen without glass on it is only watched for the pictures of its windows.
+            if (c == _capture || _panels.Any(p => p.IsShown && CaptureFor(p.Bounds) == c)) changed = true;
+            else c.ClearDirty();
         }
-        if (_capture is null) return false;
-        if (_capture.Update(0) == CaptureResult.NewImage) return true;
-        if (UseWallpaper)
+        if (!_lateLogged && Ready && Environment.TickCount64 - _readyAt > 1250)
         {
-            // The screen still can't be captured: show the glass over the wallpaper meanwhile.
-            if (!_fallbackLogged)
-            {
-                _fallbackLogged = true;
-                Log.Write("No screen image from this monitor yet: the glass bends the wallpaper until it comes");
-                foreach (var p in _panels) p.Dirty = true;
-            }
-            bool changed = _wallpaperChanged;
-            _wallpaperChanged = false;
-            return changed;
+            // A screen that still can't be captured: the glass there shows over the wallpaper meanwhile.
+            _lateLogged = true;
+            if (_panels.Any(p => p.IsShown && CaptureFor(p.Bounds) is not { HasImage: true }))
+                Log.Write("No screen image from a monitor yet: the glass there bends the wallpaper until it comes");
+            foreach (var p in _panels) p.Dirty = true;
         }
-        return false;
+        return changed;
     }
+
+    /// <summary>The monitor whose graphics card draws the glass (the one the first dock is on). Takes effect on the next Initialize.</summary>
+    public Native.RECT TargetMonitor { get; set; }
 
     /// <summary>
     /// Did the screen change behind this panel since the last <see cref="ClearCaptureChanges"/>?
     /// The margin covers how far the glass reaches sideways (refraction and frost).
     /// </summary>
-    /// <summary>The monitor the glass captures (the one the dock is on). Takes effect on the next Initialize.</summary>
-    public Native.RECT TargetMonitor { get; set; }
-
     public bool CaptureTouches(GlassPanel p)
     {
-        if (UseWallpaper || _capture is null) return true;
+        if (StreamingMode || CaptureFor(p.Bounds) is not { } cap) return false;
         var b = p.Bounds;
-        var o = _capture.Bounds;
+        var o = cap.Bounds;
         int m = (int)(96 * p.Scale);
-        return _capture.Touches(new RawRect(b.Left - o.Left - m, b.Top - o.Top - m, b.Right - o.Left + m, b.Bottom - o.Top + m));
+        return cap.Touches(new RawRect(b.Left - o.Left - m, b.Top - o.Top - m, b.Right - o.Left + m, b.Bottom - o.Top + m));
     }
 
-    public void ClearCaptureChanges() => _capture?.ClearDirty();
-
-    public void SetStreamingMode(bool on)
+    public void ClearCaptureChanges()
     {
-        if (StreamingMode == on) return;
-        StreamingMode = on;
-        _capture?.SetPaused(_paused || on);
+        foreach (var c in Captures()) c.ClearDirty();
+    }
+
+    /// <summary>What the glass shows: the live screen, or a still (the wallpaper, or one colour).</summary>
+    public void SetBehind(bool streaming, Color4? solid)
+    {
+        StreamingMode = streaming;
+        Solid = streaming ? solid : null;
+        ApplyPauses();
+        foreach (var p in _panels) { p.Dirty = true; p.NextLumaTicks = 0; }
+    }
+
+    /// <summary>Takes a monitor's wallpaper (loaded on another thread, called on the UI thread).</summary>
+    public void SetWallpaper(Native.RECT monitor, WallpaperImage? image)
+    {
+        foreach (var old in _walls.Where(w => w.Monitor.Equals(monitor)).ToList()) { old.Release(); _walls.Remove(old); }
+        if (image is not null) _walls.Add(new Wall { Monitor = monitor, Image = image });
         foreach (var p in _panels) p.Dirty = true;
     }
 
-    /// <summary>Takes a new wallpaper image (from any thread's result, called on the UI thread).</summary>
-    public void SetWallpaper(WallpaperImage? image)
+    /// <summary>Lets go of the wallpapers of monitors that have no dock any more.</summary>
+    public void KeepWallpapers(IReadOnlyCollection<Native.RECT> monitors)
     {
-        _wallpaperImage = image;
-        _wallpaperSrv?.Dispose(); _wallpaperSrv = null;
-        _wallpaper?.Dispose(); _wallpaper = null;
-        _wallpaperChanged = true;
-        if (UseWallpaper) foreach (var p in _panels) p.Dirty = true;
+        foreach (var old in _walls.Where(w => !monitors.Contains(w.Monitor)).ToList()) { old.Release(); _walls.Remove(old); }
     }
 
-    /// <summary>Uploads the wallpaper to the GPU with a full mip chain (for frost).</summary>
-    private ID3D11Texture2D? EnsureWallpaper()
+    /// <summary>The wallpaper of the monitor this is on (any other if that isn't there), on the graphics card with a full mip chain (for frost).</summary>
+    private Wall? WallFor(Native.RECT at)
     {
-        if (_wallpaper is not null || _wallpaperImage is null || _device is null) return _wallpaper;
-        var img = _wallpaperImage;
+        int cx = (at.Left + at.Right) / 2, cy = (at.Top + at.Bottom) / 2;
+        var wall = _walls.FirstOrDefault(w => w.Monitor.Contains(cx, cy)) ?? _walls.FirstOrDefault();
+        if (wall is null || wall.Texture is not null || _device is null) return wall;
+        var img = wall.Image;
         uint mips = (uint)Math.Max(1, (int)Math.Floor(Math.Log2(Math.Max(img.Width, img.Height))) + 1);
-        _wallpaper = _device.CreateTexture2D(new Texture2DDescription
+        wall.Texture = _device.CreateTexture2D(new Texture2DDescription
         {
             Width = (uint)img.Width,
             Height = (uint)img.Height,
@@ -377,12 +447,12 @@ internal sealed partial class GlassEngine : IDisposable
         {
             fixed (byte* data = img.Bgra)
             {
-                _context!.UpdateSubresource(_wallpaper, 0, null, (nint)data, (uint)(img.Width * 4), 0);
+                _context!.UpdateSubresource(wall.Texture, 0, null, (nint)data, (uint)(img.Width * 4), 0);
             }
         }
-        _wallpaperSrv = _device.CreateShaderResourceView(_wallpaper);
-        _context!.GenerateMips(_wallpaperSrv);
-        return _wallpaper;
+        wall.Srv = _device.CreateShaderResourceView(wall.Texture);
+        _context!.GenerateMips(wall.Srv);
+        return wall;
     }
 
     // ------------------------------------------------------------------ per-panel resources
@@ -486,7 +556,7 @@ internal sealed partial class GlassEngine : IDisposable
     /// <summary>Renders a panel and presents it.</summary>
     public void Render(GlassPanel p)
     {
-        if (!Ready || !HasImage || p.Bounds.Width <= 0) return;
+        if (!Ready || p.Bounds.Width <= 0) return;
         EnsurePanelResources(p);
         if (!PrepareBackdrop(p, out var constants)) return;
         DrawPanel(p, constants, p.Rtv!, p.D2DTarget!);
@@ -520,25 +590,21 @@ internal sealed partial class GlassEngine : IDisposable
         }
     }
 
-    /// <summary>For a panel on another monitor than the dock's: that monitor's picture, if there is one to bend.</summary>
-    private DesktopCapture? OtherScreenBehind(GlassPanel p)
-    {
-        if (UseWallpaper || _otherScreens.Count == 0) return null;
-        var cap = CaptureFor(p.Bounds);
-        if (cap is null || cap == _capture || !cap.HasImage) return null;
-        return cap.Desktop?.Description.Format == Format.B8G8R8A8_UNorm ? cap : null;
-    }
-
-    /// <summary>Is the panel on the monitor whose changes redraw the glass by themselves?</summary>
-    public bool BehindIsWatched(GlassPanel p) => _otherScreens.Count == 0 || CaptureFor(p.Bounds) == _capture;
+    /// <summary>Is the panel on a monitor whose changes redraw the glass by themselves?</summary>
+    public bool BehindIsWatched(GlassPanel p) => StreamingMode || CaptureFor(p.Bounds) is not null;
 
     private bool PrepareBackdrop(GlassPanel p, out GlassConstants constants)
     {
         constants = default;
         var look = App.Look;
         var b = p.Bounds;
-        var other = OtherScreenBehind(p);
-        var monitor = (other ?? _capture!).Bounds;
+        var (source, monitor) = BehindOf(b);
+        if (Solid is not null)
+        {
+            var m = MonitorAt(b);
+            monitor = new RawRect(m.Left, m.Top, m.Right, m.Bottom);
+        }
+        else if (source is null) return false;
         int monW = monitor.Right - monitor.Left, monH = monitor.Bottom - monitor.Top;
         float s = p.Scale;
         // Every panel is the same glass as the dock (the glass style picks it for all of them).
@@ -553,13 +619,20 @@ internal sealed partial class GlassEngine : IDisposable
         if (rw <= 0 || rh <= 0) return false;
 
         EnsureBackdrop(p, rw, rh);
-        int sx = rl - monitor.Left, sy = rt - monitor.Top;
-        var source = other?.Desktop ?? Source;
-        if (source is null) return false;
-        var sd = source.Description;
-        int cw = Math.Min(rw, (int)sd.Width - sx), ch = Math.Min(rh, (int)sd.Height - sy);
-        if (cw <= 0 || ch <= 0) return false;
-        _context!.CopySubresourceRegion(p.Backdrop!, 0, 0, 0, 0, source, 0, new Box(sx, sy, 0, sx + cw, sy + ch, 1));
+        if (Solid is { } colour)
+        {
+            using var fill = _device!.CreateRenderTargetView(p.Backdrop!, new RenderTargetViewDescription(p.Backdrop!, RenderTargetViewDimension.Texture2D));
+            _context!.ClearRenderTargetView(fill, colour);
+        }
+        else
+        {
+            var sd = source!.Description;
+            // A wallpaper of another size than this monitor stands in for its own: any part of it does.
+            int sx = Math.Clamp(rl - monitor.Left, 0, Math.Max(0, (int)sd.Width - rw)), sy = Math.Clamp(rt - monitor.Top, 0, Math.Max(0, (int)sd.Height - rh));
+            int cw = Math.Min(rw, (int)sd.Width - sx), ch = Math.Min(rh, (int)sd.Height - sy);
+            if (cw <= 0 || ch <= 0) return false;
+            _context!.CopySubresourceRegion(p.Backdrop!, 0, 0, 0, 0, source, 0, new Box(sx, sy, 0, sx + cw, sy + ch, 1));
+        }
         _context.GenerateMips(p.BackdropSrv!);
 
         if (Environment.TickCount64 >= p.NextLumaTicks)
@@ -799,37 +872,49 @@ internal sealed partial class GlassEngine : IDisposable
     /// capture on purpose. This draws every visible panel again offscreen, lays
     /// them over the captured monitor image and saves a PNG.
     /// </summary>
-    public string? Screenshot()
+    public string? Screenshot(Native.RECT monitor)
     {
-        if (Compose(out int monW, out int monH) is not { } rgba) return null;
+        if (Compose(monitor) is not { } rgba) return null;
         string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Glar");
         Directory.CreateDirectory(folder);
         string file = Path.Combine(folder, $"Glar_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png");
-        Png.Write(file, monW, monH, rgba);
+        Png.Write(file, monitor.Width, monitor.Height, rgba);
         Log.Write($"Screenshot saved: {file}");
         return file;
     }
 
-    /// <summary>The whole screen as it looks, dock included, as BGRA.</summary>
-    public byte[]? ScreenPixels()
+    /// <summary>A whole monitor as it looks, dock included, as BGRA.</summary>
+    public byte[]? ScreenPixels(Native.RECT monitor)
     {
-        if (StreamingMode) return ScreenGrab.Screen(new Native.RECT(_capture!.Bounds.Left, _capture.Bounds.Top, _capture.Bounds.Right, _capture.Bounds.Bottom));
-        if (Compose(out _, out _) is not { } px) return null;
-        for (int i = 0; i < px.Length; i += 4) (px[i], px[i + 2]) = (px[i + 2], px[i]);
+        if (StreamingMode) return ScreenGrab.Screen(monitor);
+        if (Compose(monitor) is not { } px) return null;
+        SwapRedBlue(px);
         return px;
     }
 
-    private byte[]? Compose(out int monW, out int monH)
+    private static void SwapRedBlue(byte[] px)
     {
-        monW = monH = 0;
-        if (!Ready || !HasImage || Source is null) return null;
-        var monitor = _capture!.Bounds;
-        (monW, monH) = (monitor.Right - monitor.Left, monitor.Bottom - monitor.Top);
+        for (int i = 0; i < px.Length; i += 4) (px[i], px[i + 2]) = (px[i + 2], px[i]);
+    }
+
+    private byte[]? Compose(Native.RECT at)
+    {
+        if (!Ready) return null;
+        int monW = at.Width, monH = at.Height;
+        var monitor = new RawRect(at.Left, at.Top, at.Right, at.Bottom);
+        if (StreamingMode || CaptureFor(at) is not { HasImage: true, Desktop: { } source } || source.Description.Format != Format.B8G8R8A8_UNorm)
+        {
+            // Streaming mode: the panels are in an ordinary picture of the screen already.
+            if (ScreenGrab.Screen(at) is not { } still) return null;
+            SwapRedBlue(still);
+            if (StreamingMode) return still;
+            foreach (var p in PanelsOn(at)) CompositePanel(p, still, monitor, monW, monH);
+            return still;
+        }
 
         byte[] rgba = new byte[monW * monH * 4];
         using (var deskStaging = CreateStaging((uint)monW, (uint)monH))
         {
-            var source = Source!;
             var sd = source.Description;
             _context!.CopySubresourceRegion(deskStaging, 0, 0, 0, 0, source, 0,
                 new Box(0, 0, 0, Math.Min(monW, (int)sd.Width), Math.Min(monH, (int)sd.Height), 1));
@@ -849,12 +934,12 @@ internal sealed partial class GlassEngine : IDisposable
             _context.Unmap(deskStaging, 0);
         }
 
-        foreach (var p in _panels.Where(p => p.IsShown && p.Opacity.Value > 0.01f).OrderBy(p => p.Name == "Dock" ? 0 : 1))
-        {
-            CompositePanel(p, rgba, monitor, monW, monH);
-        }
+        foreach (var p in PanelsOn(at)) CompositePanel(p, rgba, monitor, monW, monH);
         return rgba;
     }
+
+    private IEnumerable<GlassPanel> PanelsOn(Native.RECT at) => _panels.Where(p => p.IsShown && p.Opacity.Value > 0.01f
+        && p.Bounds.Left < at.Right && p.Bounds.Right > at.Left && p.Bounds.Top < at.Bottom && p.Bounds.Bottom > at.Top).OrderBy(p => p.Name == "Dock" ? 0 : 1);
 
     private void CompositePanel(GlassPanel p, byte[] rgba, RawRect monitor, int monW, int monH)
     {

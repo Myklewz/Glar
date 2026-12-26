@@ -14,6 +14,9 @@ internal sealed partial class App
         ("dust", "\uE9CA"), ("lockdown", "\uE72E"), ("shutdown", "\uE7E8"),
     ];
 
+    /// <summary>The ones that are on until somebody chooses: the others happen too often for everyone to like them.</summary>
+    public static readonly string[] EffectsAtFirst = ["hole", "shutdown"];
+
     public static bool EffectOn(string key) =>
         Settings.Effects && !Settings.EffectsOff.Contains(key) && !BossActive && !Current._fullscreen && Current.Engine.Ready;
 
@@ -28,10 +31,10 @@ internal sealed partial class App
     /// <summary>The dock's glass in screen px, or nothing where it isn't showing.</summary>
     private RectF DockOn(Native.RECT monitor)
     {
-        if (!_dock.Wanted || !monitor.Equals(_monitor)) return default;
-        var g = _dock.Glass;
-        float s = Scale;
-        return new RectF(_dock.Bounds.Left + g.X * s, _dock.Bounds.Top + g.Y * s, g.W * s, g.H * s);
+        if (_docks.FirstOrDefault(d => d.Panel.Wanted && d.Rect.Equals(monitor)) is not { } d) return default;
+        var g = d.Panel.Glass;
+        float s = d.Scale;
+        return new RectF(d.Panel.Bounds.Left + g.X * s, d.Panel.Bounds.Top + g.Y * s, g.W * s, g.H * s);
     }
 
     private static RectF Local(RectF r, Native.RECT monitor) => r.W <= 0 ? new RectF(-10, 1e6f, 0, 0) : r.Offset(-monitor.Left, -monitor.Top);
@@ -121,7 +124,7 @@ internal sealed partial class App
         if (!EffectOn("shatter")) return;
         nint hwnd = Native.GetAncestor(Native.WindowFromPoint(new Native.POINT(x, y)), Native.GA_ROOT);
         if (hwnd == 0 || !FrameOf(hwnd, out var r)) return;
-        float s = Scale;
+        float s = ScaleOf(MonitorRect(r));
         bool corner = x > r.Right - 58 * s && y < r.Top + 44 * s && y >= r.Top;
         if (!corner && y > r.Top + 60 * s) return;
         bool button = Native.SendMessageTimeoutW(hwnd, Native.WM_NCHITTEST, 0, Native.MakeLParam(x, y), Native.SMTO_ABORTIFHUNG, 40, out nint hit) != 0 && (int)hit == 20 /* HTCLOSE */;
@@ -137,6 +140,7 @@ internal sealed partial class App
         if (w is null || IsMini(w) || Native.IsIconic(hwnd) || !FrameOf(hwnd, out var r)) return;
         foreach (var old in _closing.Where(c => c.Hwnd == hwnd).ToList()) { old.Drop(); _closing.Remove(old); }
         var monitor = MonitorRect(r);
+        float s = ScaleOf(monitor);
         var seen = new Native.RECT(Math.Max(r.Left, monitor.Left), Math.Max(r.Top, monitor.Top), Math.Min(r.Right, monitor.Right), Math.Min(r.Bottom, monitor.Bottom));
         if (seen.Width < 60 || seen.Height < 40) return;
         EffectPicture? pic = null;
@@ -144,18 +148,18 @@ internal sealed partial class App
         if (Native.GetForegroundWindow() != hwnd && ScreenGrab.Window(hwnd, seen) is { } own) pic = Engine.Fx.Upload(own, seen.Width, seen.Height, seen);
         pic ??= Engine.GrabScreen(seen);
         if (pic is null) return;
-        var closed = new ClosedWindow { App = w.App, Monitor = monitor, Scale = Scale, At = Environment.TickCount64 };
+        var closed = new ClosedWindow { App = w.App, Monitor = monitor, Scale = s, At = Environment.TickCount64 };
         closed.Placement.length = (uint)Marshal.SizeOf<Native.WINDOWPLACEMENT>();
         Native.GetWindowPlacement(hwnd, ref closed.Placement);
         uint pid = w.ProcessId;
         Task.Run(() => { try { closed.Remember(hwnd, pid); } catch (Exception ex) { Log.Write($"Closing {w.App.Name}: {ex.Message}"); } });
-        var hit = (at ?? new Vector2(seen.Right - 24 * Scale, seen.Top + 16 * Scale)) - new Vector2(seen.Left, seen.Top);
+        var hit = (at ?? new Vector2(seen.Right - 24 * s, seen.Top + 16 * s)) - new Vector2(seen.Left, seen.Top);
         long now = Environment.TickCount64;
         var c = new Closing { Hwnd = hwnd, Picture = pic, Rect = seen, Monitor = monitor, Hit = hit, Closed = closed, Until = now + 20000, CoverUntil = now + (byUser ? 5000 : 260) };
         SetTransitions(hwnd, false);
         c.Cover = new Cover(pic, Local(seen, monitor));
         _closing.Add(c);
-        Engine.PlayEffect(c.Cover, monitor, Scale);
+        Engine.PlayEffect(c.Cover, monitor, s);
         Engine.Commit();
     }
 
@@ -188,7 +192,7 @@ internal sealed partial class App
     {
         if (!EffectOn("shatter")) { c.Drop(); return; }
         var at = Local(c.Rect, c.Monitor);
-        var flight = ShatterFlight.Make(new(at.X, at.Y), new(at.W, at.H), c.Hit, Local(DockOn(c.Monitor), c.Monitor), c.Monitor.Height, Scale, Environment.TickCount);
+        var flight = ShatterFlight.Make(new(at.X, at.Y), new(at.W, at.H), c.Hit, Local(DockOn(c.Monitor), c.Monitor), c.Monitor.Height, c.Closed.Scale, Environment.TickCount);
         foreach (var older in _closed) older.Forget();
         c.Closed.Flight = flight;
         c.Closed.Picture = c.Picture;
@@ -198,7 +202,7 @@ internal sealed partial class App
         var closed = c.Closed;
         c.Used = true;
         // The picture belongs to the undo from here on; it is let go after a while.
-        Engine.PlayEffect(new Shatter(flight, c.Picture) { KeepPicture = true }, c.Monitor, Scale);
+        Engine.PlayEffect(new Shatter(flight, c.Picture) { KeepPicture = true }, c.Monitor, c.Closed.Scale);
         c.Drop();
         WaitFor(() =>
         {
@@ -262,12 +266,13 @@ internal sealed partial class App
             {
                 Native.GetWindowRect(h, out var r);
                 var m = MonitorRect(r);
-                return (m, DockOn(m), Scale);
+                return (m, DockOn(m), ScaleOf(m));
             },
             Hit = (at, hard, normal) =>
             {
                 var m = MonitorRect(new Native.RECT((int)at.X, (int)at.Y, (int)at.X + 1, (int)at.Y + 1));
-                Engine.PlayEffect(new Impact(at - new Vector2(m.Left, m.Top), normal, hard / (4500 * Scale)), m, Scale);
+                float s = ScaleOf(m);
+                Engine.PlayEffect(new Impact(at - new Vector2(m.Left, m.Top), normal, hard / (4500 * s)), m, s);
             },
             Smash = (h, at) =>
             {
@@ -344,7 +349,7 @@ internal sealed partial class App
             var from = new Vector2(Math.Clamp(pt.X - monitor.Left, at.X, at.Right), Math.Clamp(pt.Y - monitor.Top, at.Y, at.Bottom));
             var fx = new Petrify(pic, at, from) { Ground = monitor.Height, Floor = Local(DockOn(monitor), monitor) };
             _stone = new StoneWindow { Hwnd = w.Handle, Pid = w.ProcessId, Effect = fx, Rect = r, Monitor = monitor, Picture = pic };
-            Engine.PlayEffect(fx, monitor, Scale);
+            Engine.PlayEffect(fx, monitor, ScaleOf(monitor));
             Log.Write($"{w.App.Name} doesn't answer: stone");
             return true;
         }
@@ -370,7 +375,7 @@ internal sealed partial class App
             : ScreenGrab.Window(w0.Handle, r) is { } own ? app.Engine.Fx.Upload(own, r.Width, r.Height, r) : app.Engine.GrabScreen(r);
         if (pic is null) { Kill(); return; }
         SetTransitions(w0.Handle, false);
-        app.Engine.PlayEffect(new Crush(pic, Local(r, monitor), stone), monitor, app.Scale);
+        app.Engine.PlayEffect(new Crush(pic, Local(r, monitor), stone), monitor, ScaleOf(monitor));
         // Its picture is over it now, so the window can go while the picture shakes.
         long at = Environment.TickCount64 + 200;
         app.WaitFor(() => { if (Environment.TickCount64 < at) return false; Kill(); return true; }, 5000);
@@ -541,25 +546,33 @@ internal sealed partial class App
                 default: SystemStatus.ShutDown(); break;
             }
         }
-        if (!EffectOn(how == Power.Lock ? "lockdown" : "shutdown") || !app.PlayWholeScreen(how == Power.Lock ? new Lockdown() : new Drain { Hold = true })) { Do(); return; }
+        if (!EffectOn(how == Power.Lock ? "lockdown" : "shutdown") || !app.PlayWholeScreen(() => how == Power.Lock ? new Lockdown() : new Drain { Hold = true })) { Do(); return; }
         long at = Environment.TickCount64 + (long)((how == Power.Lock ? Lockdown.Slam + 1.25f : 3.3f) * 1000);
         app.WaitFor(() => { if (Environment.TickCount64 < at) return false; Do(); return true; }, 8000);
     }
 
-    /// <summary>Plays something that needs the screen exactly as it looks, dock included.</summary>
-    private bool PlayWholeScreen(Effect e)
+    /// <summary>Plays something on every monitor that needs them exactly as they look, docks included.</summary>
+    private bool PlayWholeScreen(Func<Effect> make)
     {
-        byte[]? px = null;
-        try { px = Engine.ScreenPixels(); } catch (Exception ex) { Log.Write($"Screen picture: {ex.Message}"); }
-        if (px is null) { e.Dispose(); return false; }
-        return Engine.PlayEffect(e, _monitor, Scale, px);
+        // All the pictures first: the first overlay going up must not be in the next one.
+        var screens = new List<(Native.RECT Rect, byte[] Pixels)>();
+        foreach (nint m in Monitors())
+        {
+            var rect = Native.GetMonitorInfo(m).rcMonitor;
+            try { if (Engine.ScreenPixels(rect) is { } px) screens.Add((rect, px)); }
+            catch (Exception ex) { Log.Write($"Screen picture: {ex.Message}"); }
+        }
+        bool any = false;
+        foreach (var (rect, px) in screens) any |= Engine.PlayEffect(make(), rect, ScaleOf(rect), px);
+        if (screens.Count > 1) Log.Write($"Playing on {screens.Count} monitors");
+        return any;
     }
 
     /// <summary>For what bends the dock too, which the live picture of the desktop leaves out.</summary>
     private void PlayOverDock(Effect e)
     {
         byte[]? px = null;
-        try { px = Engine.ScreenPixels(); } catch (Exception ex) { Log.Write($"Screen picture: {ex.Message}"); }
+        try { px = Engine.ScreenPixels(_monitor); } catch (Exception ex) { Log.Write($"Screen picture: {ex.Message}"); }
         Engine.PlayEffect(e, _monitor, Scale, px);
     }
 
@@ -592,8 +605,8 @@ internal sealed partial class App
             case "dust" when icon is not null && app._dockView.IconScreenRect(pinned!, out var r2):
                 app.Engine.PlayEffect(new Dust(app.Engine.Fx.Upload(icon.Pixels, icon.Width, icon.Height), Local(r2, m)), m, s);
                 break;
-            case "lockdown": app.PlayWholeScreen(new Lockdown()); break;
-            case "shutdown": app.PlayWholeScreen(new Drain()); break;
+            case "lockdown": app.PlayWholeScreen(() => new Lockdown()); break;
+            case "shutdown": app.PlayWholeScreen(() => new Drain()); break;
             default: return false;
         }
         return true;

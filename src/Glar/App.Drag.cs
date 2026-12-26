@@ -20,7 +20,7 @@ internal sealed partial class App
         // In the sizes the launcher shows them, which are loaded already.
         IconImage? Loaded(int dip) => Icons.Get(app.IconSource, (int)(MathF.Ceiling(dip * a.Scale / 16f) * 16));
         a._appDrag = new DropPayload([], [], app);
-        a._ghost = new DragGhost(Loaded(48) ?? Loaded(32), size, a._settings.VisibleInCapture);
+        a._ghost = new DragGhost(Loaded(48) ?? Loaded(32), size, GlassPanel.SeenByCapture);
         MoveAppDrag();
     }
 

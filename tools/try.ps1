@@ -1,5 +1,5 @@
 # Runs Glar on this desktop, uses it, takes screenshots and collects its log.
-param([string]$Exe, [ValidateSet("windows", "files", "drag", "apps")][string]$Part = "windows")
+param([string]$Exe, [ValidateSet("windows", "files", "drag", "apps", "look", "monitors")][string]$Part = "windows")
 $ErrorActionPreference = "Continue"
 $out = New-Item -ItemType Directory -Force try-out
 $script:failed = @()
@@ -52,7 +52,28 @@ function Item($name) {
 }
 
 "screen $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds), shell window $([W]::GetShellWindow()), explorer $((Get-Process explorer -ErrorAction SilentlyContinue).Count)"
-'{ "VisibleInCapture": true, "WelcomeShown": true, "RunAsAdmin": true, "AutoHide": "never", "PinsInitialized": true, "Pinned": [] }' | Set-Content "$dir\settings.json"
+$start = '{ "GlassShows": "wallpaper", "EffectsVersion": 2, "WelcomeShown": true, "RunAsAdmin": true, "AutoHide": "never", "PinsInitialized": true, "Pinned": [] }'
+if ($Part -eq "look") { $start = $start -replace '"GlassShows": "wallpaper", "EffectsVersion": 2', '"VisibleInCapture": true' } # as 1.2 left it
+if ($Part -eq "monitors") { $start = $start -replace '"Pinned"', '"DockMonitor": "all", "Pinned"' }
+$start | Set-Content "$dir\settings.json"
+function Setting($name, $value) { # changes one while Glar runs, as Settings would
+  $s = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json; $s | Add-Member -Force $name $value; $s | ConvertTo-Json -Depth 8 | Set-Content "$dir\settings.json"; Start-Sleep 4
+}
+function Logged($pattern) { [bool](Select-String -Path "$dir\log.txt" -Pattern $pattern -Quiet) }
+function Pixel($name, $x, $y) { $b = New-Object System.Drawing.Bitmap "$out\$name.png"; $c = $b.GetPixel($x, $y); $b.Dispose(); $c }
+
+if ($Part -eq "monitors") { # A second screen that isn't there: a driver made for this, only ever on this throwaway machine.
+  $zip = "$env:TEMP\idd.zip"; Invoke-WebRequest "https://www.amyuni.com/downloads/usbmmidd_v2.zip" -OutFile $zip -UseBasicParsing
+  if ((Get-FileHash $zip).Hash -ne "629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51") { "FAIL  the driver is another one than expected"; exit 1 }
+  Expand-Archive $zip "$env:TEMP\idd" -Force; $idd = "$env:TEMP\idd\usbmmidd_v2"
+  $cert = (Get-AuthenticodeSignature "$idd\usbmmidd.cat").SignerCertificate
+  $store = New-Object Security.Cryptography.X509Certificates.X509Store "TrustedPublisher", "LocalMachine"; $store.Open("ReadWrite"); $store.Add($cert); $store.Close()
+  Push-Location $idd; & .\deviceinstaller64.exe install usbmmidd.inf usbmmidd | Out-Host; Start-Sleep 3; & .\deviceinstaller64.exe enableidd 1 | Out-Host; Pop-Location
+  Start-Sleep 4; DisplaySwitch.exe /extend; Start-Sleep 5
+}
+function Screens { $code = 'Add-Type -A System.Windows.Forms; [Windows.Forms.Screen]::AllScreens | ForEach-Object { $b = $_.Bounds; "$($b.X),$($b.Y),$($b.Width),$($b.Height)" }'
+  @(powershell -NoProfile -Command $code) } # a fresh process: an old one remembers the old screens
+"screens: $((Screens) -join ' | ')"
 if ($Part -eq "windows") { # The effects first, drawn to pictures.
 $fx = Start-Process (Resolve-Path $Exe) -ArgumentList "--effects", "$($out.FullName)\effects" -PassThru -Wait
 Get-Content "$out\effects\effects.txt"
@@ -194,8 +215,8 @@ foreach ($who in "admin", "ordinary", "program", "deleting") {
   $w = [W]::FindWindowW($null, "Drag $who"); if ($w.ToInt64()) { [W]::PostMessageW($w, 16, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2
 }
 
-# The same with the live picture of the desktop, as it is without screen recording
-(Get-Content "$dir\settings.json" -Raw) -replace '"VisibleInCapture":\s*true', '"VisibleInCapture": false' | Set-Content "$dir\settings.json"; Start-Sleep 4
+# The same with the live picture of the desktop, as it is by default
+Setting "GlassShows" "screen"
 $cm = Start-Process charmap -PassThru; Start-Sleep 3; $cm.Refresh(); $h3 = $cm.MainWindowHandle
 [W]::SetForegroundWindow($h3) | Out-Null; Start-Sleep 1; $a = Rect $h3
 [W]::Click($a.Rt - 30, $a.T + 14); Burst "c-shatter" 5 90; Start-Sleep 2
@@ -256,6 +277,93 @@ Play "crush"; Start-Sleep 5; Shot "f-steam-gone"
 Get-Process vapor*, quest -ErrorAction SilentlyContinue | Format-Table Name, Id | Out-String
 Check "force quit ends the whole app, for good" ($null -eq (Get-Process vapor* -ErrorAction SilentlyContinue))
 Check "the game it started keeps running" ($null -ne (Get-Process quest -ErrorAction SilentlyContinue))
+}
+
+if ($Part -eq "look") {
+$s = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json
+"shows $($s.GlassShows), old $($s.VisibleInCapture), effects off: $($s.EffectsOff -join ' ')"
+Check "an old setting carries over" (($s.GlassShows -eq "wallpaper") -and ($null -eq $s.VisibleInCapture))
+Check "all effects are off but two" ((@($s.EffectsOff).Count -eq 10) -and ($s.EffectsOff -notcontains "hole") -and ($s.EffectsOff -notcontains "shutdown"))
+$np.Refresh(); $h = $np.MainWindowHandle
+function MinimiseIn($mode) {
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; $i = Item "Character Map"
+  [W]::Click($i.X, $i.Y); Burst "g-min-$mode" 5 40; Start-Sleep 1; Check "$mode`: it minimises" ([W]::IsIconic($h))
+  [W]::Click($i.X, $i.Y); Start-Sleep 3; Check "$mode`: it comes back" (-not [W]::IsIconic($h))
+}
+MinimiseIn "wallpaper"
+$i = Item "^Launcher"
+Setting "GlassColor" "#1F6FEB"; Setting "GlassShows" "color"; [W]::SetCursorPos(5, 300) | Out-Null; Start-Sleep 1; Shot "g-colour"
+$c = Pixel "g-colour" ($i.X - 24) $i.Y; "beside the launcher icon: $c"; Check "the glass has the colour" (($c.B -gt $c.R + 60) -and ($c.B -gt 120))
+MinimiseIn "color"
+Play "settings"; Start-Sleep 2; Shot "g-settings-colour"; [W]::Click(5, 300); Start-Sleep 1
+Setting "GlassColor" "#F2F2F4"; Shot "g-colour-light"
+Setting "GlassShows" "screen"; Shot "g-live"
+$c = Pixel "g-live" ($i.X - 24) $i.Y; "hidden: $c"
+MinimiseIn "screen"
+Play "settings"; Start-Sleep 2
+[W]::Keys(0x2C); Start-Sleep -Milliseconds 300; Shot "g-printscreen"
+$bmp = [System.Windows.Forms.Clipboard]::GetImage(); if ($bmp) { $bmp.Save("$out\g-clipboard.png") }
+Check "the screenshot key is noticed" (Logged "Screenshot: visible")
+$a = New-Object System.Drawing.Bitmap "$out\g-live.png"; $b = New-Object System.Drawing.Bitmap "$out\g-printscreen.png"; $d = 0
+for ($x = 0; $x -lt $a.Width; $x += 4) { $p1 = $a.GetPixel($x, $i.Y); $p2 = $b.GetPixel($x, $i.Y); if ([Math]::Abs($p1.R - $p2.R) + [Math]::Abs($p1.G - $p2.G) + [Math]::Abs($p1.B - $p2.B) -gt 24) { $d++ } }
+$a.Dispose(); $b.Dispose(); "differs in $d places"; Check "and the dock is in the screenshot" ($d -gt 10)
+[W]::Click(5, 300); Start-Sleep 5; Shot "g-after"
+$b = New-Object System.Drawing.Bitmap "$out\g-after.png"; $a = New-Object System.Drawing.Bitmap "$out\g-live.png"; $d = 0
+for ($x = 0; $x -lt $a.Width; $x += 4) { $p1 = $a.GetPixel($x, $i.Y); $p2 = $b.GetPixel($x, $i.Y); if ([Math]::Abs($p1.R - $p2.R) + [Math]::Abs($p1.G - $p2.G) + [Math]::Abs($p1.B - $p2.B) -gt 24) { $d++ } }
+$a.Dispose(); $b.Dispose(); Check "hidden again afterwards" ($d -lt 10)
+Setting "GlassShows" "wallpaper"; Play "panel"; Start-Sleep 2; Shot "g-effects"; [W]::Click(5, 300); Start-Sleep 1
+Play "settings"; Start-Sleep 2; Shot "g-settings"
+}
+
+if ($Part -eq "monitors") {
+function Wide($name) { # every screen in one picture
+  $r = Screens | ForEach-Object { $n = $_ -split ","; New-Object System.Drawing.Rectangle ([int]$n[0]), ([int]$n[1]), ([int]$n[2]), ([int]$n[3]) }
+  $u = $r[0]; foreach ($x in $r) { $u = [System.Drawing.Rectangle]::Union($u, $x) }
+  $bmp = New-Object System.Drawing.Bitmap $u.Width, $u.Height; $g = [System.Drawing.Graphics]::FromImage($bmp)
+  try { $g.CopyFromScreen($u.Location, [System.Drawing.Point]::Empty, $u.Size) } catch { "shot: $_" }
+  $bmp.Save("$out\$name.png"); $g.Dispose(); $bmp.Dispose()
+}
+$list = Screens; Check "there are two screens" ($list.Count -eq 2)
+if ($list.Count -eq 2) {
+$n = ($list | Where-Object { -not $_.StartsWith("0,0,") }) -split "," | ForEach-Object { [int]$_ }; $x2 = $n[0]; $y2 = $n[1]; $w2 = $n[2]; $h2 = $n[3]
+Wide "m-start"
+Check "a dock on each" ((Logged "Docks on .+, .+ at") -and ($null -ne (Item "^On2 Launcher")))
+# A window on the second screen, minimised and restored from the dock there
+$np.Refresh(); $h = $np.MainWindowHandle
+Add-Type 'using System; using System.Runtime.InteropServices; public static class M { [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r); }'
+$r = Rect $h; [M]::MoveWindow($h, $x2 + 120, $y2 + 60, $r.Rt - $r.L, $r.B - $r.T, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; Wide "m-moved"
+$i = Item "^On2 .*Character Map"
+[W]::Click($i.X, $i.Y); Start-Sleep -Milliseconds 120; Wide "m-minimising"; Start-Sleep 2; Check "the second dock minimises" ([W]::IsIconic($h))
+[W]::Click($i.X, $i.Y); Start-Sleep 3; Check "and restores" (-not [W]::IsIconic($h)); Wide "m-restored"
+# Panels open where they are asked for
+$i = Item "^On2 Launcher"; [W]::Click($i.X, $i.Y); Start-Sleep 2; Wide "m-launcher"; [W]::Click($x2 + 5, $y2 + 200); Start-Sleep 1
+# Closing a window there, and shutting down
+[W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; $a = Rect $h; [W]::Click($a.Rt - 30, $a.T + 14); Start-Sleep -Milliseconds 100; Wide "m-shatter"; Start-Sleep 3
+Play "shutdown"; for ($k = 1; $k -le 4; $k++) { Start-Sleep -Milliseconds 500; Wide "m-shutdown-$k" }; Start-Sleep 5
+Check "the end plays on both" (Logged "Playing on 2 monitors")
+Play "lockdown"; Start-Sleep -Milliseconds 1200; Wide "m-lockdown"; Start-Sleep 5
+# Something fullscreen on the second screen only
+@"
+Add-Type -A System.Windows.Forms, System.Drawing
+`$f = New-Object Windows.Forms.Form; `$f.Text = "Full"; `$f.FormBorderStyle = "None"; `$f.StartPosition = "Manual"; `$f.BackColor = "DarkGreen"
+`$f.Bounds = New-Object Drawing.Rectangle $x2, $y2, $w2, $h2; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)
+"@ | Set-Content full.ps1
+$full = Start-Process powershell -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "full.ps1"; Start-Sleep 7; Wide "m-fullscreen"
+Check "the dock there steps aside" (Logged "Fullscreen app on the monitor at $x2,$y2")
+Check "the other one stays" (-not (Logged "Fullscreen app on the monitor at 0,0"))
+Stop-Process -Id $full.Id -Force; Start-Sleep 4; Wide "m-fullscreen-over"; Check "and comes back" (Logged "Fullscreen app gone on the monitor at $x2,$y2")
+# Live glass, following the mouse
+$np = Start-Process charmap -PassThru; Start-Sleep 2; Setting "GlassShows" "screen"; Setting "DockMonitor" "follow"; Start-Sleep 2
+[W]::SetCursorPos($x2 + 300, $y2 + $h2 - 1) | Out-Null; for ($k = 0; $k -lt 15; $k++) { [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); [W]::SetCursorPos($x2 + 300, $y2 + $h2 - 1) | Out-Null; Start-Sleep -Milliseconds 100 }
+Start-Sleep 2; Check "one dock follows the mouse" (Logged "Dock moved to the monitor at $x2,$y2")
+[W]::Keys(0x2C); Start-Sleep -Milliseconds 300; Wide "m-follow"; Start-Sleep 3
+# The second screen is unplugged and plugged in again
+Setting "DockMonitor" "all"; Setting "GlassShows" "wallpaper"
+Push-Location $idd; & .\deviceinstaller64.exe enableidd 0 | Out-Host; Pop-Location; Start-Sleep 7
+"screens: $((Screens) -join ' | ')"; Wide "m-unplugged"; Check "one dock is left" ($null -eq (Item "^On2 "))
+Push-Location $idd; & .\deviceinstaller64.exe enableidd 1 | Out-Host; Pop-Location; Start-Sleep 9
+"screens: $((Screens) -join ' | ')"; Wide "m-replugged"; Check "and it is back with the screen" ($null -ne (Item "^On2 Launcher"))
+}
 }
 
 Check "no effect failed" (-not (Select-String -Path "$dir\log.txt" -Pattern "Effects failed|could not start|Effects:|Screen picture" -Quiet))

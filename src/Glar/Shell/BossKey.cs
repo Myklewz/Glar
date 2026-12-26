@@ -102,6 +102,7 @@ internal sealed class BossKey
             }
         }
         if (_sheets.Count > 0) _sheets[0].Activate();
+        App.RaiseDocks();
     }
 
     private void CloseSheets()
@@ -121,6 +122,7 @@ internal sealed class BossKey
         Native.SetWindowPos(dock.InputHandle, Native.HWND_TOPMOST, 0, 0, 0, 0, keep);
         Native.SetWindowPos(dock.VisualHandle, dock.InputHandle, 0, 0, 0, 0, keep);
         foreach (var s in _sheets) Native.SetWindowPos(s.Handle, dock.VisualHandle, 0, 0, 0, 0, keep);
+        App.RaiseDocks();
     }
 
     private static bool Covered(SpreadsheetWindow sheet)

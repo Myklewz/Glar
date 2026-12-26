@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [windows, files, drag, apps]
+        part: [windows, files, drag, apps, look, monitors]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

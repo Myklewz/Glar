@@ -41,6 +41,9 @@ internal sealed class InputHooks : IDisposable
     /// <summary>Set by the UI: intercept the Windows key (off while a fullscreen game runs, or in settings).</summary>
     public volatile bool InterceptWinKey;
 
+    /// <summary>Called on the hook's thread when a screenshot key goes down (Print Screen, Win+Shift+S), before the key is passed on.</summary>
+    public Action? Screenshot;
+
     /// <summary>Holds back Alt+Tab, Win+Tab and Alt+Esc: the boss key is on, and their previews would show everything.</summary>
     public static volatile bool HoldSwitcher;
 
@@ -126,6 +129,12 @@ internal sealed class InputHooks : IDisposable
                     _otherKey = true; // so letting go of the Windows key doesn't open the launcher
                     return 1;
                 }
+            }
+
+            if (down && (k.vkCode == 0x2C /* Print Screen */
+                || k.vkCode == 'S' && Native.GetAsyncKeyState(Native.VK_SHIFT) < 0 && (Native.GetAsyncKeyState(Native.VK_LWIN) < 0 || Native.GetAsyncKeyState(Native.VK_RWIN) < 0)))
+            {
+                try { Screenshot?.Invoke(); } catch (Exception ex) { Log.Write($"Screenshot key: {ex.Message}"); }
             }
 
             if (!injected)
