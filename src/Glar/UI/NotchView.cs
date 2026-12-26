@@ -15,6 +15,7 @@ internal sealed class NotchView : PopupView
     public const float Tuck = 16;
     public bool Tucked;
     public override float? OwnInk => 0;
+    public override bool TakesAlbum => false;
 
     public Toasts.Note? Note;
     private long _noteUntil, _openAt, _closeAt, _peekUntil, _nextBeat;

@@ -73,6 +73,9 @@ internal abstract class PopupView : PanelView
     /// <summary>The glass rectangle (DIPs, window-relative).</summary>
     protected RectF G => Panel.Glass;
 
+    public override bool TakesAlbum => true;
+    public override float? OwnInk => TakesAlbum && Album.On ? 0 : null;
+
     public override void OnMouseMove(Vector2 p)
     {
         Mouse = p;
@@ -108,8 +111,11 @@ internal static class Ui
 {
     private static Color4? _accent;
 
+    /// <summary>The colour of what is on or chosen: Windows' accent colour, or the album cover's.</summary>
+    public static Color4 Accent => Album.Tint(WindowsAccent);
+
     /// <summary>The Windows accent colour (from personalisation), softened a little for glass.</summary>
-    public static Color4 Accent
+    private static Color4 WindowsAccent
     {
         get
         {

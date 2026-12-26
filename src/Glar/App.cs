@@ -296,12 +296,14 @@ internal sealed partial class App : IDisposable
         }
         if (_icons.TakeChanged()) MarkAllDirty();
 
-        bool animating = false;
+        bool animating = Album.Step(dt);
+        if (animating) foreach (var p in _panels) { p.Dirty = true; p.NextLumaTicks = 0; }
         foreach (var p in _panels)
         {
             if (!p.IsShown) continue;
             animating |= p.StepTransition(dt);
             if (!p.IsShown) continue;
+            if (p.View.TakesAlbum) Album.Light(p);
             if (p.View.Update(dt))
             {
                 animating = true;

@@ -412,6 +412,10 @@ $typed = ""; for ($k = 0; $k -lt 9 -and -not $typed; $k++) { try { $typed = [IO.
 Setting "Notch" $true; Play "song"; Start-Sleep 2; Shot "h-notch-peek"; Start-Sleep 4; Shot "h-notch"
 [W]::SetCursorPos([W]::W0 / 2, 8) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 2; Shot "h-notch-open"; [W]::SetCursorPos(20, 500) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 2
 Setting "AlbumColors" $true; Burst "h-album" 3 300
+$i = Item "^Launcher"; [W]::Click($i.X, $i.Y); Start-Sleep 2; Shot "k-launcher"; [W]::Click(5, 500); Start-Sleep 1
+$i = Item "^Clock"; [W]::Click($i.X, $i.Y); Start-Sleep 2; Shot "k-calendar"; [W]::Click(5, 500); Start-Sleep 1
+Play "control"; Start-Sleep 2; Shot "k-control"; [W]::Click(5, 500); Start-Sleep 1
+Play "settings"; Start-Sleep 2; Shot "k-settings"; Setting "AlbumColors" $false; Shot "k-settings-off"; [W]::Click(5, 500); Start-Sleep 1; Setting "AlbumColors" $true
 Play "volume"; Start-Sleep 2; Shot "h-volume"; [W]::Click(5, 500); Start-Sleep 1
 Play "player"; Start-Sleep 2; Shot "h-player"; Setting "Lyrics" $true; Burst "h-lyrics" 3 900
 $s = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json; "player at $($s.PlayerX), $($s.PlayerY)"

@@ -16,6 +16,8 @@ internal sealed class MiniView : PanelView
     private const float Rim = 7, HeadH = 34, Radius = 16, ScreenMargin = 16, SnapDistance = 44, Gap = 12, Room = 26;
     private const float MinWidth = 200, MaxWidth = 640, StartWidth = 320, MaxPicture = 640;
 
+    public override bool TakesAlbum => true;
+    public override float? OwnInk => Album.On ? 0 : null;
     public TrackedWindow Window { get; }
     /// <summary>The real window's place, while it is parked off the screen.</summary>
     public ParkedWindow? Place { get; set; }

@@ -409,19 +409,16 @@ internal sealed class DockView : PanelView, IDropHandler
         return moving;
     }
 
-    private Smooth _album = new(0, 3);
-    private Vector3[] _albumColors = [];
+    private Smooth _playing = new(0, 3); // paused, the colours stay but glow less
     private long _nextBeat;
 
     /// <summary>The cover's colours along the glass, swelling with the music.</summary>
     private void AlbumGlow(GlassFx fx, float dt)
     {
-        var m = App.Settings.AlbumColors ? App.Status.Media : null;
-        if (m is { Colors.Length: 3 }) _albumColors = m.Colors;
-        _album.Target = m is { Colors.Length: 3 } ? m.Playing ? 1 : 0.45f : 0;
-        if (_album.Step(dt)) Invalidate();
-        if (_album.Value < 0.01f || _albumColors.Length < 3) return;
-        bool playing = m is { Playing: true };
+        bool playing = App.Status.Media is { Playing: true };
+        _playing.Target = playing ? 1 : 0.45f;
+        if (!Album.On) return;
+        if (_playing.Step(dt)) Invalidate();
         var g = Panel.Glass;
         float from = Tall ? g.Y : g.X, length = Tall ? g.H : g.W;
         for (int i = 0; i < 5; i++)
@@ -429,7 +426,7 @@ internal sealed class DockView : PanelView, IDropHandler
             // Low notes at the ends, high ones in the middle.
             float beat = playing ? Spectrum.Band(Math.Abs(i - 2) switch { 2 => 0, 1 => 2, _ => 5 }) : 0;
             var at = At(from + length * (0.08f + 0.21f * i), -GlassH * (0.25f - 0.3f * beat));
-            fx.Glows.Add((at, MathF.Max(length * 0.13f, GlassH * 0.8f) * (0.85f + 0.4f * beat), (0.9f + 1.2f * beat) * _album.Value, _albumColors[i % 3]));
+            fx.Glows.Add((at, MathF.Max(length * 0.13f, GlassH * 0.8f) * (0.85f + 0.4f * beat), (0.9f + 1.2f * beat) * _playing.Value * Album.Amount, Album.Colors[i % 3]));
         }
         long t = Environment.TickCount64;
         if (playing && t >= _nextBeat) { _nextBeat = t + 33; Invalidate(); }
@@ -483,8 +480,8 @@ internal sealed class DockView : PanelView, IDropHandler
     public override void Draw(DrawContext dc)
     {
         // The cover's colours light the glass up; under white ink it is dimmed by as much.
-        if (_album.Value > 0.01f && _albumColors.Length == 3)
-            Ui.Stain(dc, Panel.Glass, Panel.Radius, _albumColors, 0.40f * _album.Value * (1 - dc.Ink), 0.5f);
+        if (Album.On)
+            Ui.Stain(dc, Panel.Glass, Panel.Radius, Album.Colors, 0.40f * Album.Amount * (1 - dc.Ink), 0.5f);
         DrawStatusTray(dc);
         foreach (var it in _items)
         {

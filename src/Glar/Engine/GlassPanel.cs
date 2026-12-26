@@ -49,6 +49,9 @@ internal abstract class PanelView
     /// <summary>Frosted panels (launcher, menus) blur more, so text stays readable. The dock is clear.</summary>
     public virtual bool Frosted => true;
 
+    /// <summary>This glass takes the album colours like everything else; the dock, the player and the notch have their own way with them.</summary>
+    public virtual bool TakesAlbum => false;
+
     /// <summary>The ink for glass that brings its own colour: 0 white, 1 dark. Null: whatever reads best on what is behind it.</summary>
     public virtual float? OwnInk => null;
 

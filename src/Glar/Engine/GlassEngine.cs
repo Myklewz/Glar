@@ -771,7 +771,7 @@ internal sealed partial class GlassEngine : IDisposable
             if (p.Ink.Target < 0.5f && luma > 0.66f) p.Ink.Target = 1;
             else if (p.Ink.Target > 0.5f && luma < 0.56f) p.Ink.Target = 0;
             if (p.View.OwnInk is { } own) p.Ink.Target = own;
-            if (p.View is not PopupView || p.View.OwnInk is not null) return;
+            if (p.View is not PopupView || p.View.OwnInk is not null) { p.Veil.Target = 0; return; }
             // How much of the glass is too close to the ink's own brightness?
             bool white = p.Ink.Target < 0.5f;
             float bad = 0;
@@ -813,6 +813,7 @@ internal sealed partial class GlassEngine : IDisposable
         // While a popup glides to a new size, what doesn't fit yet stays hidden.
         bool clip = p.View is PopupView { Resizing: true };
         if (clip) dc.PushClip(p.Glass);
+        if (p.View.TakesAlbum && Album.On) Ui.Stain(dc, p.Glass, p.Radius, Album.Colors, 0.60f * Album.Amount);
         if (p.Veil.Value > 0.005f)
             dc.FillRound(p.Glass.Inflate(-1), p.Radius - 1, p.Ink.Value < 0.5f ? new Color4(0.02f, 0.03f, 0.07f, p.Veil.Value) : new Color4(1, 1, 1, p.Veil.Value));
         try

@@ -179,7 +179,8 @@ Right-click the dock and choose *Extras*. What changes how Windows works is off 
   <kbd>Del</kbd> closes a window, <kbd>Esc</kbd> leaves everything as it was.
 - **Music player:** pull the album cover out of the sound panel and it becomes a player that floats anywhere, lit in the
   cover's colours. Scroll to resize it. With lyrics on, the line being sung stays in the middle; click a line to go there.
-- **Album colours:** the dock takes the colours of the cover and moves with the music.
+- **Album colours:** the dock, every panel and the accent colour take the colours of the cover, and the dock moves with the
+  music.
 - **Notch:** a drop of glass at the top of the screen while music plays or a timer runs. Point at it and it opens. It can
   show new notifications too.
 - **Timers:** type *timer 12* or *1h 30m* in the launcher, or pick one from the notch or the dock's menu.
