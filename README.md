@@ -235,7 +235,7 @@ Glar runs on Windows 10 (version 2004 or later) and Windows 11.
 
 1. Download `Glar.exe` from the [latest release](https://github.com/myklewz/glar/releases/latest).
 2. Run it. The program isn't code-signed yet, so SmartScreen may ask first: *More info*, then *Run anyway*.
-3. Choose *Install* in the welcome window, or *Try it* to run it without installing.
+3. Choose *Install* in the welcome window, or *Just try it* to run it without installing.
 
 Installing is per user and needs no administrator rights. Glar goes to `%LOCALAPPDATA%\Programs\Glar`, starts with
 Windows, and appears in *Settings › Apps › Installed apps*, where it can be uninstalled. It keeps itself up to date
