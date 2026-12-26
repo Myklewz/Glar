@@ -140,7 +140,7 @@ internal sealed class PlayerView : PanelView
     {
         var m = Media;
         var art = ArtRect;
-        Ui.Stain(dc, Panel.Glass, 26, m?.Colors, 0.50f);
+        Ui.Stain(dc, Panel.Glass, 26, m?.Colors, 0.54f);
         dc.Glow(art, 16, new Color4(0, 0, 0, 0.35f), 9, 5, 3);
         Ui.Cover(dc, art, 16, m?.Cover ?? m?.Art, 30);
         float tw = CloseRect.X - 6 - TextX;

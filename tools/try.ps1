@@ -136,8 +136,8 @@ $f.Add_Shown({ $f.Activate(); $f.Refresh(); $until = [DateTime]::Now.AddSeconds(
 [Windows.Forms.Application]::Run($f)
 '@ | Set-Content hang.ps1
 $hang = Start-Process powershell -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "hang.ps1"
-for ($k = 0; $k -lt 20 -and -not ($s = [W]::FindWindowW($null, "Stuck")).ToInt64(); $k++) { Start-Sleep -Milliseconds 500 }
-Start-Sleep 1; $s = [W]::FindWindowW($null, "Stuck"); [W]::SetForegroundWindow($s) | Out-Null
+for ($k = 0; $k -lt 20 -and -not ($s = [W]::FindWindowW([NullString]::Value, "Stuck")).ToInt64(); $k++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep 1; $s = [W]::FindWindowW([NullString]::Value, "Stuck"); [W]::SetForegroundWindow($s) | Out-Null
 "stuck window $s, in front: $([W]::GetForegroundWindow())"
 Start-Sleep 9; "hung: $([W]::IsHungAppWindow($s)), in front: $([W]::Class([W]::GetForegroundWindow()))"; Shot "7-stone-a"; Start-Sleep 2; Shot "7-stone-b"
 Check "a hung app turns to stone" (Select-String -Path "$dir\log.txt" -Pattern "doesn.t answer: stone" -Quiet)
@@ -213,7 +213,7 @@ foreach ($who in "admin", "ordinary", "program", "deleting") {
   elseif ($who -eq "program") { Check "a program dropped on another app's icon is pinned" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   else { Check "a file dragged from an $who program lands" ((Get-Content "$dir\settings.json" -Raw) -match "drag-$who") }
   Shot "d-dropped-$who"
-  $w = [W]::FindWindowW($null, "Drag $who"); if ($w.ToInt64()) { [W]::PostMessageW($w, 16, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2
+  $w = [W]::FindWindowW([NullString]::Value, "Drag $who"); if ($w.ToInt64()) { [W]::PostMessageW($w, 16, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2
 }
 
 # The same with the live picture of the desktop, as it is by default
@@ -272,7 +272,7 @@ Copy-Item "$fake\vapor.exe" "$fake\bin\vaporwebhelper.exe"; Copy-Item "$fake\vap
 Start-Process "$fake\vapor.exe"; Start-Sleep 5
 Stop-Process -Name vaporwebhelper -Force; Start-Sleep 3
 Check "the stand-in comes back when only its window is ended" ($null -ne (Get-Process vaporwebhelper -ErrorAction SilentlyContinue))
-$v = [W]::FindWindowW($null, "vaporwebhelper"); [W]::SetForegroundWindow($v) | Out-Null; Start-Sleep 2; Shot "f-steam"
+$v = [W]::FindWindowW([NullString]::Value, "vaporwebhelper"); [W]::SetForegroundWindow($v) | Out-Null; Start-Sleep 2; Shot "f-steam"
 "in front is the helper: $([W]::GetForegroundWindow() -eq $v)"
 Play "crush"; Start-Sleep 5; Shot "f-steam-gone"
 Get-Process vapor*, quest -ErrorAction SilentlyContinue | Format-Table Name, Id | Out-String
@@ -379,7 +379,7 @@ if ($box) { $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock
   $w = New-Object Windows.Forms.Timer; $w.Interval = 300; $w.Add_Tick({ [IO.File]::WriteAllText("$env:PUBLIC\typed.txt", $t.Text) }); $w.Start() }
 $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
 '@ | Set-Content "$env:PUBLIC\win.ps1"
-function Window($title, $x, $color, $box) { Start-Process powershell -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "$env:PUBLIC\win.ps1", $title, $x, $color, $box; for ($k = 0; $k -lt 30 -and -not ([W]::FindWindowW($null, $title)).ToInt64(); $k++) { Start-Sleep -Milliseconds 300 }; Start-Sleep 1; [W]::FindWindowW($null, $title) }
+function Window($title, $x, $color, $box) { Start-Process powershell -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "$env:PUBLIC\win.ps1", $title, $x, $color, $box; for ($k = 0; $k -lt 30 -and -not ([W]::FindWindowW([NullString]::Value, $title)).ToInt64(); $k++) { Start-Sleep -Milliseconds 300 }; Start-Sleep 1; [W]::FindWindowW([NullString]::Value, $title) }
 function Down($k) { [W]::keybd_event([byte]$k,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
 function Up($k) { [W]::keybd_event([byte]$k,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
 function Tap($k) { Down $k; Up $k }

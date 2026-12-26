@@ -79,6 +79,7 @@ internal sealed partial class SystemStatus : IDisposable
     public volatile MediaInfo? Media;
     private GlobalSystemMediaTransportControlsSessionManager? _media;
     private string _lastTrackKey = "";
+    private int _artLooks = 3, _artSize;
     private IconImage? _lastArt, _lastCover;
     private System.Numerics.Vector3[] _lastColors = [];
     private int _mediaBusy;
@@ -408,6 +409,15 @@ internal sealed partial class SystemStatus : IDisposable
                 _lastTrackKey = key;
                 _lastArt = _lastCover = null;
                 _lastColors = [];
+                _artLooks = 0;
+                _artSize = 0;
+            }
+            // Players often send the title first and the cover a moment later (until then there is
+            // none, or still the last song's): it is looked at again, twice.
+            if (_artLooks < 3)
+            {
+                _artLooks++;
+                if (_artLooks < 3) _ = Task.Delay(_artLooks * 1100).ContinueWith(_ => PollMediaAsync());
                 if (props?.Thumbnail is not null)
                 {
                     try
@@ -417,9 +427,13 @@ internal sealed partial class SystemStatus : IDisposable
                         using var ms = new MemoryStream();
                         await s.CopyToAsync(ms);
                         var file = ms.ToArray();
-                        _lastArt = DecodeImage(file, 96);
-                        _lastCover = DecodeImage(file, 360);
-                        if (_lastArt is not null) _lastColors = CoverColors.Of(_lastArt.Pixels);
+                        if (file.Length != _artSize)
+                        {
+                            _artSize = file.Length;
+                            _lastArt = DecodeImage(file, 96);
+                            _lastCover = DecodeImage(file, 360);
+                            if (_lastArt is not null) _lastColors = CoverColors.Of(_lastArt.Pixels);
+                        }
                     }
                     catch (Exception ex)
                     {

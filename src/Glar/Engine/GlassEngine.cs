@@ -777,7 +777,7 @@ internal sealed partial class GlassEngine : IDisposable
             float bad = 0;
             for (int i = 0; i < n; i++)
                 bad += white ? Math.Clamp((cells[i] - 0.48f) / 0.27f, 0, 1) : Math.Clamp((0.5f - cells[i]) / 0.25f, 0, 1);
-            float veil = MathF.Min(1, bad / Math.Max(1, n) * 2.6f) * (white ? 0.40f : 0.34f);
+            float veil = MathF.Min(1, bad / Math.Max(1, n) * 1.9f) * (white ? 0.29f : 0.27f);
             if (MathF.Abs(veil - p.Veil.Target) > 0.03f || veil == 0) p.Veil.Target = veil;
         }
         catch (Exception ex)
