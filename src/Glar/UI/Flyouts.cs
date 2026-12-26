@@ -1578,8 +1578,10 @@ internal sealed class SettingsView : PopupView
         {
             var sr = SegmentRect(e.Rect, i, opts.Length);
             if (i != cur && Hover(sr)) dc.FillRound(sr, 9, dc.InkColor(0.06f));
-            dc.Text(L.T(opts[i]), sr.Inflate(-6, 0), 12, dc.InkColor(i == cur ? 0.96f : 0.62f), HAlign.Center,
-                i == cur ? FontWeight.SemiBold : FontWeight.Normal);
+            // A longer word in some language is set a little smaller, never cut off.
+            var weight = i == cur ? FontWeight.SemiBold : FontWeight.Normal;
+            float size = MathF.Floor(Math.Clamp(12 * (sr.W - 7) / MathF.Max(1, Ui.Measure(L.T(opts[i]), 12, weight)), 9, 12) * 2) / 2;
+            dc.Text(L.T(opts[i]), sr.Inflate(-2, 0), size, dc.InkColor(i == cur ? 0.96f : 0.62f), HAlign.Center, weight);
         }
     }
 

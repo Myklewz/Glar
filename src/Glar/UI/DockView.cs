@@ -429,7 +429,7 @@ internal sealed class DockView : PanelView, IDropHandler
             // Low notes at the ends, high ones in the middle.
             float beat = playing ? Spectrum.Band(Math.Abs(i - 2) switch { 2 => 0, 1 => 2, _ => 5 }) : 0;
             var at = At(from + length * (0.08f + 0.21f * i), -GlassH * (0.25f - 0.3f * beat));
-            fx.Glows.Add((at, MathF.Max(length * 0.13f, GlassH * 0.8f) * (0.85f + 0.4f * beat), (0.9f + 1.5f * beat) * _album.Value, _albumColors[i % 3]));
+            fx.Glows.Add((at, MathF.Max(length * 0.13f, GlassH * 0.8f) * (0.85f + 0.4f * beat), (0.7f + 1.0f * beat) * _album.Value, _albumColors[i % 3]));
         }
         long t = Environment.TickCount64;
         if (playing && t >= _nextBeat) { _nextBeat = t + 33; Invalidate(); }
@@ -482,6 +482,9 @@ internal sealed class DockView : PanelView, IDropHandler
 
     public override void Draw(DrawContext dc)
     {
+        // The cover's colours light the glass up; under white ink it is dimmed by as much.
+        if (_album.Value > 0.01f && _albumColors.Length == 3)
+            Ui.Stain(dc, Panel.Glass, Panel.Radius, _albumColors, 0.42f * _album.Value * (1 - dc.Ink));
         DrawStatusTray(dc);
         foreach (var it in _items)
         {

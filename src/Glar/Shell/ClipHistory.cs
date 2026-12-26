@@ -73,6 +73,13 @@ internal static class ClipHistory
         {
             if (m == 0x031D /* WM_CLIPBOARDUPDATE */)
             {
+                // Not at once: the program that copies often isn't done, and others look first too.
+                SetTimer(h, 1, 160, 0);
+                return 0;
+            }
+            if (m == 0x0113 /* WM_TIMER */)
+            {
+                KillTimer(h, 1);
                 try { Take(h); } catch (Exception ex) { Log.Write($"Clipboard: {ex.Message}"); }
                 return 0;
             }
@@ -294,6 +301,8 @@ internal static class ClipHistory
         return new IconImage(sw, sh, px);
     }
 
+    [DllImport("user32.dll")] private static extern nint SetTimer(nint hwnd, nint id, uint ms, nint proc);
+    [DllImport("user32.dll")] private static extern bool KillTimer(nint hwnd, nint id);
     [DllImport("user32.dll")] private static extern bool AddClipboardFormatListener(nint hwnd);
     [DllImport("user32.dll")] private static extern bool RemoveClipboardFormatListener(nint hwnd);
     [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();

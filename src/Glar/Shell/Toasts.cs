@@ -37,6 +37,7 @@ internal static class Toasts
     }
 
     public static void Forget() => _seen = null;
+    public static void Retry() { Refused = false; _next = 0; }
 
     private static async Task LookAsync()
     {

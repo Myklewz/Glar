@@ -743,6 +743,7 @@ internal sealed partial class GlassEngine : IDisposable
             var map = _context.Map(_lumaStaging!, 0, MapMode.Read);
             float bl = 0, gr = 0, rd = 0;
             int n = 0;
+            Span<float> cells = stackalloc float[LumaGrid * LumaGrid];
             unsafe
             {
                 for (int y = 0; y < bt - t; y++)
@@ -751,6 +752,7 @@ internal sealed partial class GlassEngine : IDisposable
                     for (int x = 0; x < r - l; x++)
                     {
                         bl += row[x * 4] / 255f; gr += row[x * 4 + 1] / 255f; rd += row[x * 4 + 2] / 255f;
+                        cells[n] = 0.2126f * row[x * 4 + 2] / 255f + 0.7152f * row[x * 4 + 1] / 255f + 0.0722f * row[x * 4] / 255f;
                         n++;
                     }
                 }
@@ -768,6 +770,15 @@ internal sealed partial class GlassEngine : IDisposable
             // Hysteresis, so the ink doesn't flicker on mid-grey backdrops.
             if (p.Ink.Target < 0.5f && luma > 0.66f) p.Ink.Target = 1;
             else if (p.Ink.Target > 0.5f && luma < 0.56f) p.Ink.Target = 0;
+            if (p.View.OwnInk is { } own) p.Ink.Target = own;
+            if (p.View is not PopupView || p.View.OwnInk is not null) return;
+            // How much of the glass is too close to the ink's own brightness?
+            bool white = p.Ink.Target < 0.5f;
+            float bad = 0;
+            for (int i = 0; i < n; i++)
+                bad += white ? Math.Clamp((cells[i] - 0.48f) / 0.27f, 0, 1) : Math.Clamp((0.5f - cells[i]) / 0.25f, 0, 1);
+            float veil = MathF.Min(1, bad / Math.Max(1, n) * 2.6f) * (white ? 0.40f : 0.34f);
+            if (MathF.Abs(veil - p.Veil.Target) > 0.03f || veil == 0) p.Veil.Target = veil;
         }
         catch (Exception ex)
         {
@@ -802,6 +813,8 @@ internal sealed partial class GlassEngine : IDisposable
         // While a popup glides to a new size, what doesn't fit yet stays hidden.
         bool clip = p.View is PopupView { Resizing: true };
         if (clip) dc.PushClip(p.Glass);
+        if (p.Veil.Value > 0.005f)
+            dc.FillRound(p.Glass.Inflate(-1), p.Radius - 1, p.Ink.Value < 0.5f ? new Color4(0.02f, 0.03f, 0.07f, p.Veil.Value) : new Color4(1, 1, 1, p.Veil.Value));
         try
         {
             p.View.Draw(dc);

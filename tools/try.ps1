@@ -376,7 +376,7 @@ param($title, $x, $color, $box)
 Add-Type -A System.Windows.Forms, System.Drawing
 $f = New-Object Windows.Forms.Form; $f.Text = $title; $f.StartPosition = "Manual"; $f.Location = New-Object Drawing.Point $x, 90; $f.Size = New-Object Drawing.Size 420, 300; $f.BackColor = $color
 if ($box) { $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = "Fill"; $t.Font = New-Object Drawing.Font("Segoe UI", 16); $f.Controls.Add($t)
-  $w = New-Object Windows.Forms.Timer; $w.Interval = 300; $w.Add_Tick({ Set-Content "$env:PUBLIC\typed.txt" $t.Text }); $w.Start() }
+  $w = New-Object Windows.Forms.Timer; $w.Interval = 300; $w.Add_Tick({ [IO.File]::WriteAllText("$env:PUBLIC\typed.txt", $t.Text) }); $w.Start() }
 $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
 '@ | Set-Content "$env:PUBLIC\win.ps1"
 function Window($title, $x, $color, $box) { Start-Process powershell -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "$env:PUBLIC\win.ps1", $title, $x, $color, $box; for ($k = 0; $k -lt 30 -and -not ([W]::FindWindowW($null, $title)).ToInt64(); $k++) { Start-Sleep -Milliseconds 300 }; Start-Sleep 1; [W]::FindWindowW($null, $title) }
@@ -387,7 +387,7 @@ function Tap($k) { Down $k; Up $k }
 if ($Part -eq "extras") {
 # Alt+Tab
 Setting "AltTab" $true
-$one = Window "First window" 60 "SteelBlue" 1; $two = Window "Second window" 300 "IndianRed" ""; $three = Window "Third window" 520 "SeaGreen" ""
+$one = Window "First-window" 60 "SteelBlue" 1; $two = Window "Second-window" 300 "IndianRed" ""; $three = Window "Third-window" 520 "SeaGreen" ""
 [W]::SetForegroundWindow($three) | Out-Null; Start-Sleep 1; [W]::SetForegroundWindow($two) | Out-Null; Start-Sleep 1
 Down 0x12; Tap 0x09; Up 0x12; Start-Sleep 1; "in front: $([W]::GetForegroundWindow()), wanted $three"
 Check "a quick Alt+Tab goes to the last window" ([W]::GetForegroundWindow() -eq $three)
@@ -406,7 +406,7 @@ $files = New-Object System.Collections.Specialized.StringCollection; $files.Add(
 [W]::SetForegroundWindow($one) | Out-Null; Start-Sleep 1
 [W]::Keys(0x5B, 0x56); Start-Sleep 2; Shot "h-clip"
 foreach ($c in "FOX".ToCharArray()) { Tap ([byte]$c) }; Start-Sleep 1; Shot "h-clip-search"; Tap 0x0D; Start-Sleep 2
-$typed = Get-Content "$env:PUBLIC\typed.txt" -Raw; "typed: $typed"; Shot "h-clip-pasted"; Check "Win+V pastes the one picked" ($typed -match "quick brown fox")
+$typed = ""; for ($k = 0; $k -lt 9 -and -not $typed; $k++) { try { $typed = [IO.File]::ReadAllText("$env:PUBLIC\typed.txt") } catch { }; Start-Sleep -Milliseconds 210 }; "typed: $typed"; Shot "h-clip-pasted"; Check "Win+V pastes the one picked" ($typed -match "quick brown fox")
 
 # Music: a pretend song
 Setting "Notch" $true; Play "song"; Start-Sleep 2; Shot "h-notch-peek"; Start-Sleep 4; Shot "h-notch"
@@ -421,15 +421,14 @@ Check "the player can be dragged" ($s2.PlayerX -lt $s.PlayerX - 100); Play "play
 # A timer, notifications
 Play "timer"; Start-Sleep 2; Shot "h-timer"; [W]::SetCursorPos([W]::W0 / 2, 8) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 2; Shot "h-timer-open"
 [W]::SetCursorPos(20, 500) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 10; Shot "h-timer-done"; Check "the timer rings" (Logged "Timer done")
-[W]::Click([W]::W0 / 2, 24); Start-Sleep 2; Shot "h-timer-gone"
+[W]::Click([W]::W0 / 2, 24); Start-Sleep 2; Shot "h-timer-gone"; [W]::SetCursorPos(20, 500) | Out-Null
 Setting "NotchToasts" $true; Play "note"; Start-Sleep 2; Shot "h-note"; Start-Sleep 5
-$xml = New-Object -TypeName System.Xml.XmlDocument
 powershell -NoProfile -Command '[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] > $null; $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(2); $t = $x.GetElementsByTagName("text"); $t.Item(0).AppendChild($x.CreateTextNode("Real one")) > $null; $t.Item(1).AppendChild($x.CreateTextNode("From Windows itself")) > $null; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe").Show([Windows.UI.Notifications.ToastNotification]::new($x))'
 Start-Sleep 3; Shot "h-toast"
 
 # Modes
 function Quiet { (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" -ErrorAction SilentlyContinue).NOC_GLOBAL_SETTING_TOASTS_ENABLED -eq 0 }
-Play "modes"; Start-Sleep 2; Shot "h-modes"; [W]::Click(5, 500); $was = Quiet
+Setting "NotchToasts" $false; Play "modes"; Start-Sleep 2; Shot "h-modes"; [W]::Click(5, 500); $was = Quiet
 Play "mode"; Start-Sleep 2; Shot "h-mode-on"; $on = Quiet; Play "control"; Start-Sleep 2; Shot "h-control"; [W]::Click(5, 500); Play "mode"; Start-Sleep 2; $off = Quiet
 "quiet: $was, $on, $off"; Check "a mode turns things on" $on; Check "and puts them back" ($off -eq $was)
 
@@ -448,7 +447,7 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
 }
 
 if ($Part -eq "edges") {
-$one = Window "First window" 260 "SteelBlue" 1
+$one = Window "First-window" 260 "SteelBlue" 1
 foreach ($edge in "left", "top", "right", "bottom") {
   Setting "DockEdge" $edge; [W]::SetCursorPos(500, 420) | Out-Null; Start-Sleep 1; Shot "i-$edge"
   $l = Item "^Launcher"; "launcher at $($l.X), $($l.Y)"

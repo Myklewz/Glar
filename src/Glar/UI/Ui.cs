@@ -460,6 +460,13 @@ internal static class Ui
         }
     }
 
+    /// <summary>Glass stained dark in the colour of a cover: white text reads on it over anything.</summary>
+    public static void Stain(DrawContext dc, RectF glass, float radius, Vector3[]? colors, float strength)
+    {
+        var c = colors is { Length: 3 } ? (colors[0] * 0.5f + colors[1] * 0.3f + colors[2] * 0.2f) * 0.26f : new Vector3(0.05f, 0.06f, 0.09f);
+        dc.FillRoundGradient(glass.Inflate(-1), radius - 1, (0, new Color4(c.X, c.Y, c.Z, strength)), (1, new Color4(c.X * 0.6f, c.Y * 0.6f, c.Z * 0.6f, strength + 0.1f)));
+    }
+
     /// <summary>An album cover, or a note on the accent colour where there is none.</summary>
     public static void Cover(DrawContext dc, RectF r, float radius, IconImage? art, float glyph)
     {

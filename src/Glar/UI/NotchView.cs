@@ -14,6 +14,7 @@ internal sealed class NotchView : PopupView
     /// <summary>How much of it is above the edge of the screen, so only its lower corners show round.</summary>
     public const float Tuck = 16;
     public bool Tucked;
+    public override float? OwnInk => 0;
 
     public Toasts.Note? Note;
     private long _noteUntil, _openAt, _closeAt, _peekUntil, _nextBeat;
@@ -82,7 +83,8 @@ internal sealed class NotchView : PopupView
     {
         long t = Environment.TickCount64;
         if (Note is not null && t >= _noteUntil) { if (MouseInside) _noteUntil = t + 800; else CloseNote(); }
-        if (MouseInside && !_open && Note is null)
+        if (Ringing) { _open = false; _openAt = 0; } // it stays put under the pointer that comes to dismiss it
+        else if (MouseInside && !_open && Note is null)
         {
             if (_openAt == 0) _openAt = t + 110; // just passing by doesn't open it
             else if (t >= _openAt) { _open = true; _closeAt = 0; Invalidate(); }
@@ -121,8 +123,9 @@ internal sealed class NotchView : PopupView
 
     public override void Draw(DrawContext dc)
     {
-        if (Note is { } note) { DrawNote(dc, note); return; }
         var m = Media;
+        Ui.Stain(dc, G, CornerRadius, Note is null ? m?.Colors : null, 0.58f);
+        if (Note is { } note) { DrawNote(dc, note); return; }
         if (!_open && !Ringing)
         {
             float x = G.X + 14, cy = G.Y + Top + (G.H - Top) / 2;
@@ -131,7 +134,6 @@ internal sealed class NotchView : PopupView
                 var art = new RectF(x, cy - 12, 24, 24);
                 Ui.Cover(dc, art, 7, m.Art, 11);
                 x = art.Right + 10;
-                float bars = G.Right - 14 - (Next is null ? 0 : 0);
                 if (Peek)
                 {
                     float w = MathF.Min(230, Ui.Measure(Line(m), 12.5f, FontWeight.SemiBold)) + 2;
@@ -210,7 +212,7 @@ internal sealed class NotchView : PopupView
         else Ui.Disc(dc, box, Glyphs.Bell, 1, 16);
         float x = box.Right + 14, w = G.Right - 40 - x;
         dc.Text(n.Title, new RectF(x, y + 13, w, 21), 13.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
-        dc.Text(n.Body.Length > 0 ? n.Body : n.App, new RectF(x, y + 33, w, 30), 12, dc.InkColor(0.7f), wrap: n.Body.Length > 44);
+        dc.Text(n.Body.Length > 0 ? n.Body : n.App, new RectF(x, y + 32, w, 35), 12, dc.InkColor(0.72f), wrap: true);
         var close = new RectF(G.Right - 36, y + 12, 24, 24);
         if (MouseInside) Ui.Disc(dc, close, Glyphs.Close, 0, 9, Hover(close));
     }

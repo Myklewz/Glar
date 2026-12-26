@@ -70,15 +70,28 @@ internal sealed class SwitcherView : PopupView
         float s = OwnScale ?? 1, maxW = m.Width / s * 0.88f - 2 * Pad, maxH = m.Height / s * 0.82f - 2 * Pad;
         for (float tall = 168; ; tall *= 0.9f)
         {
-            var rows = new List<List<Card>> { new() };
-            float x = 0;
             float Wide(Card c) => MathF.Max(130, tall * c.Aspect) + 2 * Edge;
-            foreach (var c in _cards)
+            List<List<Card>> Break(float limit)
             {
-                float w = Wide(c);
-                if (x > 0 && x + w > maxW) { rows.Add(new()); x = 0; }
-                rows[^1].Add(c);
-                x += w + Gap;
+                var all = new List<List<Card>> { new() };
+                float x = 0;
+                foreach (var c in _cards)
+                {
+                    float w = Wide(c);
+                    if (x > 0 && x + w > limit) { all.Add(new()); x = 0; }
+                    all[^1].Add(c);
+                    x += w + Gap;
+                }
+                return all;
+            }
+            var rows = Break(maxW);
+            // As many rows as it takes, about equally long: no window left alone in the last.
+            for (float lo = maxW * 0.3f, hi = maxW; rows.Count > 1 && hi - lo > 4;)
+            {
+                float mid = (lo + hi) / 2;
+                var tried = Break(mid);
+                if (tried.Count > rows.Count) lo = mid;
+                else { hi = mid; rows = tried; }
             }
             float high = tall + Head + Edge, total = rows.Count * (high + Gap) - Gap;
             if (total > maxH && tall > 54) continue;

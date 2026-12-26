@@ -275,11 +275,18 @@ internal sealed partial class GlassEngine
         }
     }
 
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(nint hwnd);
+
     private bool GenieStill(nint hwnd, Native.RECT rect)
     {
         var m = MonitorAt(rect);
         var r = new Native.RECT(Math.Max(rect.Left, m.Left), Math.Max(rect.Top, m.Top), Math.Min(rect.Right, m.Right), Math.Min(rect.Bottom, m.Bottom));
-        if (r.Width < 16 || r.Height < 16 || ScreenGrab.Screen(r) is not { } px) return false;
+        if (r.Width < 16 || r.Height < 16) return false;
+        // Our own glass over the window is in a picture of the screen: ask the window itself then.
+        bool covered = _panels.Any(p => p.IsShown && p.View is not MiniView && p.Glass is var g && p.Scale is var k
+            && p.Bounds.Left + g.X * k < r.Right && p.Bounds.Left + g.Right * k > r.Left && p.Bounds.Top + g.Y * k < r.Bottom && p.Bounds.Top + g.Bottom * k > r.Top);
+        var own = covered && r.Equals(rect) && !IsHungAppWindow(hwnd) ? ScreenGrab.Window(hwnd, rect) : null;
+        if ((own ?? ScreenGrab.Screen(r)) is not { } px) return false;
         KeepSnapshot(hwnd, new GenieSnapshot { Pixels = px, W = r.Width, H = r.Height, Format = Format.B8G8R8A8_UNorm, Rect = r });
         return true;
     }

@@ -325,7 +325,7 @@ internal sealed partial class App : IDisposable
             {
                 Engine.Render(p);
                 _renders++;
-                animating |= p.Ink.Value != p.Ink.Target;
+                animating |= p.Ink.Value != p.Ink.Target || p.Veil.Value != p.Veil.Target;
             }
             Engine.UpdateComposition(p);
         }

@@ -93,7 +93,13 @@ internal sealed class ExtrasView : PopupView
             case "alttab": s.AltTab = !s.AltTab; break;
             case "clip": s.ClipboardHistory = !s.ClipboardHistory; break;
             case "notch": s.Notch = !s.Notch; if (!s.Notch) s.NotchToasts = false; break;
-            case "toasts": s.NotchToasts = !s.NotchToasts; break;
+            case "toasts" when s.NotchToasts && Toasts.Refused:
+                s.NotchToasts = false;
+                App.SaveSettings();
+                App.ClosePopups();
+                SystemStatus.OpenUri("ms-settings:privacy-notifications"); // where Windows can be told to allow it
+                return;
+            case "toasts": s.NotchToasts = !s.NotchToasts; Toasts.Retry(); break;
             case "album": s.AlbumColors = !s.AlbumColors; break;
             case "seconds": s.ClockSeconds = !s.ClockSeconds; break;
             case "dim": s.DimMinimized = !s.DimMinimized; break;

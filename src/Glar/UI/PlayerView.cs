@@ -11,6 +11,7 @@ namespace Glar;
 internal sealed class PlayerView : PanelView
 {
     private const float W = 348, Pad = 16, Art = 92, HeadH = 156, LyricsH = 196, Room = 26, LineH = 31;
+    public override float? OwnInk => 0;
     private Vector2 _at; // the glass's top left corner, screen px
     private Vector2 _mouse = new(-1000, -1000);
     private bool _hover, _down, _dragging;
@@ -139,6 +140,7 @@ internal sealed class PlayerView : PanelView
     {
         var m = Media;
         var art = ArtRect;
+        Ui.Stain(dc, Panel.Glass, 26, m?.Colors, 0.50f);
         dc.Glow(art, 16, new Color4(0, 0, 0, 0.35f), 9, 5, 3);
         Ui.Cover(dc, art, 16, m?.Cover ?? m?.Art, 30);
         float tw = CloseRect.X - 6 - TextX;

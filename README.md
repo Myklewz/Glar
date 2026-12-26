@@ -167,8 +167,29 @@ fullscreen game.
   middle of an app's icon to open them with it.
 - Pinned folders open as stacks: a grid of their newest files that you can drag out of, or into.
 - Over a maximised window the dock steps aside, and returns when the pointer touches the bottom of the screen.
+- It sits at the bottom, the top, the left or the right of the screen, as you like.
 - On several monitors it follows you: push the pointer against the bottom of another screen and it moves there. Settings can
   put a dock on every screen instead.
+
+## Extras
+
+Right-click the dock and choose *Extras*. What changes how Windows works is off until you switch it on.
+
+- **Glass Alt+Tab:** every open window as a live picture, the last one used first. Arrows and the mouse work too,
+  <kbd>Del</kbd> closes a window, <kbd>Esc</kbd> leaves everything as it was.
+- **Music player:** pull the album cover out of the sound panel and it becomes a player that floats anywhere, lit in the
+  cover's colours. Scroll to resize it. With lyrics on, the line being sung stays in the middle; click a line to go there.
+- **Album colours:** the dock takes the colours of the cover and moves with the music.
+- **Notch:** a drop of glass at the top of the screen while music plays or a timer runs. Point at it and it opens. It can
+  show new notifications too.
+- **Timers:** type *timer 12* or *1h 30m* in the launcher, or pick one from the notch or the dock's menu.
+- **Clipboard history:** <kbd>Win</kbd> + <kbd>V</kbd> shows the texts, pictures and files you copied. Type to search,
+  <kbd>Enter</kbd> pastes. It stays in memory and is gone when Glar closes, except what you pin; what password managers
+  mark as private is left out.
+- **Modes:** one click changes Windows' colours, notifications, night light, volume, brightness and music and opens apps;
+  a second click puts it all back. Four are there to start with; change them or make your own.
+- **Your own icons:** a picture or a GIF as the launcher button, or for any app on the dock.
+- The clock with seconds, minimised apps paler than the rest, and icons that hop when an app wants something.
 
 ## The launcher
 
@@ -227,6 +248,8 @@ from the releases page. Uninstalling restores the Windows taskbar and minimise a
 | <kbd>Ctrl</kbd> + scroll | Change the volume of one app, over its icon on the dock |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + click | Run as administrator, from the dock or the launcher |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Run the launcher's selection as administrator |
+| <kbd>Alt</kbd> + <kbd>Tab</kbd> | The glass window switcher, if it is on in *Extras* |
+| <kbd>Win</kbd> + <kbd>V</kbd> | The clipboard history, if it is on in *Extras* |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | Screenshot with the glass included, saved to `Pictures\Glar` |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Z</kbd> | Undo closing a window |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> | Shrink the window in use to a mini window |
@@ -296,3 +319,5 @@ release, which installed copies then update to.
 - Windows restored with <kbd>Alt</kbd>+<kbd>Tab</kbd>, or minimised with <kbd>Win</kbd>+<kbd>Down</kbd>, may skip the
   minimise animation.
 - A window already minimised before Glar started has no picture yet, so its first restore isn't animated.
+- With lyrics switched on, the title and artist of the song playing go to [lrclib.net](https://lrclib.net), a free
+  collection of lyrics, to look them up. Nothing is sent while they are off.

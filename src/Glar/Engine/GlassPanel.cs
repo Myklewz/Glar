@@ -49,6 +49,9 @@ internal abstract class PanelView
     /// <summary>Frosted panels (launcher, menus) blur more, so text stays readable. The dock is clear.</summary>
     public virtual bool Frosted => true;
 
+    /// <summary>The ink for glass that brings its own colour: 0 white, 1 dark. Null: whatever reads best on what is behind it.</summary>
+    public virtual float? OwnInk => null;
+
     /// <summary>Living-glass state the shader reads: lens under the mouse, click ripple, icon colours.</summary>
     public GlassFx Fx { get; } = new();
 
@@ -116,6 +119,11 @@ internal sealed class GlassPanel : IDisposable
     public Vector2 ZoomOrigin;
     /// <summary>Smoothed brightness of what's behind the panel (0..1); picks the ink colour.</summary>
     public Smooth Ink = new(0, 4);
+    /// <summary>
+    /// Where the background is partly bright and partly dark, no ink reads everywhere: the glass
+    /// itself then turns a little darker (or lighter, under dark ink), as far as this says.
+    /// </summary>
+    public Smooth Veil = new(0, 5);
 
     private bool _tracking;
     private nint _capture;
@@ -309,7 +317,7 @@ internal sealed class GlassPanel : IDisposable
     {
         if (!IsShown) return false;
         bool moving = Opacity.Step(dt) | Zoom.Step(dt);
-        if (Ink.Step(dt)) moving = Dirty = true; // over a still picture nothing else would redraw it
+        if (Ink.Step(dt) | Veil.Step(dt)) moving = Dirty = true; // over a still picture nothing else would redraw it
         if (!Wanted && Opacity.Value <= 0.001f)
         {
             IsShown = false;
