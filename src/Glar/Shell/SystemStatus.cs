@@ -411,6 +411,7 @@ internal sealed partial class SystemStatus : IDisposable
     private static IconImage? DecodeImage(byte[] data, int size)
     {
         using var wic = new IWICImagingFactory();
+        using var pin = data.AsMemory().Pin(); // it is read from here until the end
         using var stream = wic.CreateStream(data);
         using var decoder = wic.CreateDecoderFromStream(stream, DecodeOptions.CacheOnLoad);
         using var frame = decoder.GetFrame(0);

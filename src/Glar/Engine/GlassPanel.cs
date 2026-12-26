@@ -308,7 +308,8 @@ internal sealed class GlassPanel : IDisposable
     public bool StepTransition(float dt)
     {
         if (!IsShown) return false;
-        bool moving = Opacity.Step(dt) | Zoom.Step(dt) | Ink.Step(dt);
+        bool moving = Opacity.Step(dt) | Zoom.Step(dt);
+        if (Ink.Step(dt)) moving = Dirty = true; // over a still picture nothing else would redraw it
         if (!Wanted && Opacity.Value <= 0.001f)
         {
             IsShown = false;

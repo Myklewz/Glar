@@ -283,7 +283,7 @@ if ($Part -eq "look") {
 $s = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json
 "shows $($s.GlassShows), old $($s.VisibleInCapture), effects off: $($s.EffectsOff -join ' ')"
 Check "an old setting carries over" (($s.GlassShows -eq "wallpaper") -and ($null -eq $s.VisibleInCapture))
-Check "all effects are off but two" ((@($s.EffectsOff).Count -eq 10) -and ($s.EffectsOff -notcontains "hole") -and ($s.EffectsOff -notcontains "shutdown"))
+Check "all effects are off but two" ((@($s.EffectsOff).Count -eq 9) -and ($s.EffectsOff -notcontains "hole") -and ($s.EffectsOff -notcontains "shutdown"))
 $np.Refresh(); $h = $np.MainWindowHandle
 function MinimiseIn($mode) {
   [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; $i = Item "Character Map"
@@ -297,6 +297,9 @@ $c = Pixel "g-colour" ($i.X - 24) $i.Y; "beside the launcher icon: $c"; Check "t
 MinimiseIn "color"
 Play "settings"; Start-Sleep 2; Shot "g-settings-colour"; [W]::Click(5, 300); Start-Sleep 1
 Setting "GlassColor" "#F2F2F4"; Shot "g-colour-light"
+$k = Item "^Clock"; $dark = 0; $b = New-Object System.Drawing.Bitmap "$out\g-colour-light.png"
+for ($x = $k.X - 30; $x -lt $k.X + 30; $x++) { for ($y = $k.Y - 18; $y -lt $k.Y + 18; $y++) { if ($b.GetPixel($x, $y).GetBrightness() -lt 0.3) { $dark++ } } }; $b.Dispose()
+"dark dots in the clock: $dark"; Check "dark text on a light colour" ($dark -gt 60)
 Setting "GlassShows" "screen"; Shot "g-live"
 $c = Pixel "g-live" ($i.X - 24) $i.Y; "hidden: $c"
 MinimiseIn "screen"
@@ -316,8 +319,8 @@ Play "settings"; Start-Sleep 2; Shot "g-settings"
 }
 
 if ($Part -eq "monitors") {
-function Wide($name) { # every screen in one picture
-  $r = Screens | ForEach-Object { $n = $_ -split ","; New-Object System.Drawing.Rectangle ([int]$n[0]), ([int]$n[1]), ([int]$n[2]), ([int]$n[3]) }
+function Wide($name, $list = (Screens)) { # every screen in one picture
+  $r = @($list) | ForEach-Object { $n = $_ -split ","; New-Object System.Drawing.Rectangle ([int]$n[0]), ([int]$n[1]), ([int]$n[2]), ([int]$n[3]) }
   $u = $r[0]; foreach ($x in $r) { $u = [System.Drawing.Rectangle]::Union($u, $x) }
   $bmp = New-Object System.Drawing.Bitmap $u.Width, $u.Height; $g = [System.Drawing.Graphics]::FromImage($bmp)
   try { $g.CopyFromScreen($u.Location, [System.Drawing.Point]::Empty, $u.Size) } catch { "shot: $_" }
@@ -333,15 +336,15 @@ $np.Refresh(); $h = $np.MainWindowHandle
 Add-Type 'using System; using System.Runtime.InteropServices; public static class M { [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r); }'
 $r = Rect $h; [M]::MoveWindow($h, $x2 + 120, $y2 + 60, $r.Rt - $r.L, $r.B - $r.T, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; Wide "m-moved"
 $i = Item "^On2 .*Character Map"
-[W]::Click($i.X, $i.Y); Start-Sleep -Milliseconds 120; Wide "m-minimising"; Start-Sleep 2; Check "the second dock minimises" ([W]::IsIconic($h))
+$on2 = Screens; [W]::Click($i.X, $i.Y); for ($k = 1; $k -le 5; $k++) { Wide "m-minimising-$k" $on2 }; Start-Sleep 2; Check "the second dock minimises" ([W]::IsIconic($h))
 [W]::Click($i.X, $i.Y); Start-Sleep 3; Check "and restores" (-not [W]::IsIconic($h)); Wide "m-restored"
 # Panels open where they are asked for
 $i = Item "^On2 Launcher"; [W]::Click($i.X, $i.Y); Start-Sleep 2; Wide "m-launcher"; [W]::Click($x2 + 5, $y2 + 200); Start-Sleep 1
 # Closing a window there, and shutting down
 [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; $a = Rect $h; [W]::Click($a.Rt - 30, $a.T + 14); Start-Sleep -Milliseconds 100; Wide "m-shatter"; Start-Sleep 3
-Play "shutdown"; for ($k = 1; $k -le 4; $k++) { Start-Sleep -Milliseconds 500; Wide "m-shutdown-$k" }; Start-Sleep 5
+Play "shutdown"; for ($k = 1; $k -le 4; $k++) { Start-Sleep -Milliseconds 700; Wide "m-shutdown-$k" }; Start-Sleep 12
 Check "the end plays on both" (Logged "Playing on 2 monitors")
-Play "lockdown"; Start-Sleep -Milliseconds 1200; Wide "m-lockdown"; Start-Sleep 5
+Play "lockdown"; Start-Sleep -Milliseconds 1200; Wide "m-lockdown"; Start-Sleep 14
 # Something fullscreen on the second screen only
 @"
 Add-Type -A System.Windows.Forms, System.Drawing
@@ -356,7 +359,7 @@ Stop-Process -Id $full.Id -Force; Start-Sleep 4; Wide "m-fullscreen-over"; Check
 $np = Start-Process charmap -PassThru; Start-Sleep 2; Setting "GlassShows" "screen"; Setting "DockMonitor" "follow"; Start-Sleep 2
 [W]::SetCursorPos($x2 + 300, $y2 + $h2 - 1) | Out-Null; for ($k = 0; $k -lt 15; $k++) { [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); [W]::SetCursorPos($x2 + 300, $y2 + $h2 - 1) | Out-Null; Start-Sleep -Milliseconds 100 }
 Start-Sleep 2; Check "one dock follows the mouse" (Logged "Dock moved to the monitor at $x2,$y2")
-[W]::Keys(0x2C); Start-Sleep -Milliseconds 300; Wide "m-follow"; Start-Sleep 3
+[W]::Keys(0x2C); Start-Sleep -Milliseconds 300; Wide "m-follow"; [W]::Keys(0x1B); Start-Sleep 3
 # The second screen is unplugged and plugged in again
 Setting "DockMonitor" "all"; Setting "GlassShows" "wallpaper"
 Push-Location $idd; & .\deviceinstaller64.exe enableidd 0 | Out-Host; Pop-Location; Start-Sleep 7
@@ -366,6 +369,7 @@ Push-Location $idd; & .\deviceinstaller64.exe enableidd 1 | Out-Host; Pop-Locati
 }
 }
 
+Check "the wallpaper loads" (-not (Logged "Wallpaper could not"))
 Check "no effect failed" (-not (Select-String -Path "$dir\log.txt" -Pattern "Effects failed|could not start|Effects:|Screen picture" -Quiet))
 
 schtasks /Query /TN Glar /FO LIST | Out-Host

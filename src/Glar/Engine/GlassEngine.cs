@@ -403,6 +403,7 @@ internal sealed partial class GlassEngine : IDisposable
     /// <summary>What the glass shows: the live screen, or a still (the wallpaper, or one colour).</summary>
     public void SetBehind(bool streaming, Color4? solid)
     {
+        if (StreamingMode && !streaming) { _readyAt = Environment.TickCount64; _lateLogged = false; }
         StreamingMode = streaming;
         Solid = streaming ? solid : null;
         ApplyPauses();

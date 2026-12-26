@@ -22,7 +22,12 @@ internal static class WallpaperSource
             WallpaperImage? img = null;
             try
             {
-                img = Load(monitor);
+                try { img = Load(monitor); }
+                catch (Exception)
+                {
+                    Thread.Sleep(1500); // Windows may be writing it just now
+                    img = Load(monitor);
+                }
             }
             catch (Exception ex)
             {
@@ -93,7 +98,9 @@ internal static class WallpaperSource
         }
 
         using var wic = new IWICImagingFactory();
-        using var stream = wic.CreateStream(File.ReadAllBytes(path));
+        var file = File.ReadAllBytes(path);
+        using var pin = file.AsMemory().Pin(); // it is read from here until the end
+        using var stream = wic.CreateStream(file);
         using var decoder = wic.CreateDecoderFromStream(stream, DecodeOptions.CacheOnLoad);
         using var frame = decoder.GetFrame(0);
         var size = frame.Size;
