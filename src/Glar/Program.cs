@@ -28,7 +28,7 @@ internal static class Program
             Native.PostMessageW(running, Native.RegisterWindowMessageW("Glar.Play"), which, 0);
             return 0;
         }
-        if (args.Length >= 2 && args[0] == "--effects") return EffectSheet.Run(args[1], args.Length > 2 ? args[2] : null);
+        if (args.Length >= 2 && args[0] == "--effects") return EffectSheet.Run(args[1], args.Length > 2 && args[2] != "film" ? args[2] : null, args.Contains("film"));
 
         // For tools/try.ps1: starts a program with ordinary rights.
         if (args.Length >= 2 && args[0] == "--ordinary" && App._tracing) return UserLaunch.Ordinary(args[1], args[2..]) ? 0 : 1;

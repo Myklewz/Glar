@@ -285,7 +285,7 @@ internal sealed class LauncherView : PopupView
         // Search box
         var sr = SearchRect;
         Ui.Inset(dc, sr, sr.H / 2, _query.Length > 0);
-        dc.Glyph(Glyphs.Search, new RectF(sr.X + 10, sr.Y, 40, sr.H), 16, _query.Length > 0 ? Ui.Accent : dc.InkColor(0.6f));
+        dc.Glyph(Glyphs.Search, new RectF(sr.X + 10, sr.Y, 40, sr.H), 16, _query.Length > 0 ? Ui.AccentInk : dc.InkColor(0.6f));
         var textRect = new RectF(sr.X + 50, sr.Y, sr.W - 66, sr.H);
         if (_query.Length == 0)
         {

@@ -299,9 +299,9 @@ internal sealed class VolumeView : PopupView
                 var r = DeviceRect(i);
                 bool cur = o.Id == current;
                 Ui.HoverFill(dc, r, 12, Hover(r), _pressed == "dev" + i);
-                dc.Glyph(_open == "in" ? MicGlyph : DeviceGlyph(o.Name), new RectF(r.X + 8, r.Y, 30, r.H), 13, cur ? Ui.Accent : dc.InkColor(0.65f));
+                dc.Glyph(_open == "in" ? MicGlyph : DeviceGlyph(o.Name), new RectF(r.X + 8, r.Y, 30, r.H), 13, cur ? Ui.AccentInk : dc.InkColor(0.65f));
                 dc.Text(o.Name, new RectF(r.X + 44, r.Y, r.W - 80, r.H), 12.5f, dc.InkColor(cur ? 0.97f : 0.78f), weight: cur ? FontWeight.SemiBold : FontWeight.Normal);
-                if (cur) dc.Glyph(CheckGlyph, new RectF(r.Right - 34, r.Y, 26, r.H), 12, Ui.Accent);
+                if (cur) dc.Glyph(CheckGlyph, new RectF(r.Right - 34, r.Y, 26, r.H), 12, Ui.AccentInk);
             }
         }
 
@@ -653,7 +653,7 @@ internal sealed class NetworkView : PopupView
                     var n = (Wireless.WifiNet)e.Data!;
                     bool cur = S.Network == SystemStatus.NetKind.Wifi && n.Ssid == S.Ssid;
                     Ui.HoverFill(dc, r, 12, hover, pressed);
-                    dc.Glyph(Bars(n.Bars), new RectF(r.X + 6, r.Y, 30, r.H), 14, cur ? Ui.Accent : dc.InkColor(0.8f));
+                    dc.Glyph(Bars(n.Bars), new RectF(r.X + 6, r.Y, 30, r.H), 14, cur ? Ui.AccentInk : dc.InkColor(0.8f));
                     float nameW = r.W - 44 - (cur ? 100 : 30);
                     dc.Text(n.Ssid, new RectF(r.X + 42, r.Y, nameW, r.H), 13, dc.InkColor(cur ? 0.97f : 0.86f), weight: cur ? FontWeight.SemiBold : FontWeight.Normal);
                     if (n.Secure) dc.Glyph(Glyphs.Lock, new RectF(r.Right - 30, r.Y, 24, r.H), 10, dc.InkColor(0.4f));
@@ -661,7 +661,7 @@ internal sealed class NetworkView : PopupView
                         : cur ? (hover ? L.T("wifi.disconnect") : L.T("connected")) : null;
                     if (state is not null)
                         dc.Text(state, new RectF(r.Right - (n.Secure ? 130 : 110), r.Y, 96, r.H), 11.5f,
-                            W.JoinFailed == n.Ssid ? new Color4(1f, 0.55f, 0.45f, 1) : cur && !hover ? Ui.Accent : dc.InkColor(0.7f), HAlign.Right, FontWeight.Medium);
+                            W.JoinFailed == n.Ssid ? new Color4(1f, 0.55f, 0.45f, 1) : cur && !hover ? Ui.AccentInk : dc.InkColor(0.7f), HAlign.Right, FontWeight.Medium);
                     break;
                 }
                 case El.Password:
@@ -689,9 +689,9 @@ internal sealed class NetworkView : PopupView
                 {
                     var d = (Wireless.BtDevice)e.Data!;
                     Ui.HoverFill(dc, r, 12, hover, pressed);
-                    dc.Glyph(BtGlyph, new RectF(r.X + 6, r.Y, 30, r.H), 13, d.Connected ? Ui.Accent : dc.InkColor(0.7f));
+                    dc.Glyph(BtGlyph, new RectF(r.X + 6, r.Y, 30, r.H), 13, d.Connected ? Ui.AccentInk : dc.InkColor(0.7f));
                     dc.Text(d.Name, new RectF(r.X + 42, r.Y, r.W - 150, r.H), 13, dc.InkColor(d.Connected ? 0.97f : 0.8f), weight: d.Connected ? FontWeight.SemiBold : FontWeight.Normal);
-                    if (d.Connected) dc.Text(L.T("connected"), new RectF(r.Right - 110, r.Y, 100, r.H), 11.5f, Ui.Accent, HAlign.Right, FontWeight.Medium);
+                    if (d.Connected) dc.Text(L.T("connected"), new RectF(r.Right - 110, r.Y, 100, r.H), 11.5f, Ui.AccentInk, HAlign.Right, FontWeight.Medium);
                     break;
                 }
                 case El.Link:
@@ -882,7 +882,7 @@ internal sealed class CalendarView : PopupView
         dc.Text(secs, new RectF(G.X + Pad + tw + 2, G.Y + 32, 60, 30), 17, dc.InkColor(0.42f), weight: FontWeight.Normal);
         string longDate = now.ToString("D", c);
         if (longDate.Length > 0) longDate = char.ToUpper(longDate[0], c) + longDate[1..];
-        dc.Text(longDate, new RectF(G.X + Pad + 2, G.Y + 68, G.W - 2 * Pad, 22), 13.5f, Ui.Accent, weight: FontWeight.SemiBold);
+        dc.Text(longDate, new RectF(G.X + Pad + 2, G.Y + 68, G.W - 2 * Pad, 22), 13.5f, Ui.AccentInk, weight: FontWeight.SemiBold);
         Ui.Divider(dc, G.X + Pad, G.Right - Pad, G.Y + ClockH);
 
         string month = _month.ToString("Y", c);

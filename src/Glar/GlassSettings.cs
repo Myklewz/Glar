@@ -172,6 +172,9 @@ internal sealed class AppSettings
     /// <summary>How things were before the mode that is on, to go back to.</summary>
     public Mode? BeforeMode { get; set; }
 
+    /// <summary>Just installed: the page with everything Glar does opens once.</summary>
+    public bool TourPending { get; set; }
+
     /// <summary>The first-run welcome has been seen.</summary>
     public bool WelcomeShown { get; set; }
 

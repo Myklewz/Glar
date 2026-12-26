@@ -28,7 +28,7 @@ internal sealed class WelcomeView : PopupView
     public override Vector2 Measure() => new(W, TopH + Tips.Length * TipH + NoteH + ButtonsH);
 
     /// <summary>Room for a line that says what Install does, while running from the download.</summary>
-    private static float NoteH => OfferInstall ? 46 : 0;
+    private static float NoteH => OfferInstall ? 62 : 0;
 
     private static bool OfferInstall => !Installer.RunningInstalled;
 

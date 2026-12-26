@@ -30,6 +30,7 @@ internal sealed class ExtrasView : PopupView
     }
     private static RectF OpenRect(RectF r) => new(r.Right - 44, r.CenterY - 17, 34, 34);
     private RectF Advanced => new(G.X + Pad, G.Bottom - 42, 230, 30);
+    private RectF Tour => new(G.Right - Pad - 230, G.Bottom - 42, 230, 30);
 
     private static bool Value(string key)
     {
@@ -61,6 +62,9 @@ internal sealed class ExtrasView : PopupView
             if (row.Both) Ui.RoundButton(dc, OpenRect(r), Glyphs.ChevronRight, 11, overOpen, _pressed == "open:" + row.Key);
             else dc.Glyph(Glyphs.ChevronRight, OpenRect(r), 11, dc.InkColor(hover ? 0.9f : 0.5f));
         }
+        Ui.HoverFill(dc, Tour, 15, Hover(Tour), _pressed == "tour");
+        dc.Text(L.T("extras.tour"), new RectF(Tour.X, Tour.Y, Tour.W - 30, Tour.H), 11.5f, dc.InkColor(Hover(Tour) ? 0.9f : 0.55f), HAlign.Right);
+        dc.Glyph(Glyphs.Globe, new RectF(Tour.Right - 28, Tour.Y, 24, Tour.H), 11, dc.InkColor(0.55f));
         Ui.HoverFill(dc, Advanced, 15, Hover(Advanced), _pressed == "advanced");
         dc.Glyph(Glyphs.Settings, new RectF(Advanced.X + 6, Advanced.Y, 24, Advanced.H), 11, dc.InkColor(0.55f));
         dc.Text(L.T("advanced.look"), new RectF(Advanced.X + 34, Advanced.Y, Advanced.W - 40, Advanced.H), 11.5f, dc.InkColor(Hover(Advanced) ? 0.9f : 0.55f));
@@ -69,6 +73,7 @@ internal sealed class ExtrasView : PopupView
     private string? Hit(Vector2 p)
     {
         if (Advanced.Contains(p)) return "advanced";
+        if (Tour.Contains(p)) return "tour";
         for (int i = 0; i < Rows.Length; i++)
             if (At(i).Contains(p)) return Rows[i].Both && OpenRect(At(i)).Contains(p) ? "open:" + Rows[i].Key : Rows[i].Key;
         return null;
@@ -109,6 +114,10 @@ internal sealed class ExtrasView : PopupView
             case "modes": App.OpenModes(); return;
             case "timer": App.ShowTimerMenu(); return;
             case "startpic": App.PickPicture(Pictures.Launcher); return;
+            case "tour":
+                App.ClosePopups();
+                App.OpenTour();
+                return;
             case "advanced":
                 App.SaveLook();
                 SystemStatus.Run("notepad.exe", $"\"{GlassLook.FilePath}\"");

@@ -50,6 +50,13 @@ internal static class Album
         return t < 0.01f ? windows : new Color4(windows.R + (_accent.X - windows.R) * t, windows.G + (_accent.Y - windows.G) * t, windows.B + (_accent.Z - windows.B) * t, 1);
     }
 
+    /// <summary>The accent for text and thin symbols: on glass stained in the same colour they have to be a good deal lighter.</summary>
+    public static Color4 Ink(Color4 accent)
+    {
+        float t = 0.62f * Amount;
+        return new Color4(accent.R + (1 - accent.R) * t, accent.G + (1 - accent.G) * t, accent.B + (1 - accent.B) * t, 1);
+    }
+
     /// <summary>The cover's strongest real colour, neither too bright for a white symbol on it nor too dark to stand out.</summary>
     internal static (Vector3 Color, float Amount) AccentOf(Vector3[] colors)
     {

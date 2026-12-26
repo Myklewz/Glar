@@ -63,7 +63,7 @@ internal sealed partial class App : IDisposable
     private long _trimAt;
     private DropBridge? _drops;
     private bool _previewByHover;
-    private long _welcomeAt, _nextUpdateCheck;
+    private long _welcomeAt, _tourAt, _nextUpdateCheck;
     private bool _updateToastShown;
     private long _previewLeaveAt;
     private const uint WM_CHECK_FOCUS = Native.WM_APP + 32;
@@ -158,6 +158,7 @@ internal sealed partial class App : IDisposable
         foreach (var d in _docks) d.Panel.Show(animate: true);
         long now0 = Environment.TickCount64;
         if (!_settings.WelcomeShown) _welcomeAt = now0 + 1200;
+        if (_settings.TourPending) _tourAt = now0 + 3500; // once the dock has arrived
         _nextUpdateCheck = now0 + 60_000;
         Log.Write("Running");
         Loop();
@@ -413,6 +414,13 @@ internal sealed partial class App : IDisposable
             _welcomeAt = 0;
             Open(_welcome, Placement.Center, default, child: false);
             _welcome.Activate();
+        }
+        if (_tourAt != 0 && t >= _tourAt && !_fullscreen)
+        {
+            _tourAt = 0;
+            _settings.TourPending = false;
+            SaveSettings();
+            OpenTour(installed: true);
         }
         if (t >= _nextUpdateCheck && !_fullscreen)
         {
@@ -1687,6 +1695,26 @@ internal sealed partial class App : IDisposable
         }
     }
 
+    private const string TourPage = "https://myklewz.github.io/Glar/", Readme = "https://github.com/Myklewz/Glar#readme";
+
+    /// <summary>Opens the page that shows everything Glar does. After installing, only if the page is really there.</summary>
+    public static void OpenTour(bool installed = false)
+    {
+        Task.Run(async () =>
+        {
+            bool there = false;
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+                using var ask = new HttpRequestMessage(HttpMethod.Head, TourPage);
+                there = (await http.SendAsync(ask)).IsSuccessStatusCode;
+            }
+            catch (Exception ex) { Log.Write($"The features page: {ex.Message}"); }
+            if (installed && !there) return;
+            SystemStatus.OpenUri(there ? installed ? TourPage + "?installed" : TourPage : Readme);
+        });
+    }
+
     public static void FinishWelcome()
     {
         Settings.WelcomeShown = true;
@@ -1703,6 +1731,7 @@ internal sealed partial class App : IDisposable
             return;
         }
         Settings.WelcomeShown = true;
+        Settings.TourPending = true;
         Settings.StartWithWindows = true;
         SaveSettings();
         Installer.RelaunchInstalled();

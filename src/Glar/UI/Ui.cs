@@ -114,6 +114,9 @@ internal static class Ui
     /// <summary>The colour of what is on or chosen: Windows' accent colour, or the album cover's.</summary>
     public static Color4 Accent => Album.Tint(WindowsAccent);
 
+    /// <summary>The accent as a colour for text and thin symbols.</summary>
+    public static Color4 AccentInk => Album.Ink(Accent);
+
     /// <summary>The Windows accent colour (from personalisation), softened a little for glass.</summary>
     private static Color4 WindowsAccent
     {

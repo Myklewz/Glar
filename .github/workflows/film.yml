@@ -1,0 +1,35 @@
+name: Film the effects
+
+# Every effect, frame by frame, for the clips on the website. Runs when the effects change.
+on:
+  push:
+    branches: [dev]
+    paths: ["src/Glar/Effects/**", ".github/workflows/film.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  film:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        effect: [shatter, rebuild, hole, shutdown, lockdown, crush, stone, dust, stamp, shredder, compactor]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet build src/Glar/Glar.csproj -c Release -o out
+      - run: |
+          $p = Start-Process out/Glar.exe -ArgumentList "--effects", "clips", "${{ matrix.effect }}", "film" -PassThru -Wait
+          Get-Content clips/effects.txt
+          exit $p.ExitCode
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: film-${{ matrix.effect }}
+          path: clips
+          retention-days: 5

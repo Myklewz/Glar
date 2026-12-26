@@ -223,7 +223,7 @@ internal sealed class NotchView : PopupView
     {
         dc.StrokeCircle(c, r, dc.InkColor(0.2f), 2.6f);
         int n = 40, on = (int)MathF.Ceiling(Math.Clamp(left, 0, 1) * n);
-        var color = paused ? dc.InkColor(0.6f) : Ui.Accent;
+        var color = paused ? dc.InkColor(0.6f) : Ui.AccentInk;
         for (int i = 0; i < on; i++)
         {
             float a = -MathF.PI / 2 + i * 2 * MathF.PI / n, b = -MathF.PI / 2 + (i + 1.15f) * 2 * MathF.PI / n;

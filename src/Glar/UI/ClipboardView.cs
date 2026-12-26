@@ -89,7 +89,7 @@ internal sealed class ClipboardView : PopupView
         }
         var sr = SearchRect;
         Ui.Inset(dc, sr, sr.H / 2, _query.Length > 0);
-        dc.Glyph(Glyphs.Search, new RectF(sr.X + 8, sr.Y, 36, sr.H), 14, _query.Length > 0 ? Ui.Accent : dc.InkColor(0.6f));
+        dc.Glyph(Glyphs.Search, new RectF(sr.X + 8, sr.Y, 36, sr.H), 14, _query.Length > 0 ? Ui.AccentInk : dc.InkColor(0.6f));
         var tr = new RectF(sr.X + 46, sr.Y, sr.W - 60, sr.H);
         dc.Text(_query.Length > 0 ? _query : L.T("clip.search"), tr, 14, dc.InkColor(_query.Length > 0 ? 0.95f : 0.45f));
         if (_caretOn) dc.FillRect(new RectF(tr.X + (_query.Length > 0 ? MathF.Min(dc.MeasureText(_query, 14), tr.W - 4) + 1 : 0), sr.CenterY - 9, 1.5f, 18), dc.InkColor(0.85f));

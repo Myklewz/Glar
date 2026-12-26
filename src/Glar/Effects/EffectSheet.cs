@@ -62,7 +62,37 @@ internal static class EffectSheet
         public void Dispose() { Pen.Dispose(); D2D.Dispose(); DeskPicture.Dispose(); Rtv.Dispose(); Staging.Dispose(); Target.Dispose(); Renderer.Dispose(); }
     }
 
-    public static int Run(string folder, string? only)
+    /// <summary>Every frame of an effect, 24 a second, for the clips on the website.</summary>
+    private static void Clip(Stage s, Effect fx, string folder)
+    {
+        const int Cw = 800, Ch = 500;
+        Directory.CreateDirectory(folder);
+        for (int i = 0; i / 24f < fx.Length + 0.25f; i++)
+        {
+            while (i > 0 && fx.Time < MathF.Min(i / 24f, fx.Length - 0.01f) - 1 / 120f) { fx.Time += 1 / 60f; Frame(s, fx); }
+            if (i == 0) Frame(s, fx);
+            var px = i / 24f > fx.Length ? s.Desk : Over(s.Desk, s.Read());
+            var small = new byte[Cw * Ch * 4];
+            for (int y = 0; y < Ch; y++)
+                for (int x = 0; x < Cw; x++)
+                {
+                    // Each pixel is the average of the 1.6 x 1.6 it stands for.
+                    float x0 = x * 1.6f, y0 = y * 1.6f, sum = 0, a = 0, b = 0, c = 0;
+                    for (int yy = (int)y0; yy < MathF.Min(H, y0 + 1.6f); yy++)
+                        for (int xx = (int)x0; xx < MathF.Min(W, x0 + 1.6f); xx++)
+                        {
+                            float w = (MathF.Min(xx + 1, x0 + 1.6f) - MathF.Max(xx, x0)) * (MathF.Min(yy + 1, y0 + 1.6f) - MathF.Max(yy, y0));
+                            int o = (yy * W + xx) * 4;
+                            a += px[o] * w; b += px[o + 1] * w; c += px[o + 2] * w; sum += w;
+                        }
+                    int d = (y * Cw + x) * 4;
+                    small[d] = (byte)(a / sum); small[d + 1] = (byte)(b / sum); small[d + 2] = (byte)(c / sum); small[d + 3] = 255;
+                }
+            Png.Write(Path.Combine(folder, $"{i:000}.png"), Cw, Ch, small);
+        }
+    }
+
+    public static int Run(string folder, string? only, bool film = false)
     {
         Directory.CreateDirectory(folder);
         using var log = new StreamWriter(Path.Combine(folder, "effects.txt")) { AutoFlush = true };
@@ -76,7 +106,8 @@ internal static class EffectSheet
                 try
                 {
                     using var fx = make(new Demos.Set(stage.Renderer, (d) => stage.Paint(d), stage.DeskPicture));
-                    Film(stage, fx, Path.Combine(folder, name));
+                    if (film) Clip(stage, fx, Path.Combine(folder, name));
+                    else Film(stage, fx, Path.Combine(folder, name));
                     log.WriteLine($"{name}: {fx.Length:0.00} s, drawn in {clock.ElapsedMilliseconds} ms");
                 }
                 catch (Exception ex) { log.WriteLine($"{name}: FAILED {ex}"); }
