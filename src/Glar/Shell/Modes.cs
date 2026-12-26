@@ -72,6 +72,7 @@ internal static class ModeSwitch
             Dark = m.Dark is null ? null : before?.Dark ?? IsDark,
             Quiet = m.Quiet is null ? null : before?.Quiet ?? st.DoNotDisturb,
             Night = m.Night is null || !st.HasNightLight ? null : before?.Night ?? st.NightLight,
+            Music = m.Music is null ? null : before?.Music ?? st.Media?.Playing,
             Volume = m.Volume is null ? null : before?.Volume ?? (int)Math.Round(st.Volume * 100),
             Brightness = m.Brightness is null || !st.Screen.Available ? null : before?.Brightness ?? st.Screen.Value,
         };
