@@ -403,7 +403,7 @@ Setting "ClipboardHistory" $true
 Set-Clipboard "The quick brown fox"; Start-Sleep 1; Set-Clipboard "Second thing that was copied, which is a good deal longer and runs over two lines in the list"; Start-Sleep 1
 $bmp = New-Object System.Drawing.Bitmap 640, 360; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.Clear("DarkOrange"); $g.FillEllipse([System.Drawing.Brushes]::Navy, 200, 60, 240, 240); [System.Windows.Forms.Clipboard]::SetImage($bmp); Start-Sleep 1
 $files = New-Object System.Collections.Specialized.StringCollection; $files.Add("C:\Windows\notepad.exe") | Out-Null; $files.Add("C:\Windows\win.ini") | Out-Null; [System.Windows.Forms.Clipboard]::SetFileDropList($files); Start-Sleep 1
-[W]::SetForegroundWindow($one) | Out-Null; Start-Sleep 1
+$r = Rect $one; [W]::Click($r.L + 80, $r.T + 160); Start-Sleep 1; "typing into: $([W]::GetForegroundWindow() -eq $one)"
 [W]::Keys(0x5B, 0x56); Start-Sleep 2; Shot "h-clip"
 foreach ($c in "FOX".ToCharArray()) { Tap ([byte]$c) }; Start-Sleep 1; Shot "h-clip-search"; Tap 0x0D; Start-Sleep 2
 $typed = ""; for ($k = 0; $k -lt 9 -and -not $typed; $k++) { try { $typed = [IO.File]::ReadAllText("$env:PUBLIC\typed.txt") } catch { }; Start-Sleep -Milliseconds 210 }; "typed: $typed"; Shot "h-clip-pasted"; Check "Win+V pastes the one picked" ($typed -match "quick brown fox")
