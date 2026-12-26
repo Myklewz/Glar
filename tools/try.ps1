@@ -63,7 +63,8 @@ function Logged($pattern) { [bool](Select-String -Path "$dir\log.txt" -Pattern $
 function Pixel($name, $x, $y) { $b = New-Object System.Drawing.Bitmap "$out\$name.png"; $c = $b.GetPixel($x, $y); $b.Dispose(); $c }
 
 if ($Part -eq "monitors") { # A second screen that isn't there: a driver made for this, only ever on this throwaway machine.
-  $zip = "$env:TEMP\idd.zip"; Invoke-WebRequest "https://www.amyuni.com/downloads/usbmmidd_v2.zip" -OutFile $zip -UseBasicParsing
+  $zip = "$env:TEMP\idd.zip"; for ($k = 0; $k -lt 5 -and -not (Test-Path $zip); $k++) { curl.exe -sSfL -m 30 -o $zip "https://www.amyuni.com/downloads/usbmmidd_v2.zip"; if (-not (Test-Path $zip)) { Start-Sleep 5 } }
+  if (-not (Test-Path $zip)) { "FAIL  the driver could not be downloaded"; exit 1 }
   if ((Get-FileHash $zip).Hash -ne "629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51") { "FAIL  the driver is another one than expected"; exit 1 }
   Expand-Archive $zip "$env:TEMP\idd" -Force; $idd = "$env:TEMP\idd\usbmmidd_v2"
   $cert = (Get-AuthenticodeSignature "$idd\usbmmidd.cat").SignerCertificate
