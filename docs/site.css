@@ -231,7 +231,7 @@ footer p { display: flex; flex-wrap: wrap; gap: 10px 30px; }
 .app .tile { display: block; width: 44px; height: 44px; transform: scale(var(--mag, 1)); }
 .app[aria-current]::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 16px; height: 4px; border-radius: 2px; translate: -50% 0; background: currentColor; }
 .get { font-weight: 650; font-size: 15.5px; text-decoration: none; padding: 9px 16px; border-radius: 14px; }
-#clock { font-weight: 650; font-size: 15.5px; font-variant-numeric: tabular-nums; }
+#clock { white-space: nowrap; font-weight: 650; font-size: 15.5px; font-variant-numeric: tabular-nums; }
 .installed .get { display: none; }
 .tip { position: fixed; z-index: 11; bottom: 88px; translate: -50% 0; background: var(--ink); color: var(--paper); font-size: 14.5px; font-weight: 600; padding: 6px 12px; border-radius: 9px; pointer-events: none; white-space: nowrap; }
 .launcher { position: fixed; z-index: 10; left: 50%; bottom: 96px; translate: -50% 0; width: min(560px, calc(100vw - 24px)); max-height: min(520px, calc(100svh - 130px)); padding: 18px; border-radius: 28px; display: grid; grid-template-rows: auto 1fr; gap: 12px; }
