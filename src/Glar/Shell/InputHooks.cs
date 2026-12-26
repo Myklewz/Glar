@@ -25,7 +25,59 @@ internal sealed class InputHooks : IDisposable
     /// <summary>Win+1…9, 0: wParam is the slot (0-based).</summary>
     public const uint WM_HOOK_WINNUM = Native.WM_APP + 22;
     public const uint WM_HOOK_ALTF4 = Native.WM_APP + 28;
+    /// <summary>Alt+Tab is ours: wParam says what was pressed (see <see cref="Switch"/>).</summary>
+    public const uint WM_HOOK_SWITCH = Native.WM_APP + 29;
+    public const uint WM_HOOK_WINV = Native.WM_APP + 30;
+    public enum Switch { Next, Back, Up, Down, Take, Cancel, Close }
     private const ushort MaskKey = 0xE8;
+
+    /// <summary>Alt+Tab opens Glar's switcher.</summary>
+    public volatile bool OwnSwitcher;
+    /// <summary>The switcher is up: arrows, Enter and Escape are for it too, until Alt is let go.</summary>
+    public volatile bool Switching;
+    /// <summary>Win+V opens Glar's clipboard history.</summary>
+    public volatile bool OwnClipboard;
+
+    /// <summary>Returns true when the key was for the switcher.</summary>
+    private bool SwitcherKey(uint vk, bool down)
+    {
+        bool shift = Native.GetAsyncKeyState(Native.VK_SHIFT) < 0;
+        void Say(Switch what) => Native.PostMessageW(_target, WM_HOOK_SWITCH, (nint)(int)what, 0);
+        if (!Switching)
+        {
+            if (!down || vk != Native.VK_TAB || !OwnSwitcher || HoldSwitcher || _winDown
+                || Native.GetAsyncKeyState(Native.VK_MENU) >= 0 || Native.GetAsyncKeyState(Native.VK_CONTROL) < 0) return false;
+            Switching = true;
+            Native.SendKeys((MaskKey, false), (MaskKey, true)); // or the app in front takes the lone Alt for its menu
+            Say(shift ? Switch.Back : Switch.Next);
+            return true;
+        }
+        if (!down)
+        {
+            if (vk is Native.VK_MENU or 0xA4 or 0xA5)
+            {
+                Switching = false;
+                Say(Switch.Take);
+            }
+            return false; // the others may come up for whoever saw them go down
+        }
+        Switch? what = vk switch
+        {
+            Native.VK_TAB => shift ? Switch.Back : Switch.Next,
+            Native.VK_RIGHT => Switch.Next,
+            Native.VK_LEFT => Switch.Back,
+            Native.VK_UP => Switch.Up,
+            Native.VK_DOWN => Switch.Down,
+            Native.VK_DELETE => Switch.Close,
+            Native.VK_RETURN => Switch.Take,
+            Native.VK_ESCAPE => Switch.Cancel,
+            _ => null,
+        };
+        if (what is null) return false;
+        if (what is Switch.Take or Switch.Cancel) Switching = false;
+        Say(what.Value);
+        return true;
+    }
 
     /// <summary>tools/try.ps1 clicks with made-up input.</summary>
     private static readonly bool TakeInjected = Environment.GetEnvironmentVariable("GLAR_TRACE") == "1";
@@ -74,7 +126,7 @@ internal sealed class InputHooks : IDisposable
     private void Install()
     {
         if (_kbHook != 0 || _mouseHook != 0) return;
-        _winDown = _otherKey = false;
+        _winDown = _otherKey = Switching = false;
         nint module = Native.GetModuleHandleW(null);
         _kbHook = Native.SetWindowsHookExW(Native.WH_KEYBOARD_LL, _kbProc!, module, 0);
         _mouseHook = Native.SetWindowsHookExW(Native.WH_MOUSE_LL, _mouseProc!, module, 0);
@@ -121,6 +173,7 @@ internal sealed class InputHooks : IDisposable
                 _slotKey = 0;
                 return 1; // its press was ours too
             }
+            if ((!injected || TakeInjected) && k.vkCode != MaskKey && SwitcherKey(k.vkCode, down)) return 1;
             if (HoldSwitcher && down)
             {
                 bool alt = Native.GetAsyncKeyState(Native.VK_MENU) < 0;
@@ -137,7 +190,7 @@ internal sealed class InputHooks : IDisposable
                 try { Screenshot?.Invoke(); } catch (Exception ex) { Log.Write($"Screenshot key: {ex.Message}"); }
             }
 
-            if (!injected)
+            if (!injected || TakeInjected && k.vkCode != MaskKey)
             {
                 if (down && k.vkCode == 0x73 /* F4 */ && Native.GetAsyncKeyState(Native.VK_MENU) < 0) Native.PostMessageW(_target, WM_HOOK_ALTF4, 0, 0);
                 if (isWin && down)
@@ -149,6 +202,16 @@ internal sealed class InputHooks : IDisposable
                     _otherKey = true;
                     bool alone = Native.GetAsyncKeyState(Native.VK_SHIFT) >= 0 && Native.GetAsyncKeyState(Native.VK_CONTROL) >= 0
                                  && Native.GetAsyncKeyState(Native.VK_MENU) >= 0;
+                    if (OwnClipboard && alone && k.vkCode == 'V')
+                    {
+                        if (_slotKey != k.vkCode)
+                        {
+                            _slotKey = k.vkCode;
+                            Native.SendKeys((MaskKey, false), (MaskKey, true));
+                            Native.PostMessageW(_target, WM_HOOK_WINV, 0, 0);
+                        }
+                        return 1;
+                    }
                     if (InterceptWinKey && alone && k.vkCode is >= 0x30 and <= 0x39)
                     {
                         // Win+1…9, 0: our apps, in dock order. The key is swallowed (the hidden

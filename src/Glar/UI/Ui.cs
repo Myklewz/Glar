@@ -7,7 +7,7 @@ using Vortice.Mathematics;
 
 namespace Glar;
 
-internal enum Placement { AboveDock, AtPoint, Center }
+internal enum Placement { AboveDock, AtPoint, Center, TopCenter }
 
 /// <summary>A glass popup: the launcher, menus, flyouts. Knows its size; the app places it.</summary>
 internal abstract class PopupView : PanelView
@@ -23,6 +23,9 @@ internal abstract class PopupView : PanelView
     public Native.POINT Anchor;
     public float AnchorGap = 12;
     public Vector2 PlacedSize;
+    /// <summary>For panels that don't belong to a dock: the monitor they are on, and its scale.</summary>
+    public Native.RECT? OwnScreen;
+    public float? OwnScale;
 
     // Size changes glide: the glass springs from the old size to the new one.
     internal Spring SizeW = new(0, 420, 40), SizeH = new(0, 420, 40);
@@ -424,6 +427,49 @@ internal static class Ui
         if (accent) AccentSurface(dc, r, rad, 1, hover, pressed);
         else HoverFill(dc, r, rad, hover, pressed);
         dc.Glyph(glyph, r, glyphSize, accent ? White : dc.InkColor(hover ? 1f : 0.88f));
+    }
+
+    /// <summary>A few options side by side in a groove, the chosen one raised. pos glides to the choice.</summary>
+    public static void Segments(DrawContext dc, RectF bar, string[] labels, int chosen, float pos, Func<RectF, bool> hover)
+    {
+        Inset(dc, bar, 12, false);
+        if (chosen >= 0) Raised(dc, Segment(bar, 0, labels.Length) is var a ? (a with { X = a.X + pos * a.W }).Inflate(-1) : bar, 9, 1.3f);
+        for (int i = 0; i < labels.Length; i++)
+        {
+            var r = Segment(bar, i, labels.Length);
+            if (i != chosen && hover(r)) dc.FillRound(r, 9, dc.InkColor(0.06f));
+            dc.Text(labels[i], r.Inflate(-4, 0), 12, dc.InkColor(i == chosen ? 0.96f : 0.62f), HAlign.Center, i == chosen ? FontWeight.SemiBold : FontWeight.Normal);
+        }
+    }
+
+    public static RectF Segment(RectF bar, int i, int n)
+    {
+        var s = bar.Inflate(-3);
+        return new RectF(s.X + i * s.W / n, s.Y, s.W / n, s.H);
+    }
+
+    /// <summary>The music as small bars that move with it; at rest they are dots.</summary>
+    public static void Bars(DrawContext dc, RectF r, int count, Color4 color, bool playing)
+    {
+        float w = r.W / (count * 2 - 1);
+        for (int i = 0; i < count; i++)
+        {
+            float v = playing ? Spectrum.Band(i * (Spectrum.Count - 2) / Math.Max(1, count - 1)) : 0;
+            float h = MathF.Max(w, r.H * v);
+            dc.FillRound(new RectF(r.X + i * 2 * w, r.CenterY - h / 2, w, h), w / 2, color);
+        }
+    }
+
+    /// <summary>An album cover, or a note on the accent colour where there is none.</summary>
+    public static void Cover(DrawContext dc, RectF r, float radius, IconImage? art, float glyph)
+    {
+        if (art is not null) dc.ImageRound(art, r, radius);
+        else
+        {
+            dc.FillRoundGradient(r, radius, (0, WithAlpha(Accent, 0.9f)), (1, WithAlpha(Accent, 0.55f)));
+            dc.Glyph(Glyphs.Music, r, glyph, new Color4(1, 1, 1, 0.95f));
+        }
+        RaisedRim(dc, r, radius, 0.8f);
     }
 
     /// <summary>Lower-case, accent-free, for search.</summary>

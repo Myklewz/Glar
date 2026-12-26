@@ -1,5 +1,5 @@
 # Runs Glar on this desktop, uses it, takes screenshots and collects its log.
-param([string]$Exe, [ValidateSet("windows", "files", "drag", "apps", "look", "monitors")][string]$Part = "windows")
+param([string]$Exe, [ValidateSet("windows", "files", "drag", "apps", "look", "monitors", "extras", "edges")][string]$Part = "windows")
 $ErrorActionPreference = "Continue"
 $out = New-Item -ItemType Directory -Force try-out
 $script:failed = @()
@@ -368,6 +368,103 @@ Push-Location $idd; & .\deviceinstaller64.exe enableidd 0 | Out-Host; Pop-Locati
 Push-Location $idd; & .\deviceinstaller64.exe enableidd 1 | Out-Host; Pop-Location; Start-Sleep 9
 "screens: $((Screens) -join ' | ')"; Wide "m-replugged"; Check "and it is back with the screen" ($null -ne (Item "^On2 Launcher"))
 }
+}
+
+# Windows to switch between, one with a box to type in
+@'
+param($title, $x, $color, $box)
+Add-Type -A System.Windows.Forms, System.Drawing
+$f = New-Object Windows.Forms.Form; $f.Text = $title; $f.StartPosition = "Manual"; $f.Location = New-Object Drawing.Point $x, 90; $f.Size = New-Object Drawing.Size 420, 300; $f.BackColor = $color
+if ($box) { $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = "Fill"; $t.Font = New-Object Drawing.Font("Segoe UI", 16); $f.Controls.Add($t)
+  $w = New-Object Windows.Forms.Timer; $w.Interval = 300; $w.Add_Tick({ Set-Content "$env:PUBLIC\typed.txt" $t.Text }); $w.Start() }
+$f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
+'@ | Set-Content "$env:PUBLIC\win.ps1"
+function Window($title, $x, $color, $box) { Start-Process powershell -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "$env:PUBLIC\win.ps1", $title, $x, $color, $box; for ($k = 0; $k -lt 30 -and -not ([W]::FindWindowW($null, $title)).ToInt64(); $k++) { Start-Sleep -Milliseconds 300 }; Start-Sleep 1; [W]::FindWindowW($null, $title) }
+function Down($k) { [W]::keybd_event([byte]$k,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+function Up($k) { [W]::keybd_event([byte]$k,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+function Tap($k) { Down $k; Up $k }
+
+if ($Part -eq "extras") {
+# Alt+Tab
+Setting "AltTab" $true
+$one = Window "First window" 60 "SteelBlue" 1; $two = Window "Second window" 300 "IndianRed" ""; $three = Window "Third window" 520 "SeaGreen" ""
+[W]::SetForegroundWindow($three) | Out-Null; Start-Sleep 1; [W]::SetForegroundWindow($two) | Out-Null; Start-Sleep 1
+Down 0x12; Tap 0x09; Up 0x12; Start-Sleep 1; "in front: $([W]::GetForegroundWindow()), wanted $three"
+Check "a quick Alt+Tab goes to the last window" ([W]::GetForegroundWindow() -eq $three)
+Down 0x12; Tap 0x09; Start-Sleep 1; Shot "h-switch"; Tap 0x09; Start-Sleep -Milliseconds 500; Shot "h-switch-2"; Tap 0x1B; Start-Sleep -Milliseconds 400; Up 0x12; Start-Sleep 1; Shot "h-switch-off"
+Check "Escape leaves things as they were" ([W]::GetForegroundWindow() -eq $three)
+Down 0x12; Tap 0x09; Start-Sleep -Milliseconds 700; Tap 0x09; Tap 0x25; Up 0x12; Start-Sleep 1
+Check "arrows move the choice" ([W]::GetForegroundWindow() -eq $two)
+[W]::PostMessageW($three, 0x112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null; Start-Sleep 2 # minimised
+Down 0x12; Tap 0x09; Start-Sleep 1; Shot "h-switch-min"; Down 0x10; Tap 0x09; Tap 0x09; Up 0x10; Start-Sleep -Milliseconds 500; Shot "h-switch-back"; Up 0x12; Start-Sleep 2
+
+# The clipboard
+Setting "ClipboardHistory" $true
+Set-Clipboard "The quick brown fox"; Start-Sleep 1; Set-Clipboard "Second thing that was copied, which is a good deal longer and runs over two lines in the list"; Start-Sleep 1
+$bmp = New-Object System.Drawing.Bitmap 640, 360; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.Clear("DarkOrange"); $g.FillEllipse([System.Drawing.Brushes]::Navy, 200, 60, 240, 240); [System.Windows.Forms.Clipboard]::SetImage($bmp); Start-Sleep 1
+$files = New-Object System.Collections.Specialized.StringCollection; $files.Add("C:\Windows\notepad.exe") | Out-Null; $files.Add("C:\Windows\win.ini") | Out-Null; [System.Windows.Forms.Clipboard]::SetFileDropList($files); Start-Sleep 1
+[W]::SetForegroundWindow($one) | Out-Null; Start-Sleep 1
+[W]::Keys(0x5B, 0x56); Start-Sleep 2; Shot "h-clip"
+foreach ($c in "FOX".ToCharArray()) { Tap ([byte]$c) }; Start-Sleep 1; Shot "h-clip-search"; Tap 0x0D; Start-Sleep 2
+$typed = Get-Content "$env:PUBLIC\typed.txt" -Raw; "typed: $typed"; Shot "h-clip-pasted"; Check "Win+V pastes the one picked" ($typed -match "quick brown fox")
+
+# Music: a pretend song
+Setting "Notch" $true; Play "song"; Start-Sleep 2; Shot "h-notch-peek"; Start-Sleep 4; Shot "h-notch"
+[W]::SetCursorPos([W]::W0 / 2, 8) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 2; Shot "h-notch-open"; [W]::SetCursorPos(20, 500) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 2
+Setting "AlbumColors" $true; Burst "h-album" 3 300
+Play "volume"; Start-Sleep 2; Shot "h-volume"; [W]::Click(5, 500); Start-Sleep 1
+Play "player"; Start-Sleep 2; Shot "h-player"; Setting "Lyrics" $true; Burst "h-lyrics" 3 900
+$s = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json; "player at $($s.PlayerX), $($s.PlayerY)"
+[W]::Fling($s.PlayerX + 60, $s.PlayerY + 60, -300, 140, 12); Start-Sleep 2; Shot "h-player-moved"; $s2 = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json; "then at $($s2.PlayerX), $($s2.PlayerY)"
+Check "the player can be dragged" ($s2.PlayerX -lt $s.PlayerX - 100); Play "player"; Start-Sleep 1
+
+# A timer, notifications
+Play "timer"; Start-Sleep 2; Shot "h-timer"; [W]::SetCursorPos([W]::W0 / 2, 8) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 2; Shot "h-timer-open"
+[W]::SetCursorPos(20, 500) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 10; Shot "h-timer-done"; Check "the timer rings" (Logged "Timer done")
+[W]::Click([W]::W0 / 2, 24); Start-Sleep 2; Shot "h-timer-gone"
+Setting "NotchToasts" $true; Play "note"; Start-Sleep 2; Shot "h-note"; Start-Sleep 5
+$xml = New-Object -TypeName System.Xml.XmlDocument
+powershell -NoProfile -Command '[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] > $null; $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(2); $t = $x.GetElementsByTagName("text"); $t.Item(0).AppendChild($x.CreateTextNode("Real one")) > $null; $t.Item(1).AppendChild($x.CreateTextNode("From Windows itself")) > $null; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe").Show([Windows.UI.Notifications.ToastNotification]::new($x))'
+Start-Sleep 3; Shot "h-toast"
+
+# Modes
+function Quiet { (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" -ErrorAction SilentlyContinue).NOC_GLOBAL_SETTING_TOASTS_ENABLED -eq 0 }
+Play "modes"; Start-Sleep 2; Shot "h-modes"; [W]::Click(5, 500); $was = Quiet
+Play "mode"; Start-Sleep 2; Shot "h-mode-on"; $on = Quiet; Play "control"; Start-Sleep 2; Shot "h-control"; [W]::Click(5, 500); Play "mode"; Start-Sleep 2; $off = Quiet
+"quiet: $was, $on, $off"; Check "a mode turns things on" $on; Check "and puts them back" ($off -eq $was)
+
+# The small ones, and own pictures
+Setting "ClockSeconds" $true; Setting "DimMinimized" $true; New-Item -ItemType Directory -Force "$dir\pictures" | Out-Null; $bmp.Save("$dir\pictures\own.png")
+Add-Type -AssemblyName PresentationCore, WindowsBase
+$enc = New-Object System.Windows.Media.Imaging.GifBitmapEncoder
+foreach ($c in 40, 120, 220) { $px = New-Object byte[] (64 * 64 * 4); for ($i = 0; $i -lt $px.Length; $i += 4) { $px[$i] = $c; $px[$i + 1] = 80; $px[$i + 2] = 255 - $c; $px[$i + 3] = 255 }; $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create([System.Windows.Media.Imaging.BitmapSource]::Create(64, 64, 96, 96, [System.Windows.Media.PixelFormats]::Bgra32, $null, $px, 256))) }
+$fs = [IO.File]::Create("$dir\pictures\own.gif"); $enc.Save($fs); $fs.Close(); $np.Refresh()
+$charmap = (Get-Item C:\Windows\System32\charmap.exe).FullName
+Setting "Pictures" @{ launcher = "own.png"; "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\charmap.exe" = "own.gif"; "exe:$charmap" = "own.gif" }; Burst "h-pictures" 3 130
+Check "the pictures load" (-not (Logged "Picture own"))
+Play "extras"; Start-Sleep 2; Shot "h-extras"; [W]::Click(5, 500); Start-Sleep 1
+Add-Type 'using System; using System.Runtime.InteropServices; public static class Fl { [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr h, bool b); }'
+[W]::SetForegroundWindow($one) | Out-Null; Start-Sleep 1; [Fl]::FlashWindow($two, $true) | Out-Null; Start-Sleep -Milliseconds 150; Burst "h-hop" 5 90
+}
+
+if ($Part -eq "edges") {
+$one = Window "First window" 260 "SteelBlue" 1
+foreach ($edge in "left", "top", "right", "bottom") {
+  Setting "DockEdge" $edge; [W]::SetCursorPos(500, 420) | Out-Null; Start-Sleep 1; Shot "i-$edge"
+  $l = Item "^Launcher"; "launcher at $($l.X), $($l.Y)"
+  Check "$edge`: the dock is there" $(switch ($edge) { "left" { $l.X -lt 80 } "right" { $l.X -gt [W]::W0 - 80 } "top" { $l.Y -lt 80 } "bottom" { $l.Y -gt [W]::H0 - 80 } })
+  [W]::Click($l.X, $l.Y); Start-Sleep 2; Shot "i-$edge-launcher"; [W]::Click(500, 760 - 755 * ($edge -ne "top")); Start-Sleep 1
+  [W]::SetForegroundWindow($one) | Out-Null; Start-Sleep 1; $i = Get-Content "$dir\trace.txt" | Where-Object { $_ -match "^App.*PowerShell" } | Select-Object -First 1
+  if ($i) { $f = $i -split "`t"; [W]::Click([int]$f[2], [int]$f[3]); Burst "i-$edge-min" 5 30; Start-Sleep 1; Check "$edge`: it minimises" ([W]::IsIconic($one))
+    [W]::Click([int]$f[2], [int]$f[3]); Start-Sleep 3; Check "$edge`: it comes back" (-not [W]::IsIconic($one)); Shot "i-$edge-hover" } else { Check "$edge`: the app is on the dock" $false }
+  [W]::SetCursorPos(500, 420) | Out-Null; [W]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep 1; Play "settings"; Start-Sleep 2; Shot "i-$edge-settings"; [W]::Click(5, 5); Start-Sleep 1
+}
+# A dock at the side with more on it than fits
+$apps = Get-ChildItem C:\Windows\System32\*.exe | Where-Object { $_.Name -match "^(calc|cmd|control|dxdiag|mspaint|mstsc|notepad|osk|perfmon|regedit|resmon|taskmgr|write|magnify|narrator|snippingtool|msinfo32|cleanmgr|charmap|colorcpl)\.exe$" } | ForEach-Object { "exe:" + $_.FullName }
+Setting "Pinned" @($apps); Setting "DockEdge" "left"; Start-Sleep 2; Shot "i-many"
+$n = @(Get-Content "$dir\trace.txt" | Where-Object { $_ -match "^(App|Launcher|Clock|Desktop)" } | ForEach-Object { [int]($_ -split "`t")[3] }); "from $(($n | Measure-Object -Minimum).Minimum) to $(($n | Measure-Object -Maximum).Maximum), $($n.Count) items"
+Check "everything fits" ((($n | Measure-Object -Minimum).Minimum -gt 0) -and (($n | Measure-Object -Maximum).Maximum -lt [W]::H0))
+Setting "Pinned" @(); Setting "DockEdge" "bottom"
 }
 
 Check "the wallpaper loads" (-not (Logged "Wallpaper could not"))

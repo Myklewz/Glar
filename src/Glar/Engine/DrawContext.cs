@@ -475,6 +475,17 @@ internal static class Glyphs
     public const string Monitor = "\uE7F4";
     public const string Color = "\uE790";
     public const string Genie = "\uE73F";
+    public const string Extras = "\uEA86";
+    public const string Modes = "\uE71D";
+    public const string Clipboard = "\uE77F";
+    public const string Timer = "\uE916";
+    public const string Lyrics = "\uE8BD";
+    public const string PopOut = "\uE8A7";
+    public const string Trash = "\uE74D";
+    public const string Edit = "\uE70F";
+    public const string Add = "\uE710";
+    public const string Bell = "\uEA8F";
+    public const string Switcher = "\uE7C4";
 
     public static string Battery(int percent, bool charging)
     {

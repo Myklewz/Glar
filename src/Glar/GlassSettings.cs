@@ -139,6 +139,39 @@ internal sealed class AppSettings
     public string DockMonitor { get; set; } = "follow";
     /// <summary>The glass reacts: a lens and light under the mouse, ripples on click, icon colours in the glass.</summary>
     public bool LivingGlass { get; set; } = true;
+    /// <summary>The edge of the screen the dock is at: "bottom", "top", "left" or "right".</summary>
+    public string DockEdge { get; set; } = "bottom";
+
+    // The extras. What changes how Windows behaves, or shows something new, is off until asked for.
+    /// <summary>Alt+Tab opens Glar's own switcher.</summary>
+    public bool AltTab { get; set; }
+    /// <summary>Remembers what was copied, and Win+V opens the list.</summary>
+    public bool ClipboardHistory { get; set; }
+    /// <summary>The notch at the top of the main screen (a running timer shows there either way).</summary>
+    public bool Notch { get; set; }
+    /// <summary>New notifications show in the notch too.</summary>
+    public bool NotchToasts { get; set; }
+    /// <summary>The dock takes the colours of the album cover and moves with the music.</summary>
+    public bool AlbumColors { get; set; }
+    /// <summary>The music player looks up synced lyrics (sends title and artist to lrclib.net).</summary>
+    public bool Lyrics { get; set; }
+    public bool ClockSeconds { get; set; }
+    /// <summary>Apps whose windows are all minimised are paler.</summary>
+    public bool DimMinimized { get; set; }
+    /// <summary>An app that wants attention hops.</summary>
+    public bool AttentionBounce { get; set; } = true;
+    /// <summary>The music player was open, and where (screen pixels) and how large.</summary>
+    public bool PlayerOpen { get; set; }
+    public int PlayerX { get; set; } = int.MinValue;
+    public int PlayerY { get; set; }
+    public double PlayerZoom { get; set; } = 1;
+    /// <summary>Own pictures: an app id, or "launcher", and the file in the pictures folder.</summary>
+    public Dictionary<string, string> Pictures { get; set; } = [];
+    public List<Mode>? Modes { get; set; }
+    public string ActiveMode { get; set; } = "";
+    /// <summary>How things were before the mode that is on, to go back to.</summary>
+    public Mode? BeforeMode { get; set; }
+
     /// <summary>The first-run welcome has been seen.</summary>
     public bool WelcomeShown { get; set; }
 
@@ -181,6 +214,9 @@ internal sealed class AppSettings
         s.Pinned ??= [];
         s.EffectsOff ??= [];
         s.GlassColor ??= "#0B0B0D";
+        s.Pictures ??= [];
+        s.DockEdge ??= "bottom";
+        s.PlayerZoom = Math.Clamp(s.PlayerZoom, 0.7, 1.8);
         return s;
     });
 

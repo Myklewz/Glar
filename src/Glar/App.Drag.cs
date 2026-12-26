@@ -31,12 +31,16 @@ internal sealed partial class App
         a._ghost?.MoveTo(pt);
         var dock = a.DockOn(a._monitor);
         bool over = dock.W > 0 && dock.Inflate(10 * a.Scale, 16 * a.Scale).Contains(new Vector2(pt.X, pt.Y));
-        if (over && dock.W > 0) pt = new Native.POINT(pt.X, (int)Math.Clamp(pt.Y, dock.Y + 1, dock.Bottom - 1));
+        if (over && dock.W > 0) pt = Into(dock, pt);
         if (over && !a._appDragOver) a._dockView.DragEnter(a._appDrag, pt, 0);
         else if (over) a._dockView.DragOver(pt, 0);
         else if (a._appDragOver) a._dockView.DragLeave();
         a._appDragOver = over;
     }
+
+    /// <summary>A point close to the dock counts as on it.</summary>
+    private static Native.POINT Into(RectF dock, Native.POINT p) =>
+        new((int)Math.Clamp(p.X, dock.X + 1, dock.Right - 1), (int)Math.Clamp(p.Y, dock.Y + 1, dock.Bottom - 1));
 
     public static void DropApp()
     {
@@ -56,7 +60,7 @@ internal sealed partial class App
         _ghost = null;
         if (!over || !Native.GetCursorPos(out var pt)) return;
         var dock = DockOn(_monitor);
-        pt = new Native.POINT(pt.X, (int)Math.Clamp(pt.Y, dock.Y + 1, dock.Bottom - 1));
+        pt = Into(dock, pt);
         if (drop) _dockView.Drop(what, pt, 0);
         else _dockView.DragLeave();
     }

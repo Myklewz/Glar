@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace Glar;
 
+internal enum Edge { Bottom, Top, Left, Right }
+
 /// <summary>One dock, on one monitor.</summary>
 internal sealed class DockSlot
 {
@@ -115,14 +117,52 @@ internal sealed partial class App
         return list;
     }
 
-    /// <summary>Each dock's window spans the bottom of its monitor; the glass inside it sizes itself.</summary>
+    /// <summary>The edge of the screen the docks are at.</summary>
+    public static Edge Edge => Current._settings.DockEdge switch { "top" => Edge.Top, "left" => Edge.Left, "right" => Edge.Right, _ => Edge.Bottom };
+
+    /// <summary>How many pixels a point is from the docks' edge of this monitor.</summary>
+    private static int FromEdge(Native.RECT m, Native.POINT p) => Edge switch
+    {
+        Edge.Top => p.Y - m.Top,
+        Edge.Left => p.X - m.Left,
+        Edge.Right => m.Right - 1 - p.X,
+        _ => m.Bottom - 1 - p.Y,
+    };
+
+    /// <summary>The dock's place in screen pixels, down to the edge of the screen, with some room (DIPs) at its ends and beside it.</summary>
+    private static Native.RECT ZoneOf(DockSlot d, float ends, float beside)
+    {
+        var g = d.Panel.Glass;
+        var b = d.Panel.Bounds;
+        float s = d.Scale;
+        var r = new Native.RECT(b.Left + (int)(g.X * s), b.Top + (int)(g.Y * s), b.Left + (int)(g.Right * s), b.Top + (int)(g.Bottom * s));
+        int e = (int)(ends * s), o = (int)(beside * s);
+        return Edge switch
+        {
+            Edge.Top => new(r.Left - e, d.Rect.Top, r.Right + e, r.Bottom + o),
+            Edge.Left => new(d.Rect.Left, r.Top - e, r.Right + o, r.Bottom + e),
+            Edge.Right => new(r.Left - o, r.Top - e, d.Rect.Right, r.Bottom + e),
+            _ => new(r.Left - e, r.Top - o, r.Right + e, d.Rect.Bottom),
+        };
+    }
+
+    /// <summary>Each dock's window spans its edge of the monitor; the glass inside it sizes itself.</summary>
     private void LayoutDock()
     {
         foreach (var d in _docks)
         {
-            int h = (int)Math.Ceiling(DockView.WindowHeight * d.Scale);
-            d.Panel.SetBounds(new Native.RECT(d.Rect.Left, d.Rect.Bottom - h, d.Rect.Right, d.Rect.Bottom));
-            d.Panel.ZoomOrigin = new Vector2(d.Rect.Width / d.Scale / 2, DockView.WindowHeight);
+            int h = (int)Math.Ceiling(DockView.WindowDepth * d.Scale);
+            var m = d.Rect;
+            float w = m.Width / d.Scale, t = m.Height / d.Scale;
+            var (at, from) = Edge switch
+            {
+                Edge.Top => (new Native.RECT(m.Left, m.Top, m.Right, m.Top + h), new Vector2(w / 2, 0)),
+                Edge.Left => (new Native.RECT(m.Left, m.Top, m.Left + h, m.Bottom), new Vector2(0, t / 2)),
+                Edge.Right => (new Native.RECT(m.Right - h, m.Top, m.Right, m.Bottom), new Vector2(DockView.WindowDepth, t / 2)),
+                _ => (new Native.RECT(m.Left, m.Bottom - h, m.Right, m.Bottom), new Vector2(w / 2, DockView.WindowDepth)),
+            };
+            d.Panel.SetBounds(at);
+            d.Panel.ZoomOrigin = from;
         }
     }
 

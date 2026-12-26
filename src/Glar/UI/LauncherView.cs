@@ -29,7 +29,7 @@ internal sealed class LauncherView : PopupView
     private string? _pressedButton;
     private bool _keyboardNav;
 
-    private enum ResultKind { Calc, App, Window, Setting, File, Web }
+    private enum ResultKind { Timer, Calc, App, Window, Setting, File, Web }
     private sealed record SearchResult(ResultKind Kind, string Title, string Sub, AppEntry? App = null,
         TrackedWindow? Window = null, string? Path = null, string? Uri = null);
     private List<SearchResult> _list = new();
@@ -111,6 +111,8 @@ internal sealed class LauncherView : PopupView
         string q = Ui.Fold(raw);
         var list = new List<SearchResult>();
 
+        if (Countdowns.Parse(raw) is > 0 and var seconds)
+            list.Add(new SearchResult(ResultKind.Timer, L.T("timer.start", Countdown.Format(seconds)), L.T("timer"), Uri: seconds.ToString()));
         if (Calculator.TryEvaluate(raw, out double v))
         {
             list.Add(new SearchResult(ResultKind.Calc, "= " + Calculator.Format(v), L.T("calc.copy")));
@@ -422,6 +424,7 @@ internal sealed class LauncherView : PopupView
                 {
                     ResultKind.Setting => Glyphs.Settings,
                     ResultKind.Web => Glyphs.Globe,
+                    ResultKind.Timer => Glyphs.Timer,
                     _ => "",
                 };
                 if (res.Kind == ResultKind.Calc) dc.Text("=", iconBox, 17, new Color4(1, 1, 1, 1), HAlign.Center, FontWeight.SemiBold);
@@ -450,6 +453,10 @@ internal sealed class LauncherView : PopupView
                 if (Calculator.CopyText(value)) App.ShowToast(L.T("copied", value));
                 break;
             }
+            case ResultKind.Timer:
+                App.ClosePopups();
+                Countdowns.Start(int.Parse(res.Uri!));
+                break;
             case ResultKind.App:
                 LaunchApp(res.App!);
                 break;

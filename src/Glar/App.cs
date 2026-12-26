@@ -149,6 +149,7 @@ internal sealed partial class App : IDisposable
         }
         _hooks = new InputHooks(_hwnd) { Screenshot = OnScreenshotKey };
         _hooks.InterceptWinKey = _settings.WinKeyOpensLauncher;
+        ApplyExtras();
         _hooks.Start();
         // Only the installed copy starts with Windows: a copy tried from Downloads mustn't register itself.
         if (Installer.RunningInstalled || !_settings.StartWithWindows || _settings.RunAsAdmin && Elevation.IsSelfElevated) SystemStatus.SetStartWithWindows(_settings.StartWithWindows);
@@ -205,6 +206,7 @@ internal sealed partial class App : IDisposable
         _folderStack = Add(new StackView(), "Folder", false);
         _welcome = Add(new WelcomeView(), "Welcome", true);
         _settingsPanel = Add(new SettingsView(), "Settings", true);
+        CreateExtras();
         _menu = Add(new MenuView(), "Menu", false);
         _tooltip = Add(new TooltipView(), "Tooltip", false);
         LayoutDock();
@@ -384,6 +386,7 @@ internal sealed partial class App : IDisposable
             try { a(); } catch (Exception ex) { Log.Write($"Posted action: {ex.Message}"); }
         }
         ToolsTimer(t);
+        ExtrasTimer(t);
         WatchAppDrag();
         foreach (var d in _docks) UpdateDockVisibility(d, t);
         WatchScreenshot(t);
@@ -544,11 +547,9 @@ internal sealed partial class App : IDisposable
             var m = d.Rect;
             bool onMonitor = pt.X >= m.Left && pt.X < m.Right && pt.Y >= m.Top && pt.Y < m.Bottom;
             float s = d.Scale;
-            // "Almost touching" the bottom is enough: the last few pixels of the screen.
-            bool atEdge = onMonitor && pt.Y >= m.Bottom - (int)Math.Ceiling(6 * s);
-            var g = d.Panel.Glass;
-            int gl = d.Panel.Bounds.Left + (int)((g.X - 40) * s), gr = d.Panel.Bounds.Left + (int)((g.Right + 40) * s);
-            bool overDock = onMonitor && pt.X >= gl && pt.X <= gr && pt.Y >= d.View.GlassTopScreen - (int)(30 * s);
+            // "Almost touching" the edge is enough: the last few pixels of the screen.
+            bool atEdge = onMonitor && FromEdge(m, pt) < (int)Math.Ceiling(6 * s);
+            bool overDock = onMonitor && ZoneOf(d, 40, 30).Contains(pt.X, pt.Y);
             bool popup = AnyPopupOpen && d == _at;
             if (atEdge || overDock && d.Revealed)
             {
@@ -693,11 +694,7 @@ internal sealed partial class App : IDisposable
     private static void CheckMaximized(DockSlot d)
     {
         if (BossActive) { d.Maximized = false; return; }
-        float s = d.Scale;
-        var g = d.Panel.Glass;
-        var strip = new Native.RECT(
-            d.Panel.Bounds.Left + (int)((g.X - 20) * s), d.View.GlassTopScreen - (int)(8 * s),
-            d.Panel.Bounds.Left + (int)((g.Right + 20) * s), d.Rect.Bottom);
+        var strip = ZoneOf(d, 20, 8);
         bool zoomed = false;
         uint own = (uint)Environment.ProcessId;
         var mon = d.Rect;
@@ -777,6 +774,7 @@ internal sealed partial class App : IDisposable
             {
                 if ((int)wParam == 100) OpenEffects();
                 else if ((int)wParam == 105) OpenSettings();
+                else if ((int)wParam is >= 106 and <= 115) TryExtra((int)wParam);
                 else if ((int)wParam > 100) { if (_tracing) TryOut((int)wParam); }
                 else if ((int)wParam >= 0 && (int)wParam < EffectList.Length) Demo(EffectList[(int)wParam].Key);
                 return 0;
@@ -790,6 +788,12 @@ internal sealed partial class App : IDisposable
                     return 0;
                 case InputHooks.WM_HOOK_WINNUM:
                     if (!_fullscreen) { if (_stack.Count == 0) UseDock(DockAtPointer()); _dockView.ActivateSlot((int)wParam); }
+                    return 0;
+                case InputHooks.WM_HOOK_SWITCH:
+                    OnSwitchKey((InputHooks.Switch)(int)wParam);
+                    return 0;
+                case InputHooks.WM_HOOK_WINV:
+                    if (!_fullscreen && !BossActive) { if (_stack.Count == 0) UseDock(DockAtPointer()); OpenClipboard(); }
                     return 0;
                 case InputHooks.WM_HOOK_MOUSEDOWN:
                     OnGlobalMouseDown(Native.LoWordSigned(lParam), Native.HiWordSigned(lParam));
@@ -884,7 +888,7 @@ internal sealed partial class App : IDisposable
         Native.GetCursorPos(out var pt);
         nint hmon = Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST);
         if (hmon == 0 || hmon == _at.Monitor || !Native.TryGetMonitorInfo(hmon, out var mi)
-            || pt.Y < mi.rcMonitor.Bottom - (int)Math.Ceiling(2 * Scale))
+            || FromEdge(mi.rcMonitor, pt) >= (int)Math.Ceiling(2 * Scale))
         {
             _switchAt = 0;
             return;
@@ -999,9 +1003,15 @@ internal sealed partial class App : IDisposable
     private static Native.RECT GenieTarget(DockSlot dock, AppEntry app)
     {
         if (dock.View.IconScreenRect(app, out var r)) return r;
-        int cx = (dock.Rect.Left + dock.Rect.Right) / 2, s = (int)(40 * dock.Scale);
-        int bottom = dock.Rect.Bottom - (int)(12 * dock.Scale);
-        return new Native.RECT(cx - s / 2, bottom - s, cx + s / 2, bottom);
+        int cx = (dock.Rect.Left + dock.Rect.Right) / 2, cy = (dock.Rect.Top + dock.Rect.Bottom) / 2, s = (int)(20 * dock.Scale), m = (int)(32 * dock.Scale);
+        (cx, cy) = Edge switch
+        {
+            Edge.Top => (cx, dock.Rect.Top + m),
+            Edge.Left => (dock.Rect.Left + m, cy),
+            Edge.Right => (dock.Rect.Right - m, cy),
+            _ => (cx, dock.Rect.Bottom - m),
+        };
+        return new Native.RECT(cx - s, cy - s, cx + s, cy + s);
     }
 
     /// <summary>Where the window sits when shown (its maximised or normal rectangle), without the invisible resize border.</summary>
@@ -1128,12 +1138,22 @@ internal sealed partial class App : IDisposable
         {
             var app = Current;
             float s = app.Scale;
-            return app.DockGlassTop / s - 12 - app._monitor.Top / s - 16;
+            var m = app._monitor;
+            return Edge switch
+            {
+                Edge.Top => (m.Bottom - app.DockFace) / s - 28,
+                Edge.Left or Edge.Right => m.Height / s - 32,
+                _ => (app.DockFace - m.Top) / s - 28,
+            };
         }
     }
     public static bool TooltipVisible => Current._tooltip.Wanted;
 
-    private int DockGlassTop => _dockView.GlassTopScreen;
+    private int DockFace => _dockView.FaceScreen;
+    /// <summary>The middle of the dock's screen, along the dock.</summary>
+    private int DockMiddle => Edge is Edge.Left or Edge.Right ? (_monitor.Top + _monitor.Bottom) / 2 : (_monitor.Left + _monitor.Right) / 2;
+    /// <summary>Where along the dock this panel is: another one that takes its place opens there.</summary>
+    public static int AnchorOf(GlassPanel p) => Edge is Edge.Left or Edge.Right ? p.ToScreen(p.Glass.Center).Y : p.ToScreen(p.Glass.Center).X;
 
     /// <summary>Opens a popup above the dock (closing others), or closes it if it is already open.</summary>
     public static void TogglePopup(GlassPanel panel, int anchorX)
@@ -1224,8 +1244,9 @@ internal sealed partial class App : IDisposable
 
     private (float X, float Y, Vector2 Origin) Locate(PopupView view, Vector2 size)
     {
-        float s = Scale;
-        float monL = _monitor.Left / s, monT = _monitor.Top / s, monR = _monitor.Right / s, monB = _monitor.Bottom / s;
+        float s = view.OwnScale ?? Scale;
+        var on = view.OwnScreen ?? _monitor;
+        float monL = on.Left / s, monT = on.Top / s, monR = on.Right / s, monB = on.Bottom / s;
         float gx, gy;
         Vector2 origin;
         switch (view.Placement)
@@ -1234,10 +1255,12 @@ internal sealed partial class App : IDisposable
             {
                 gx = view.Anchor.X / s;
                 gy = view.Anchor.Y / s;
-                if (gy + size.Y > DockGlassTop / s - 8) gy -= size.Y; // open upward near the dock
+                if (gy + size.Y > (Edge == Edge.Bottom && on.Equals(_monitor) ? DockFace / s : monB) - 8) gy -= size.Y; // open upward near the dock
                 origin = new Vector2(0, 0);
                 break;
             }
+            case Placement.TopCenter:
+                return ((monL + monR - size.X) / 2, monT + view.AnchorGap, new Vector2(size.X / 2, 0));
             case Placement.Center:
                 gx = (monL + monR - size.X) / 2;
                 gy = (monT + monB - size.Y) / 2;
@@ -1245,22 +1268,34 @@ internal sealed partial class App : IDisposable
                 break;
             default:
             {
-                float topY = view.Anchor.Y != 0 ? view.Anchor.Y / s : DockGlassTop / s;
-                gx = view.Anchor.X / s - size.X / 2;
-                gy = topY - view.AnchorGap - size.Y;
-                origin = new Vector2(view.Anchor.X / s - gx, size.Y + view.AnchorGap);
+                // Anchor.X is a place along the dock, Anchor.Y the side of it that faces the screen.
+                float face = view.Anchor.Y != 0 ? view.Anchor.Y / s : DockFace / s, at = view.Anchor.X / s, gap = view.AnchorGap;
+                bool tall = Edge is Edge.Left or Edge.Right;
+                gx = tall ? Edge == Edge.Left ? face + gap : face - gap - size.X : at - size.X / 2;
+                gy = tall ? at - size.Y / 2 : Edge == Edge.Top ? face + gap : face - gap - size.Y;
+                origin = Edge switch
+                {
+                    Edge.Top => new Vector2(0, -gap),
+                    Edge.Left => new Vector2(-gap, 0),
+                    Edge.Right => new Vector2(size.X + gap, 0),
+                    _ => new Vector2(0, size.Y + gap),
+                };
                 break;
             }
         }
         gx = Math.Clamp(gx, monL + 8, MathF.Max(monL + 8, monR - 8 - size.X));
         gy = Math.Clamp(gy, monT + 8, MathF.Max(monT + 8, monB - 8 - size.Y));
-        if (view.Placement == Placement.AboveDock) origin.X = view.Anchor.X / s - gx;
+        if (view.Placement == Placement.AboveDock)
+        {
+            if (Edge is Edge.Left or Edge.Right) origin.Y = view.Anchor.X / s - gy;
+            else origin.X = view.Anchor.X / s - gx;
+        }
         return (gx, gy, origin);
     }
 
     private void Place(GlassPanel panel, PopupView view, Vector2 size, Vector2 envelope)
     {
-        float s = Scale, m = PopupView.Margin;
+        float s = view.OwnScale ?? Scale, m = PopupView.Margin;
         panel.Scale = s;
         view.PlacedSize = size;
         var (ex, ey, _) = Locate(view, envelope);
@@ -1317,21 +1352,19 @@ internal sealed partial class App : IDisposable
             return;
         }
         ((LauncherView)app._launcher.View).Reset();
-        int center = (app._monitor.Left + app._monitor.Right) / 2;
-        app.Open(app._launcher, Placement.AboveDock, new Native.POINT(center, 0), child: false);
+        app.Open(app._launcher, Placement.AboveDock, new Native.POINT(app.DockMiddle, 0), child: false);
     }
 
     public static void OpenSettings()
     {
         var app = Current;
-        int center = (app._monitor.Left + app._monitor.Right) / 2;
-        app.Open(app._settingsPanel, Placement.AboveDock, new Native.POINT(center, 0), child: false);
+        app.Open(app._settingsPanel, Placement.AboveDock, new Native.POINT(app.DockMiddle, 0), child: false);
     }
 
     public static void OpenEffects()
     {
         var app = Current;
-        app.Open(app._effectsPanel, Placement.AboveDock, new Native.POINT((app._monitor.Left + app._monitor.Right) / 2, 0), child: false);
+        app.Open(app._effectsPanel, Placement.AboveDock, new Native.POINT(app.DockMiddle, 0), child: false);
     }
 
     public static void ShowPreviews(AppEntry entry, int anchorX)
@@ -1434,7 +1467,9 @@ internal sealed partial class App : IDisposable
     public static void ShowMenuAboveDock(List<MenuItem> items, int anchorX)
     {
         var app = Current;
-        ((MenuView)app._menu.View).SetItems(items);
+        var view = (MenuView)app._menu.View;
+        view.SetItems(items);
+        (view.OwnScreen, view.OwnScale) = (null, null);
         app.Open(app._menu, Placement.AboveDock, new Native.POINT(anchorX, 0), child: false);
     }
 
@@ -1442,7 +1477,10 @@ internal sealed partial class App : IDisposable
     public static void ShowMenuAt(List<MenuItem> items, Native.POINT screen)
     {
         var app = Current;
-        ((MenuView)app._menu.View).SetItems(items);
+        var view = (MenuView)app._menu.View;
+        view.SetItems(items);
+        var at = new Vector2(screen.X, screen.Y);
+        (view.OwnScreen, view.OwnScale) = (MonitorAt(at), ScaleAt(at));
         bool child = app._stack.Count > 0 && app._stack[^1] != app._menu || app._stack.Count > 1;
         app.Open(app._menu, Placement.AtPoint, screen, child);
     }
@@ -1517,7 +1555,7 @@ internal sealed partial class App : IDisposable
         var view = (OsdView)app._osd.View;
         view.Set(glyph, title, sub, on);
         view.Placement = Placement.AboveDock;
-        view.Anchor = new Native.POINT((app._monitor.Left + app._monitor.Right) / 2, 0);
+        view.Anchor = new Native.POINT(app.DockMiddle, 0);
         view.AnchorGap = 22;
         app.Place(app._osd, view);
         app._osdHideAt = Environment.TickCount64 + 1600;
@@ -1526,8 +1564,7 @@ internal sealed partial class App : IDisposable
 
     private void Toast(string text)
     {
-        int center = (_monitor.Left + _monitor.Right) / 2;
-        ShowTooltip(text, center, DockGlassTop);
+        ShowTooltip(text, DockMiddle, DockFace);
         _tooltipHideAt = Environment.TickCount64 + 2500;
     }
 
@@ -1594,6 +1631,7 @@ internal sealed partial class App : IDisposable
         if (app._hooks is not null) app._hooks.InterceptWinKey = s.WinKeyOpensLauncher && !app._hooksOff;
         if (app._shownAs != (s.GlassShows, s.GlassColor)) app.ApplyCaptureMode();
         app.ApplyGenie();
+        app.ApplyExtras();
         app.LayoutDock();
         MarkAllDirty();
         if (before != L.Current) Log.Write($"Language: {L.Current}");

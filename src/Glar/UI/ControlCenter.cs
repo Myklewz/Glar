@@ -38,6 +38,7 @@ internal sealed class ControlView : PopupView
         }
         list.Add(new("dnd", MoonGlyph, L.T("dnd"), S.DoNotDisturb ? L.T("on") : L.T("off"), S.DoNotDisturb));
         if (S.HasNightLight) list.Add(new("night", NightGlyph, L.T("nightlight"), S.NightLight ? L.T("on") : L.T("off"), S.NightLight));
+        list.Add(new("modes", ModeSwitch.Active?.Glyph ?? Glyphs.Modes, L.T("modes"), ModeSwitch.Active?.Name ?? L.T("off"), ModeSwitch.Active is not null));
         return list;
     }
 
@@ -208,11 +209,14 @@ internal sealed class ControlView : PopupView
             case "bt.more":
             case "net":
                 App.ClosePopups();
-                App.TogglePopup(App.NetworkPopup, Panel.ToScreen(new Vector2(G.CenterX, 0)).X);
+                App.TogglePopup(App.NetworkPopup, App.AnchorOf(Panel));
                 break;
             case "sound":
                 App.ClosePopups();
-                App.TogglePopup(App.VolumePopup, Panel.ToScreen(new Vector2(G.CenterX, 0)).X);
+                App.TogglePopup(App.VolumePopup, App.AnchorOf(Panel));
+                break;
+            case "modes":
+                App.OpenModes();
                 break;
             case "dnd":
                 S.ToggleDoNotDisturb();

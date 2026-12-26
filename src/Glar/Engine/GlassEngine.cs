@@ -693,12 +693,14 @@ internal sealed partial class GlassEngine : IDisposable
     private static unsafe void ApplyFx(ref GlassConstants c, GlassFx fx, float s)
     {
         c.RippleAge = -1;
-        if (!App.Settings.LivingGlass) return;
-        c.Cursor = fx.Cursor * s;
-        c.CursorRadius = fx.CursorRadius * s;
-        c.CursorAmount = fx.CursorAmount;
-        c.RippleAt = fx.RippleAt * s;
-        c.RippleAge = fx.RippleAge;
+        if (App.Settings.LivingGlass)
+        {
+            c.Cursor = fx.Cursor * s;
+            c.CursorRadius = fx.CursorRadius * s;
+            c.CursorAmount = fx.CursorAmount;
+            c.RippleAt = fx.RippleAt * s;
+            c.RippleAge = fx.RippleAge;
+        }
         int n = Math.Min(fx.Glows.Count, GlassFx.MaxGlows);
         c.GlowCount = n;
         for (int i = 0; i < n; i++)

@@ -441,6 +441,9 @@ internal sealed partial class SystemStatus
         if (dnd != DoNotDisturb) { DoNotDisturb = dnd; Version++; }
     }
 
+    /// <summary>Tells every window that a Windows setting has changed.</summary>
+    public static void TellEveryone(string what) => SendMessageTimeoutW(0xFFFF, 0x001A /* WM_SETTINGCHANGE */, 0, what, 2, 200, out _);
+
     /// <summary>Silences notifications through Windows' main notifications switch.</summary>
     public void ToggleDoNotDisturb()
     {
@@ -450,7 +453,7 @@ internal sealed partial class SystemStatus
             k.SetValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED", DoNotDisturb ? 1 : 0, RegistryValueKind.DWord);
             DoNotDisturb = !DoNotDisturb;
             // Off the UI thread: a program that hangs would hold it up.
-            Task.Run(() => SendMessageTimeoutW(0xFFFF, 0x001A /* WM_SETTINGCHANGE */, 0, "Notifications", 2, 200, out _));
+            Task.Run(() => TellEveryone("Notifications"));
             Version++;
         }
         catch (Exception ex)

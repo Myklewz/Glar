@@ -45,6 +45,14 @@ internal sealed partial class SystemStatus : IDisposable
     public sealed record MediaInfo(string Title, string Artist, bool Playing, IconImage? Art,
         string Source = "", double Position = 0, double Duration = 0, long At = 0)
     {
+        /// <summary>The cover, large.</summary>
+        public IconImage? Cover { get; init; }
+        /// <summary>Three colours of the cover, the strongest first.</summary>
+        public System.Numerics.Vector3[] Colors { get; init; } = [];
+
+        /// <summary>Where the track is right now, in seconds.</summary>
+        public double Seconds => Math.Clamp(Position + (Playing ? (Environment.TickCount64 - At) / 1000.0 : 0), 0, Duration > 1 ? Duration : double.MaxValue);
+
         /// <summary>How far through the track, 0..1, or -1 when the player doesn't say.</summary>
         public float Progress
         {
@@ -71,8 +79,47 @@ internal sealed partial class SystemStatus : IDisposable
     public volatile MediaInfo? Media;
     private GlobalSystemMediaTransportControlsSessionManager? _media;
     private string _lastTrackKey = "";
-    private IconImage? _lastArt;
+    private IconImage? _lastArt, _lastCover;
+    private System.Numerics.Vector3[] _lastColors = [];
     private int _mediaBusy;
+    private volatile bool _mediaAgain;
+    private GlobalSystemMediaTransportControlsSession? _heard;
+
+    private bool _pretend;
+
+    /// <summary>For tools/try.ps1, where nothing can play music: a song that isn't there, with a painted cover.</summary>
+    public void PretendSong()
+    {
+        IconImage Paint(int n)
+        {
+            var px = new byte[n * n * 4];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float u = x / (float)n, v = y / (float)n, d = MathF.Sqrt((u - 0.62f) * (u - 0.62f) + (v - 0.4f) * (v - 0.4f));
+                    var c = d < 0.22f ? new System.Numerics.Vector3(1f, 0.72f, 0.25f) : System.Numerics.Vector3.Lerp(new(0.95f, 0.25f, 0.45f), new(0.2f, 0.16f, 0.62f), Math.Clamp(v * 1.2f + 0.1f * MathF.Sin(u * 9), 0, 1));
+                    int i = (y * n + x) * 4;
+                    px[i] = (byte)(c.Z * 255); px[i + 1] = (byte)(c.Y * 255); px[i + 2] = (byte)(c.X * 255); px[i + 3] = 255;
+                }
+            return new IconImage(n, n, px);
+        }
+        _pretend = Spectrum.Pretend = true;
+        var small = Paint(96);
+        Media = new MediaInfo("Paper Lanterns", "The Night Swimmers", true, small, "pretend", 31, 214, Environment.TickCount64) { Cover = Paint(360), Colors = CoverColors.Of(small.Pixels) };
+        string[] words = ["We lit the paper lanterns", "And let them go at ten", "They drifted over rooftops", "Not coming back again", "Count the windows, count the stars", "Count the headlights of the cars", "Everything is quiet now", "Everything is ours"];
+        SongLyrics.Pretend(Media, Enumerable.Range(0, 40).Select(i => new SongLyrics.Line(24 + i * 3.4, words[i % words.Length])).ToList());
+        Version++;
+    }
+
+    /// <summary>Hears about the current player's changes at once, instead of at the next look.</summary>
+    private void Hear(GlobalSystemMediaTransportControlsSession session)
+    {
+        if (ReferenceEquals(_heard, session) || _heard?.SourceAppUserModelId == session.SourceAppUserModelId) return;
+        _heard = session;
+        session.MediaPropertiesChanged += (_, _) => _ = PollMediaAsync();
+        session.PlaybackInfoChanged += (_, _) => _ = PollMediaAsync();
+        session.TimelinePropertiesChanged += (_, _) => _ = PollMediaAsync();
+    }
 
     public int Version { get; private set; }
     private long _nextSlow;
@@ -321,6 +368,7 @@ internal sealed partial class SystemStatus : IDisposable
         try
         {
             _media = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            _media.CurrentSessionChanged += (_, _) => _ = PollMediaAsync();
             await PollMediaAsync();
         }
         catch (Exception ex)
@@ -331,22 +379,35 @@ internal sealed partial class SystemStatus : IDisposable
 
     public async Task PollMediaAsync()
     {
-        if (_media is null || Interlocked.Exchange(ref _mediaBusy, 1) == 1) return;
+        if (_media is null || _pretend) return;
+        _mediaAgain = true; // whoever is at it now takes another look afterwards
+        while (_mediaAgain && Interlocked.Exchange(ref _mediaBusy, 1) == 0)
+        {
+            _mediaAgain = false;
+            await ReadMediaAsync();
+            Interlocked.Exchange(ref _mediaBusy, 0);
+        }
+    }
+
+    private async Task ReadMediaAsync()
+    {
         try
         {
-            var session = _media.GetCurrentSession();
+            var session = _media!.GetCurrentSession();
             if (session is null)
             {
                 if (Media is not null) { Media = null; Version++; }
                 return;
             }
+            Hear(session);
             var props = await session.TryGetMediaPropertiesAsync();
             bool playing = session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             string key = (props?.Title ?? "") + "\u0001" + (props?.Artist ?? "");
             if (key != _lastTrackKey)
             {
                 _lastTrackKey = key;
-                _lastArt = null;
+                _lastArt = _lastCover = null;
+                _lastColors = [];
                 if (props?.Thumbnail is not null)
                 {
                     try
@@ -355,7 +416,10 @@ internal sealed partial class SystemStatus : IDisposable
                         using var s = stream.AsStreamForRead();
                         using var ms = new MemoryStream();
                         await s.CopyToAsync(ms);
-                        _lastArt = DecodeImage(ms.ToArray(), 96);
+                        var file = ms.ToArray();
+                        _lastArt = DecodeImage(file, 96);
+                        _lastCover = DecodeImage(file, 360);
+                        if (_lastArt is not null) _lastColors = CoverColors.Of(_lastArt.Pixels);
                     }
                     catch (Exception ex)
                     {
@@ -378,7 +442,7 @@ internal sealed partial class SystemStatus : IDisposable
             {
                 // Some players have no timeline.
             }
-            var info = new MediaInfo(props?.Title ?? "", props?.Artist ?? "", playing, _lastArt, session.SourceAppUserModelId ?? "", pos, dur, at);
+            var info = new MediaInfo(props?.Title ?? "", props?.Artist ?? "", playing, _lastArt, session.SourceAppUserModelId ?? "", pos, dur, at) { Cover = _lastCover, Colors = _lastColors };
             bool changed = Media is null || Media.Title != info.Title || Media.Artist != info.Artist || Media.Playing != info.Playing
                 || !ReferenceEquals(Media.Art, info.Art) || Media.Source != info.Source;
             Media = info;
@@ -387,10 +451,6 @@ internal sealed partial class SystemStatus : IDisposable
         catch (Exception ex)
         {
             Log.Write($"Media: {ex.Message}");
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _mediaBusy, 0);
         }
     }
 
@@ -415,8 +475,13 @@ internal sealed partial class SystemStatus : IDisposable
         using var stream = wic.CreateStream(data);
         using var decoder = wic.CreateDecoderFromStream(stream, DecodeOptions.CacheOnLoad);
         using var frame = decoder.GetFrame(0);
+        // Video stills are wide: the middle of them, not all of it squeezed.
+        int fw = (int)frame.Size.Width, fh = (int)frame.Size.Height, side = Math.Min(fw, fh);
+        if (side < 1) return null;
+        using var clip = wic.CreateBitmapClipper();
+        clip.Initialize(frame, new Vortice.Mathematics.RectI((fw - side) / 2, (fh - side) / 2, side, side));
         using var scaler = wic.CreateBitmapScaler();
-        scaler.Initialize(frame, (uint)size, (uint)size, BitmapInterpolationMode.Fant);
+        scaler.Initialize(clip, (uint)size, (uint)size, BitmapInterpolationMode.Fant);
         using var converter = wic.CreateFormatConverter();
         converter.Initialize(scaler, PixelFormat.Format32bppPBGRA, BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
         var pixels = new byte[size * size * 4];

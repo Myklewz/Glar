@@ -37,6 +37,20 @@ internal sealed partial class App
         return new RectF(d.Panel.Bounds.Left + g.X * s, d.Panel.Bounds.Top + g.Y * s, g.W * s, g.H * s);
     }
 
+    /// <summary>The height things come to rest at: on top of the dock, or the bottom of the screen where there is none.</summary>
+    private float GroundOf(Native.RECT monitor)
+    {
+        var dock = DockOn(monitor);
+        return dock.W > 0 && Edge == Edge.Bottom ? dock.Y - monitor.Top : monitor.Height;
+    }
+
+    /// <summary>What stands on the ground of this monitor: the dock, or a strip along the bottom.</summary>
+    private RectF FloorOf(Native.RECT monitor)
+    {
+        var dock = DockOn(monitor);
+        return dock.W > 0 && Edge == Edge.Bottom ? Local(dock, monitor) : new RectF(monitor.Width * 0.3f, monitor.Height, monitor.Width * 0.4f, 0);
+    }
+
     private static RectF Local(RectF r, Native.RECT monitor) => r.W <= 0 ? new RectF(-10, 1e6f, 0, 0) : r.Offset(-monitor.Left, -monitor.Top);
     private static RectF Local(Native.RECT r, Native.RECT monitor) => new(r.Left - monitor.Left, r.Top - monitor.Top, r.Width, r.Height);
 
@@ -426,14 +440,13 @@ internal sealed partial class App
     {
         var pic = Page(img);
         float s = Scale, h = 196 * s, w = Math.Clamp(h * pic.Width / pic.Height, 90 * s, 300 * s);
-        var dock = DockOn(_monitor);
-        float ground = dock.W > 0 ? dock.Y - _monitor.Top : _monitor.Height;
+        float ground = GroundOf(_monitor);
         float cx = _monitor.Width / 2f, slot = ground - 236 * s;
         Engine.PlayEffect(new Shredder(pic, new RectF(cx - w / 2, slot - h, w, h), _monitor.Height), _monitor, s);
     }
 
     /// <summary>Files dropped on the bin: a black hole takes them.</summary>
-    public static void SwallowFiles(IReadOnlyList<string> paths, float binX, Native.POINT from)
+    public static void SwallowFiles(IReadOnlyList<string> paths, Native.POINT hole, Native.POINT from)
     {
         var app = Current;
         app._ownRecycleUntil = Environment.TickCount64 + 6000;
@@ -451,9 +464,7 @@ internal sealed partial class App
                 float h = 128 * s, w = Math.Clamp(h * pic.Width / pic.Height, 60 * s, 200 * s);
                 files.Add((pic, new RectF(from.X - m.Left - w / 2 - (90 - i * 34) * s, from.Y - m.Top - h - (190 + i * 26) * s, w, h)));
             }
-            var dock = app.DockOn(m);
-            float y = (dock.W > 0 ? dock.Y - m.Top : m.Height) - 104 * s;
-            app.PlayOverDock(new BlackHole(new Vector2(binX - m.Left, y), files));
+            app.PlayOverDock(new BlackHole(new Vector2(hole.X - m.Left, hole.Y - m.Top), files));
             Status.Recycle(paths);
         }
         long give = Environment.TickCount64 + 450; // the pictures have to be read before the files move
@@ -472,8 +483,7 @@ internal sealed partial class App
         if (!EffectOn("compactor")) return;
         var m = app._monitor;
         float s = app.Scale;
-        var dock = app.DockOn(m);
-        var floor = dock.W > 0 ? Local(dock, m) : new RectF(m.Width * 0.3f, m.Height, m.Width * 0.4f, 0);
+        var floor = app.FloorOf(m);
         app.Engine.PlayEffect(new Compactor(new Vector2(m.Width / 2f, floor.Y - 235 * s), floor, m.Width), m, s);
     }
 
@@ -586,8 +596,7 @@ internal sealed partial class App
         ClosePopups();
         var m = app._monitor;
         float s = app.Scale;
-        var dock = app.DockOn(m);
-        float ground = dock.W > 0 ? dock.Y - m.Top : m.Height;
+        float ground = app.GroundOf(m);
         var pinned = Settings.Pinned.Select(Catalog.FindById).OfType<AppEntry>().FirstOrDefault(a => app._dockView.IconScreenRect(a, out _));
         IconImage? icon = pinned is null ? null : Icons.Get(pinned.IconSource, 128);
         switch (key)
@@ -597,7 +606,7 @@ internal sealed partial class App
                 break;
             case "shredder" when icon is not null: app.Shred(icon); return true;
             case "compactor":
-                app.Engine.PlayEffect(new Compactor(new Vector2(m.Width / 2f, ground - 235 * s), dock.W > 0 ? Local(dock, m) : new RectF(0, m.Height, m.Width, 0), m.Width), m, s);
+                app.Engine.PlayEffect(new Compactor(new Vector2(m.Width / 2f, ground - 235 * s), app.FloorOf(m), m.Width), m, s);
                 break;
             case "stamp" when icon is not null && app._dockView.IconScreenRect(pinned!, out var r):
                 app.Engine.PlayEffect(new Stamp(app.Engine.Fx.Upload(icon.Pixels, icon.Width, icon.Height), Local(r, m)), m, s);
@@ -623,7 +632,26 @@ internal sealed partial class App
             case 101 when front is not null: ForceQuit(front); break;
             case 102: SendToPhone([file], middle); break;
             case 103 when front is not null: Pin(front); break;
-            case 104: SwallowFiles([file], middle, new Native.POINT(middle, _monitor.Bottom - 60)); break;
+            case 104: SwallowFiles([file], new Native.POINT(middle, _monitor.Top + (int)(GroundOf(_monitor) - 104 * Scale)), new Native.POINT(middle, _monitor.Bottom - 60)); break;
+        }
+    }
+
+    /// <summary>For tools/try.ps1: opens the extras.</summary>
+    private void TryExtra(int what)
+    {
+        if (!_tracing) return;
+        switch (what)
+        {
+            case 106: OpenExtras(); break;
+            case 107: OpenModes(); break;
+            case 108: OpenClipboard(); break;
+            case 109: TogglePlayer(); break;
+            case 110: Countdowns.Start(12); break;
+            case 111: Toasts.New.Enqueue(new Toasts.Note(0, "Mail", "", "Ann", "Are we still on for tonight? I can be there at eight.")); break;
+            case 112: TogglePopup(_control, DockMiddle); break;
+            case 113: _status.PretendSong(); break;
+            case 114: ModeSwitch.Toggle(ModeSwitch.All[0]); break;
+            case 115: TogglePopup(_volume, DockMiddle); break;
         }
     }
 

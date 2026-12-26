@@ -245,6 +245,10 @@ internal sealed class VolumeView : PopupView
     private RectF DeviceRect(int i) => new(G.X + Pad + 4, ListTop + 4 + i * DevH, G.W - 2 * Pad - 8, DevH);
     private float AfterDevices => HasMic ? MicRect.Bottom + (_open == "in" ? ListH : 0) : AfterOutput;
     private RectF MediaRect => new(G.X + Pad, AfterDevices + Gap, G.W - 2 * Pad, MediaH);
+    private RectF CoverRect => new(MediaRect.X + 14, MediaRect.Y + 14, 72, 72);
+    private RectF PopRect => new(MediaRect.Right - 36, MediaRect.Y + 10, 26, 26);
+    private bool _pull;
+    private Vector2 _pullFrom;
     private RectF PrevRect => new(MediaRect.X + 98, MediaRect.Y + 62, 34, 34);
     private RectF PlayRect => new(PrevRect.Right + 6, PrevRect.Y - 3, 40, 40);
     private RectF NextRect => new(PlayRect.Right + 6, PrevRect.Y, 34, 34);
@@ -306,16 +310,18 @@ internal sealed class VolumeView : PopupView
             var m = s.Media!;
             var card = MediaRect;
             Ui.Card(dc, card, 20);
-            var art = new RectF(card.X + 14, card.Y + 14, 72, 72);
+            var art = CoverRect;
             dc.Glow(art, 14, new Color4(0, 0, 0, 0.35f), 8, 5, 3);
-            if (m.Art is not null) dc.ImageRound(m.Art, art, 14);
+            if (m.Cover is not null) dc.ImageRound(m.Cover, art, 14);
             else
             {
                 dc.FillRoundGradient(art, 14, (0, Ui.WithAlpha(Ui.Accent, 0.9f)), (1, Ui.WithAlpha(Ui.Accent, 0.55f)));
                 dc.Glyph(Glyphs.Music, art, 26, new Color4(1, 1, 1, 0.95f));
             }
             Ui.RaisedRim(dc, art, 14, 0.8f);
-            float tx = card.X + 100, tw = card.W - 114;
+            float tx = card.X + 100, tw = card.W - 142;
+            // Out of the panel, to float on its own (or pull the cover out).
+            Ui.RoundButton(dc, PopRect, Glyphs.PopOut, 11, Hover(PopRect), _pressed == "pop");
             dc.Text(m.Title, new RectF(tx, card.Y + 14, tw, 22), 14.5f, dc.InkColor(0.97f), weight: FontWeight.SemiBold);
             dc.Text(m.Artist, new RectF(tx, card.Y + 35, tw, 20), 12, dc.InkColor(0.6f));
             float p = _seek ?? m.Progress;
@@ -345,6 +351,7 @@ internal sealed class VolumeView : PopupView
 
     private string? HitButton(Vector2 p)
     {
+        if (HasMedia && PopRect.Contains(p)) return "pop";
         if (MuteRect.Contains(p)) return "mute";
         if (_open is not null)
             for (int i = 0; i < _devices.Count; i++) if (DeviceRect(i).Contains(p)) return "dev" + i;
@@ -379,6 +386,8 @@ internal sealed class VolumeView : PopupView
             return;
         }
         _pressed = HitButton(p);
+        _pull = HasMedia && _pressed is null && CoverRect.Contains(p);
+        _pullFrom = p;
         Invalidate();
     }
 
@@ -386,11 +395,19 @@ internal sealed class VolumeView : PopupView
     {
         base.OnMouseMove(p);
         if (_dragging) SetFrom(p);
+        if (_pull && Native.GetKeyState(0x01) >= 0) _pull = false;
+        if (_pull && Vector2.Distance(p, _pullFrom) > 9)
+        {
+            _pull = false;
+            App.OpenPlayer(grab: true); // it comes along under the pointer
+            return;
+        }
         if (_seek is not null) _seek = Math.Clamp((p.X - SeekRect.X) / SeekRect.W, 0, 1);
     }
 
     public override void OnMouseUp(Vector2 p, MouseButton button)
     {
+        _pull = false;
         if (_dragging)
         {
             _dragging = false;
@@ -428,6 +445,7 @@ internal sealed class VolumeView : PopupView
                 Osd.Show(_open == "in" ? MicGlyph : DeviceGlyph(_devices[k].Name), _open == "in" ? L.T("microphone") : L.T("output"), _devices[k].Name);
                 _open = null;
                 break;
+            case "pop": App.OpenPlayer(); break;
             case "prev": App.Status.MediaCommand("prev"); break;
             case "play": App.Status.MediaCommand("play"); break;
             case "next": App.Status.MediaCommand("next"); break;
@@ -1223,7 +1241,7 @@ internal sealed class SettingsView : PopupView
     private const float Wd = 2 * ColW + ColGap + 2 * Pad;
     private static float TileW => (ColW - 2 * TileGap) / 3;
 
-    private enum Kind { Toggle, Action, Language, Segments, Slider, Colors }
+    private enum Kind { Toggle, Action, Language, Segments, Slider, Colors, Edges }
     private sealed record Elem(string Key, Kind Kind, RectF Rect, string Label, string? Glyph = null, string? Hint = null, string[]? Options = null);
 
     private readonly Dictionary<string, Smooth> _anim = new();
@@ -1232,7 +1250,7 @@ internal sealed class SettingsView : PopupView
 
     private static string[] Tiles(int col) => col == 0
         ? ["startup", "taskbar", "winkey", "tray", "shots", "updates"]
-        : ["living", "genie", "bin", "admin", "effects", "advanced"];
+        : ["living", "genie", "bin", "admin", "effects", "extras"];
 
     private static string[] CardRows(int col) => col == 0
         ? App.Settings.GlassShows == "color" ? ["shows", "color", "monitor", "autohide", "language"] : ["shows", "monitor", "autohide", "language"]
@@ -1251,7 +1269,7 @@ internal sealed class SettingsView : PopupView
         "admin" => (L.T("run.as.admin"), Glyphs.Shield, L.T("admin.hint"), Kind.Toggle),
         "effects" => (L.T("fx"), "\uE945", L.T("fx.sub"), Kind.Action),
         "bin" => (L.T("bin.on.dock"), "\uE74D", null, Kind.Toggle),
-        _ => (L.T("advanced.look").TrimEnd('…', '.'), Glyphs.Settings, null, Kind.Action),
+        _ => (L.T("extras"), Glyphs.Extras, L.T("extras.sub"), Kind.Action),
     };
 
     private static float RowHeight(string key) => key switch
@@ -1295,7 +1313,7 @@ internal sealed class SettingsView : PopupView
                 list.Add(key switch
                 {
                     "language" => new Elem(key, Kind.Language, r, L.T("language"), Glyphs.Globe),
-                    "monitor" => new Elem(key, Kind.Segments, r, L.T("monitor"), Glyphs.Monitor, Options: ["monitor.follow", "monitor.primary", "monitor.all"]),
+                    "monitor" => new Elem(key, Kind.Segments, r with { W = r.W - 138 }, L.T("monitor"), Glyphs.Monitor, Options: ["monitor.follow", "monitor.primary", "monitor.all"]),
                     "shows" => new Elem(key, Kind.Segments, r, L.T("shows"), Options: ["shows.screen", "shows.wallpaper", "shows.color"]),
                     "color" => new Elem(key, Kind.Colors, r, L.T("shows.pick")),
                     "autohide" => new Elem(key, Kind.Segments, r, L.T("autohide"), Glyphs.Apps, Options: AutoHideModes.Select(m => "autohide." + m).ToArray()),
@@ -1304,6 +1322,7 @@ internal sealed class SettingsView : PopupView
                     "magnify" => new Elem(key, Kind.Slider, r, L.T("magnify")),
                     _ => new Elem(key, Kind.Slider, r, L.T("refraction")),
                 });
+                if (key == "monitor") list.Add(new Elem("edge", Kind.Edges, new RectF(r.Right - 138, y, 138, h), L.T("edge")));
                 y += h;
             }
         }
@@ -1312,7 +1331,7 @@ internal sealed class SettingsView : PopupView
 
     private static RectF CardRect(List<Elem> els, int col)
     {
-        var rows = els.Where(e => e.Kind is not (Kind.Toggle or Kind.Action) && CardRows(col).Contains(e.Key)).ToList();
+        var rows = els.Where(e => e.Kind is not (Kind.Toggle or Kind.Action) && (e.Kind != Kind.Edges && CardRows(col).Contains(e.Key))).ToList();
         float top = rows.Min(e => e.Rect.Y) - CardPad, bottom = rows.Max(e => e.Rect.Bottom) + CardPad;
         return new RectF(rows[0].Rect.X, top, ColW, bottom - top);
     }
@@ -1382,6 +1401,7 @@ internal sealed class SettingsView : PopupView
         "shows" => App.Settings.GlassShows switch { "wallpaper" => 1, "color" => 2, _ => 0 },
         "autohide" => Math.Max(0, Array.IndexOf(AutoHideModes, App.Settings.AutoHide)),
         "glass" => CurrentStyle(),
+        "edge" => (int)App.Edge,
         _ => -1,
     };
 
@@ -1400,7 +1420,7 @@ internal sealed class SettingsView : PopupView
             moving |= a.Step(dt);
             _anim[key] = a;
         }
-        foreach (var key in new[] { "shows", "monitor", "autohide", "glass" })
+        foreach (var key in new[] { "shows", "monitor", "edge", "autohide", "glass" })
         {
             float target = Math.Max(0, SegmentValue(key));
             string k = "seg." + key;
@@ -1476,6 +1496,33 @@ internal sealed class SettingsView : PopupView
                         if (own) dc.Glyph(Glyphs.Color, dot, 11, chosen ? OnTop(App.Settings.GlassColour) : dc.InkColor(0.85f));
                     }
                     break;
+                case Kind.Edges:
+                {
+                    DrawRowLabel(dc, e with { Rect = e.Rect.Offset(-6, 0) }, e.Rect.Y + 4, 28);
+                    var bar = SegmentsRect(e.Rect);
+                    Ui.Inset(dc, bar, 12, false);
+                    var first = SegmentRect(e.Rect, 0, 4);
+                    Ui.Raised(dc, (first with { X = first.X + Anim("seg.edge") * first.W }).Inflate(-1), 9, 1.3f);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        // A small screen with a bar at that edge.
+                        var sr = SegmentRect(e.Rect, i, 4);
+                        bool now = i == SegmentValue("edge");
+                        if (!now && Hover(sr)) dc.FillRound(sr, 9, dc.InkColor(0.06f));
+                        var ink = dc.InkColor(now ? 0.96f : 0.6f);
+                        var box = RectF.FromCenter(sr.CenterX, sr.CenterY, 19, 14);
+                        dc.StrokeRound(box, 3, ink, 1.2f);
+                        var mark = i switch
+                        {
+                            0 => new RectF(box.X + 4.5f, box.Bottom - 4.5f, 10, 2.4f),
+                            1 => new RectF(box.X + 4.5f, box.Y + 2.1f, 10, 2.4f),
+                            2 => new RectF(box.X + 2.2f, box.Y + 3, 2.4f, 8),
+                            _ => new RectF(box.Right - 4.6f, box.Y + 3, 2.4f, 8),
+                        };
+                        dc.FillRound(mark, 1.2f, ink);
+                    }
+                    break;
+                }
                 case Kind.Slider:
                 {
                     DrawRowLabel(dc, e, e.Rect.Y + 4, 28);
@@ -1493,7 +1540,7 @@ internal sealed class SettingsView : PopupView
             var a = els[i - 1];
             var b = els[i];
             bool rows = a.Kind is not (Kind.Toggle or Kind.Action) && b.Kind is not (Kind.Toggle or Kind.Action) && b.Kind != Kind.Colors;
-            if (rows && Math.Abs(a.Rect.X - b.Rect.X) < 1) Ui.Divider(dc, b.Rect.X + 16, b.Rect.Right - 16, b.Rect.Y);
+            if (rows && b.Rect.Y > a.Rect.Y && b.Kind != Kind.Edges) Ui.Divider(dc, b.Rect.X + 16, b.Rect.X + ColW - 16, b.Rect.Y);
         }
 
         // The footer explains the tile under the mouse; otherwise the version.
@@ -1597,6 +1644,13 @@ internal sealed class SettingsView : PopupView
                     s.GlassColor = GlassColors[i];
                 }
                 break;
+            case "edge":
+                for (int i = 0; i < 4; i++)
+                    if (SegmentRect(e.Rect, i, 4).Contains(p)) s.DockEdge = ((Edge)i).ToString().ToLowerInvariant();
+                App.ApplySettings();
+                App.SaveSettings();
+                App.OpenSettings(); // beside the dock's new place
+                return;
             case "autohide":
             case "glass":
             case "shows":
@@ -1622,10 +1676,7 @@ internal sealed class SettingsView : PopupView
                 Invalidate();
                 return;
             case "effects": App.OpenEffects(); return;
-            case "advanced":
-                App.SaveLook();
-                SystemStatus.Run("notepad.exe", $"\"{GlassLook.FilePath}\"");
-                return;
+            case "extras": App.OpenExtras(); return;
             default:
                 return;
         }

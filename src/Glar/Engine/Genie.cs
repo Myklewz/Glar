@@ -39,6 +39,9 @@ internal sealed partial class GlassEngine
         public Vector2 SnapSize;
         public float T, Alpha;
         public Vector4 Mouth;
+        public float Edge;
+        public Vector2 Size;
+        public float Pad;
     }
 
     /// <summary>
@@ -504,9 +507,23 @@ internal sealed partial class GlassEngine
             _genieTarget.SetRoot(_genieVisual).CheckError();
             _dcomp.Commit();
         }
-        float ox = gr.Left, oy = gr.Top;
-        var s = run.Snap.Rect;
-        var ic = run.Icon;
+        // The shader pours downward. For a dock at another edge everything is turned so that
+        // the icon is at the bottom, and it turns each pixel back.
+        var edge = App.Edge;
+        Native.RECT Turn(Native.RECT r)
+        {
+            r = new Native.RECT(r.Left - gr.Left, r.Top - gr.Top, r.Right - gr.Left, r.Bottom - gr.Top);
+            return edge switch
+            {
+                Edge.Top => new(r.Left, h - r.Bottom, r.Right, h - r.Top),
+                Edge.Left => new(r.Top, w - r.Right, r.Bottom, w - r.Left),
+                Edge.Right => new(r.Top, r.Left, r.Bottom, r.Right),
+                _ => r,
+            };
+        }
+        const float ox = 0, oy = 0;
+        var s = Turn(run.Snap.Rect);
+        var ic = Turn(run.Icon);
         var c = new GenieConstants
         {
             Src = new Vector4(s.Left - ox, s.Top - oy, s.Right - ox, s.Bottom - oy),
@@ -521,6 +538,8 @@ internal sealed partial class GlassEngine
                 ic.Right - ox + (ic.Right - ic.Left) * 0.18f,
                 ic.Top - oy + (ic.Bottom - ic.Top) * 0.30f,
                 SmoothStep(0.04f, 0.25f, t)),
+            Edge = (float)edge,
+            Size = new Vector2(w, h),
         };
 
         using var back = _genieSwap.GetBuffer<ID3D11Texture2D>(0);
