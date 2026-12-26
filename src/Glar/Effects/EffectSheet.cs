@@ -67,11 +67,11 @@ internal static class EffectSheet
     {
         const int Cw = 800, Ch = 500;
         Directory.CreateDirectory(folder);
-        for (int i = 0; i / 24f < fx.Length + 0.25f; i++)
+        for (int i = 0; i / 24f < fx.Length; i++)
         {
             while (i > 0 && fx.Time < MathF.Min(i / 24f, fx.Length - 0.01f) - 1 / 120f) { fx.Time += 1 / 60f; Frame(s, fx); }
             if (i == 0) Frame(s, fx);
-            var px = i / 24f > fx.Length ? s.Desk : Over(s.Desk, s.Read());
+            var px = Over(s.Desk, s.Read());
             var small = new byte[Cw * Ch * 4];
             for (int y = 0; y < Ch; y++)
                 for (int x = 0; x < Cw; x++)

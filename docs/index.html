@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glar: a glass dock for Windows</title>
+<meta name="description" content="Glar replaces the Windows taskbar with a dock made of glass that really bends the light behind it. Free and open source, for Windows 10 and 11.">
+<meta property="og:title" content="Glar: a glass dock for Windows">
+<meta property="og:description" content="A taskbar replacement made of glass that really bends the light behind it. Free and open source.">
+<meta property="og:image" content="https://myklewz.github.io/Glar/share.jpg">
+<meta property="og:url" content="https://myklewz.github.io/Glar/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#dfe9e8">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="fonts/archivo-wide.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script>if (new URLSearchParams(location.search).has("installed")) document.documentElement.classList.add("installed");</script>
+</head>
+<body>
+<a class="skip" href="#everything">Skip to every feature</a>
+<main>
+
+<header class="hero" id="top">
+  <canvas id="beam" aria-hidden="true"></canvas>
+  <div class="hero-text">
+    <h1 class="new">A dock made of glass</h1>
+    <h1 class="had">Glar is running</h1>
+    <p class="lead new">Glar replaces the Windows taskbar. It isn't blurred to look like glass: it's drawn as a thick slab, and whatever is behind it bends.</p>
+    <p class="lead had">The dock at the bottom of your screen is yours now. This page shows everything it does and how to get to it. Close it whenever you like, it only opens once.</p>
+    <p class="actions new"><a class="button" href="https://github.com/Myklewz/Glar/releases/latest/download/Glar.exe">Download for Windows</a><a class="quiet" href="#everything">See all 58 features</a></p>
+    <p class="actions had"><a class="button" href="#everything">See all 58 features</a><a class="quiet" href="#first">What to try first</a></p>
+    <p class="small new">Free and open source. Windows 10 and 11.</p>
+  </div>
+  <div id="slab" data-glass data-plain tabindex="0" role="img" aria-label="A slab of glass you can drag around the page"><span class="drag" data-hint>Drag me</span></div>
+</header>
+
+<section class="first had" id="first">
+  <h2>Try these first</h2>
+  <ol>
+    <li><b>Press the Windows key.</b> The launcher opens. Type an app, a sum, or <i>gpu</i>.</li>
+    <li><b>Minimise a window.</b> It pours into its icon.</li>
+    <li><b>Right-click the dock and choose Extras.</b> The glass Alt+Tab, clipboard history, music player and notch are switched on there.</li>
+    <li><b>Drag an app onto the dock</b> to keep it there, and off it to remove it.</li>
+  </ol>
+  <p>To have the Windows taskbar back, right-click the dock and choose Quit Glar.</p>
+</section>
+
+<section class="glass" id="glass">
+  <canvas class="wall" id="bench" aria-hidden="true"></canvas>
+  <div class="inner">
+    <div class="copy light">
+      <h2>Bend it yourself</h2>
+      <p>These sliders are the ones in Glar's settings, and this page runs the same shader. Watch the dock at the bottom while you move them.</p>
+    </div>
+    <form class="panel tune" data-glass id="tune" onsubmit="return false">
+      <div class="seg" data-lift="-.55" role="radiogroup" aria-label="Glass style"><i class="thumb" data-lift="1.2"></i>
+        <label><input type="radio" name="style" value="clear" checked><span>Clear</span></label><label><input type="radio" name="style" value="frosted"><span>Frosted</span></label><label><input type="radio" name="style" value="milky"><span>Milky</span></label></div>
+      <label class="slide"><span>Refraction</span><output></output><input type="range" data-look="refraction" min="0" max="3" step=".05" value="1.8"></label>
+      <label class="slide"><span>Thickness</span><output></output><input type="range" data-look="thickness" min="10" max="110" step="1" value="58"></label>
+      <label class="slide"><span>Rainbow at the rim</span><output></output><input type="range" data-look="dispersion" min="0" max="1.500" step=".05" value=".45"></label>
+      <button type="button" class="reset" data-lift=".9">Back to normal</button>
+    </form>
+  </div>
+</section>
+
+<section class="dock" id="dock">
+  <div class="copy">
+    <h2>It goes on any edge</h2>
+    <p>Pick a side. Then click an icon on the small dock: its window pours in, and comes back out.</p>
+    <div class="edges" role="radiogroup" aria-label="Where the dock is">
+      <label><input type="radio" name="edge" value="bottom" checked><span>Bottom</span></label><label><input type="radio" name="edge" value="top"><span>Top</span></label><label><input type="radio" name="edge" value="left"><span>Left</span></label><label><input type="radio" name="edge" value="right"><span>Right</span></label>
+    </div>
+  </div>
+  <div class="stage" data-edge="bottom">
+    <canvas id="desk" role="img" aria-label="A desktop with two windows"></canvas>
+    <div class="mini" data-glass>
+      <button type="button" data-win="0"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#e0447c"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="M20 32V15l13-3v17" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16.5" cy="32" r="3.6" fill="#fff"/><circle cx="29.5" cy="29" r="3.6" fill="#fff"/></svg><span class="sr">Minimise or restore the music window</span></button>
+      <button type="button" data-win="1"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#4c5a66"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="M20 15h17M20 24h17M20 33h17" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><g fill="#fff"><circle cx="12.5" cy="15" r="2.2"/><circle cx="12.5" cy="24" r="2.2"/><circle cx="12.5" cy="33" r="2.2"/></g></svg><span class="sr">Minimise or restore the notes window</span></button>
+      <span><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#f0a11f"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><rect x="9" y="13" width="17" height="14" rx="3" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M31 18.5h5a3 3 0 0 1 3 3V32a3 3 0 0 1-3 3H25a3 3 0 0 1-3-3" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#7a55d8"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><rect x="10" y="13" width="28" height="9.5" rx="4.75" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="26.5" width="28" height="9.5" rx="4.75" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32.8" cy="17.8" r="2.6" fill="#fff"/><circle cx="15.2" cy="31.2" r="2.6" fill="#fff"/></svg></span>
+    </div>
+  </div>
+  <ul class="notes">
+    <li><b>Several monitors.</b> One dock that follows your mouse, or one on every screen.</li>
+    <li><b>Live previews.</b> Rest on an app to see its windows, scroll to flip through them.</li>
+    <li><b>Volume per app.</b> Hold Ctrl and scroll over an icon.</li>
+    <li><b>Your own icons.</b> Any picture, or a GIF.</li>
+  </ul>
+</section>
+
+<section class="music" id="music">
+  <canvas class="wall" id="mood" aria-hidden="true"></canvas>
+  <div class="inner">
+    <div class="copy light">
+      <h2>It takes the colour of the song</h2>
+      <p>Press play. With album colours on, everything made of glass takes the colours of the cover, here too. The player floats wherever you put it, with the lyrics in time.</p>
+      <div class="covers" role="group" aria-label="Songs"></div>
+      <p class="small">The songs are made up and silent. In Glar it's whatever you are playing.</p>
+    </div>
+    <div class="player" data-glass id="player">
+      <canvas id="cover" width="184" height="184" aria-hidden="true"></canvas>
+      <div class="track"><strong id="title"></strong><span id="artist"></span>
+        <div class="keys"><button type="button" id="prev" aria-label="Previous song"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.500 4.500v11L7 10zM4.800 4.500v11"/></svg></button><button type="button" id="play" class="round" data-lift="1" aria-label="Play"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path class="i-play" d="M6.500 3.800v12.400L16.500 10z" fill="currentColor"/><path class="i-pause" d="M5.500 4h3v12h-3zM11.500 4h3v12h-3z" fill="currentColor"/></svg></button><button type="button" id="next" aria-label="Next song"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.500 4.500v11L13 10zM15.200 4.500v11"/></svg></button></div></div>
+      <div class="bar"><i id="progress"></i></div>
+      <div class="words" id="words" aria-hidden="true"></div>
+    </div>
+  </div>
+</section>
+
+<section class="find" id="find">
+  <div class="copy">
+    <h2>Find it, or switch to it</h2>
+    <p>The first button on the dock is the launcher. It searches this page the way it searches your PC, does sums, and starts timers. Try <button type="button" class="try" data-type="lyrics">lyrics</button>, <button type="button" class="try" data-type="12*19">12*19</button> or <button type="button" class="try" data-type="timer 1">timer 1</button>.</p>
+  </div>
+  <div class="switch-stage">
+    <canvas class="wall" id="sky" aria-hidden="true"></canvas>
+    <div class="switcher" data-glass id="switcher"></div>
+    <p class="press"><button type="button" class="key" id="tab"><kbd>Tab</kbd></button><span>Click it, as if you were holding Alt. Every window is a live picture.</span></p>
+  </div>
+  <div class="clip-row">
+    <div class="copy"><h3>What you copied is still there</h3><p>Win + V lists the texts, pictures and files you copied. Type to search, Enter to paste. It stays on your PC, and what password managers mark as private is left out.</p></div>
+    <ul class="clips">
+      <li><span class="swatch" style="--s:linear-gradient(120deg,#f0a11f,#e0447c)"></span><span>1280 × 720 picture</span><em>just now</em></li>
+      <li class="chosen"><span class="letter">T</span><span>See you at eight, bring the blue folder</span><em>2 min</em></li>
+      <li><span class="letter">F</span><span>report-final.pdf and 3 more</span><em>9 min</em></li>
+      <li><span class="letter">T</span><span>git switch -c glass</span><em>pinned</em></li>
+    </ul>
+  </div>
+</section>
+
+<section class="control" id="control">
+  <canvas class="wall" id="room" aria-hidden="true"></canvas>
+  <div class="inner">
+    <div class="panel cc" data-glass id="cc">
+      <button type="button" class="tog" data-lift=".9" aria-pressed="true"><i class="disc"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a11 11 0 0 1 15 0M5.2 11a7 7 0 0 1 9.6 0M7.8 13.9a3.2 3.2 0 0 1 4.4 0"/><circle cx="10" cy="16" r=".6" fill="currentColor"/></svg></i><b>Wi-Fi</b><span>Home</span></button>
+      <button type="button" class="tog" data-lift=".9" aria-pressed="false"><i class="disc"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6.5 8 7-4 3.5V3l4 3.5-8 7"/></svg></i><b>Bluetooth</b><span data-off="Off" data-on="Headphones">Off</span></button>
+      <button type="button" class="tog" data-lift=".9" aria-pressed="false" id="warm"><i class="disc"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.500h14M5 16.500h10"/><path d="M5.500 10.500a4.500 4.500 0 0 1 9 0M10 3v1.500M3.800 5.800l1 1M16.200 5.800l-1 1"/></svg></i><b>Night light</b><span data-off="Off" data-on="On">Off</span></button>
+      <button type="button" class="tog" data-lift=".9" aria-pressed="false" id="night"><i class="disc"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 12A7 7 0 0 1 8 3.5a7 7 0 1 0 8.500 8.5z"/></svg></i><b>Night mode</b><span data-off="Off" data-on="On">Off</span></button>
+      <label class="cap" data-lift="-.5"><span class="sr">Brightness of this page</span><i class="fill" data-lift=".9"></i><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="3.2"/><path d="M10 2.500v1.700M10 15.800v1.700M2.500 10h1.700M15.800 10h1.700M4.700 4.700l1.200 1.200M14.100 14.100l1.200 1.200M15.300 4.700l-1.200 1.200M5.900 14.100l-1.200 1.200"/></svg><input type="range" id="bright" min="25" max="100" value="100"><output>100</output></label>
+    </div>
+    <div class="copy light">
+      <h2>One click changes the room</h2>
+      <p>Switch on Night mode and this page goes dark. On your PC a mode can also turn down the sound, silence notifications, pause the music and open the apps you want. Click it again and everything goes back.</p>
+      <p>The night light and brightness work here too.</p>
+    </div>
+  </div>
+</section>
+
+<section class="effects" id="effects">
+  <div class="copy">
+    <h2>Ordinary things have consequences</h2>
+    <p>You do something normal and your PC overreacts. Only the two black holes are on at first. The rest wait under <i>Effects</i> in the dock's menu.</p>
+  </div>
+  <div class="cinema">
+    <video id="clip" muted playsinline preload="none" width="800" height="500" poster="clips/shatter.jpg" aria-label="The chosen effect"></video>
+    <ol class="causes"><li><button type="button" data-clip="shatter"><b>Close a window</b><span>It shatters where you clicked.</span></button></li><li><button type="button" data-clip="rebuild"><b>Undo it with Ctrl + Alt + Z</b><span>The pieces fly back together and the app opens again.</span></button></li><li><button type="button" data-clip="hole"><b>Drop a file on the bin</b><span>A black hole swallows it.</span></button></li><li><button type="button" data-clip="stone"><b>Wait for an app that hangs</b><span>It turns to stone until it answers.</span></button></li><li><button type="button" data-clip="crush"><b>Force quit something</b><span>It is crushed into a ball.</span></button></li><li><button type="button" data-clip="shredder"><b>Delete a file</b><span>It goes through a shredder.</span></button></li><li><button type="button" data-clip="compactor"><b>Empty the bin</b><span>Everything is pressed into a cube of scrap.</span></button></li><li><button type="button" data-clip="stamp"><b>Pin an app</b><span>It is stamped into the dock, red hot.</span></button></li><li><button type="button" data-clip="dust"><b>Uninstall an app</b><span>It turns to dust and blows away.</span></button></li><li><button type="button" data-clip="lockdown"><b>Lock the PC</b><span>Two slabs slam shut.</span></button></li><li><button type="button" data-clip="shutdown"><b>Shut down</b><span>The desktop is pulled into a black hole.</span></button></li></ol>
+  </div>
+</section>
+
+<section class="games">
+  <h2>Gone when you play</h2>
+  <p>As soon as something is fullscreen, Glar stops capturing that screen and takes out its keyboard and mouse hooks. It draws nothing over the game. When you leave the game, the dock comes back.</p>
+  <p>It collects nothing and has no account. It asks GitHub whether there is a new version. While the player shows lyrics, it sends the title and artist to lrclib.net to find them.</p>
+</section>
+
+<section class="everything" id="everything">
+  <div class="head"><h2>Everything Glar does</h2>
+  <label class="filter"><span class="sr">Filter the features</span><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.700" cy="8.700" r="5.200"/><path d="m12.700 12.700 4 4"/></svg><input type="search" id="filter" placeholder="Filter 58 features" autocomplete="off"></label></div>
+  <div class="index"><section class="group"><h3>Glass</h3><dl><div id="glass-real-refraction" class="item"><dt>Real refraction</dt><dd>The screen behind every panel is bent through a thick slab, with a spectrum at the rim.</dd><dd class="how">Always on</dd></div><div id="glass-living-glass" class="item"><dt>Living glass</dt><dd>The glass swells under the mouse, ripples when clicked and picks up the colour of each icon.</dd><dd class="how">Settings, Living glass</dd></div><div id="glass-clear--frosted-or-milky" class="item"><dt>Clear, frosted or milky</dt><dd>Three styles, plus how strongly the glass bends.</dd><dd class="how">Settings, Glass style and Glass refraction</dd></div><div id="glass-what-the-glass-shows" class="item"><dt>What the glass shows</dt><dd>The live screen, your wallpaper or one colour. The last two show up in recordings and streams.</dd><dd class="how">Settings, Glass shows</dd></div><div id="glass-tune-the-optics" class="item"><dt>Tune the optics</dt><dd>Thickness, index of refraction, dispersion and more, applied as you save the file.</dd><dd class="how">Extras, Advanced glass look</dd></div><div id="glass-readable-on-anything" class="item"><dt>Readable on anything</dt><dd>Text turns light or dark with what is behind it, and the glass dims a little where that isn&#x27;t enough.</dd><dd class="how">Always on</dd></div></dl></section><section class="group"><h3>Dock</h3><dl><div id="dock-any-edge" class="item"><dt>Any edge</dt><dd>Bottom, top, left or right.</dd><dd class="how">Settings, Edge</dd></div><div id="dock-several-monitors" class="item"><dt>Several monitors</dt><dd>It follows your mouse, stays on the main screen, or sits on every screen.</dd><dd class="how">Settings, Dock on</dd></div><div id="dock-pin-by-dragging" class="item"><dt>Pin by dragging</dt><dd>Drop apps, files or folders onto the dock. Drag an icon off to unpin it.</dd><dd class="how">Drag</dd></div><div id="dock-live-previews" class="item"><dt>Live previews</dt><dd>Rest on an app to see its windows. Scroll over it to flip through them.</dd><dd class="how">Hover, scroll</dd></div><div id="dock-volume-of-one-app" class="item"><dt>Volume of one app</dt><dd>Turn down the game and keep the call.</dd><dd class="how">Ctrl + scroll over the icon</dd></div><div id="dock-recent-files" class="item"><dt>Recent files</dt><dd>Every app&#x27;s menu lists what you opened last.</dd><dd class="how">Right-click an app</dd></div><div id="dock-folder-stacks" class="item"><dt>Folder stacks</dt><dd>A pinned folder opens as a grid you can drag files out of.</dd><dd class="how">Pin a folder</dd></div><div id="dock-slides-away" class="item"><dt>Slides away</dt><dd>Never, over full windows, or always.</dd><dd class="how">Settings, Hide the dock</dd></div><div id="dock-your-own-icons" class="item"><dt>Your own icons</dt><dd>A picture or a GIF for any app, or for the launcher button.</dd><dd class="how">Right-click, Change picture</dd></div><div id="dock-hops-for-attention" class="item"><dt>Hops for attention</dt><dd>The icon of an app that wants something hops.</dd><dd class="how">Extras</dd></div><div id="dock-dim-minimised-apps" class="item"><dt>Dim minimised apps</dt><dd>Icons fade a little while their windows are away.</dd><dd class="how">Extras</dd></div><div id="dock-clock-with-seconds" class="item"><dt>Clock with seconds</dt><dd>For people who time things.</dd><dd class="how">Extras</dd></div><div id="dock-background-apps" class="item"><dt>Background apps</dt><dd>Tray icons and USB drives in one panel, with an Eject button.</dd><dd class="how">The arrow on the dock</dd></div><div id="dock-recycle-bin" class="item"><dt>Recycle Bin</dt><dd>Appears while you drag files over the dock, or stays for good.</dd><dd class="how">Settings, Recycle Bin on the dock</dd></div></dl></section><section class="group"><h3>Windows</h3><dl><div id="windows-minimise-into-the-dock" class="item"><dt>Minimise into the dock</dt><dd>A window pours into its icon and comes back out of it.</dd><dd class="how">Minimise anything</dd></div><div id="windows-glass-alt-tab" class="item"><dt>Glass Alt+Tab</dt><dd>Every open window as a live picture. Arrows, mouse, Del to close, Esc to cancel.</dd><dd class="how">Extras, then Alt + Tab</dd></div><div id="windows-mini-window" class="item"><dt>Mini window</dt><dd>Shrinks a window to a live tile that stays on top.</dd><dd class="how">Ctrl + Alt + M</dd></div><div id="windows-undo-close" class="item"><dt>Undo close</dt><dd>Brings the last closed window back to the same place.</dd><dd class="how">Ctrl + Alt + Z</dd></div><div id="windows-force-quit" class="item"><dt>Force quit</dt><dd>Ends the whole app, including what keeps restarting it.</dd><dd class="how">Right-click an app</dd></div><div id="windows-boss-key" class="item"><dt>Boss key</dt><dd>A dull spreadsheet covers every screen and the sound goes off.</dd><dd class="how">Ctrl + Alt + B</dd></div></dl></section><section class="group"><h3>Finding things</h3><dl><div id="finding-things-launcher" class="item"><dt>Launcher</dt><dd>Apps, open windows, files, Windows settings and the web in one list.</dd><dd class="how">Win</dd></div><div id="finding-things-knows-what-you-mean" class="item"><dt>Knows what you mean</dt><dd>Type gpu, hz or uninstall and get the right settings page.</dd><dd class="how">Type in the launcher</dd></div><div id="finding-things-calculator" class="item"><dt>Calculator</dt><dd>Type a sum and press Enter to copy the answer.</dd><dd class="how">Type in the launcher</dd></div><div id="finding-things-timers" class="item"><dt>Timers</dt><dd>Type timer 12 or 1h 30m.</dd><dd class="how">Type in the launcher</dd></div><div id="finding-things-clipboard-history" class="item"><dt>Clipboard history</dt><dd>Texts, pictures and files you copied, with search and pins.</dd><dd class="how">Extras, then Win + V</dd></div><div id="finding-things-open-app-1-to-9" class="item"><dt>Open app 1 to 9</dt><dd>The first nine apps on the dock.</dd><dd class="how">Win + 1 to 9</dd></div></dl></section><section class="group"><h3>Music</h3><dl><div id="music-player-that-floats" class="item"><dt>Player that floats</dt><dd>Pull the cover out of the sound panel and put it anywhere. Scroll to resize it.</dd><dd class="how">Drag the cover</dd></div><div id="music-synced-lyrics" class="item"><dt>Synced lyrics</dt><dd>The line being sung stays in the middle. Click a line to go there.</dd><dd class="how">The speech bubble on the player</dd></div><div id="music-album-colours" class="item"><dt>Album colours</dt><dd>The dock, every panel and the highlights take the colours of the cover.</dd><dd class="how">Extras</dd></div><div id="music-moves-with-the-music" class="item"><dt>Moves with the music</dt><dd>The dock&#x27;s colours swell with the beat.</dd><dd class="how">Extras, Album colours</dd></div><div id="music-notch" class="item"><dt>Notch</dt><dd>The song, timers and, if you like, notifications at the top of the screen.</dd><dd class="how">Extras</dd></div><div id="music-on-the-icon" class="item"><dt>On the icon</dt><dd>Your player wears the cover and a progress bar on the dock.</dd><dd class="how">Play something</dd></div></dl></section><section class="group"><h3>Controls</h3><dl><div id="controls-control-center" class="item"><dt>Control Center</dt><dd>Wi-Fi, Bluetooth, do not disturb, night light, brightness and volume.</dd><dd class="how">The status icons on the dock</dd></div><div id="controls-modes" class="item"><dt>Modes</dt><dd>One click changes colours, sound, notifications and apps. A second click puts it all back.</dd><dd class="how">Extras, then Control Center</dd></div><div id="controls-speakers-and-microphone" class="item"><dt>Speakers and microphone</dt><dd>Switch either one, or mute the microphone.</dd><dd class="how">The arrow beside the volume</dd></div><div id="controls-wi-fi-and-bluetooth" class="item"><dt>Wi-Fi and Bluetooth</dt><dd>Join networks and see your paired devices.</dd><dd class="how">The arrow on their tile</dd></div><div id="controls-calendar" class="item"><dt>Calendar</dt><dd>The month, and what comes next where Windows shares it.</dd><dd class="how">Click the clock</dd></div><div id="controls-keyboard-layout" class="item"><dt>Keyboard layout</dt><dd>The current one on the dock. Click to switch.</dd><dd class="how">The letters on the dock</dd></div><div id="controls-show-the-desktop" class="item"><dt>Show the desktop</dt><dd>A sliver at the end of the dock.</dd><dd class="how">Click the end of the dock</dd></div></dl></section><section class="group"><h3>Effects</h3><dl><div id="effects-shatter" class="item"><dt>Shatter</dt><dd>Closing a window breaks it where you clicked.</dd><dd class="how">Effects</dd></div><div id="effects-throw-windows" class="item"><dt>Throw windows</dt><dd>Fling one and let go: it bounces and knocks others away.</dd><dd class="how">Effects</dd></div><div id="effects-turn-to-stone" class="item"><dt>Turn to stone</dt><dd>What happens to an app that stops answering.</dd><dd class="how">Effects</dd></div><div id="effects-crush" class="item"><dt>Crush</dt><dd>Force quit squeezes the window into a ball.</dd><dd class="how">Effects</dd></div><div id="effects-black-hole" class="item"><dt>Black hole</dt><dd>Files dropped on the bin are swallowed.</dd><dd class="how">On from the start</dd></div><div id="effects-the-end" class="item"><dt>The end</dt><dd>Shutting down pulls the whole desktop in.</dd><dd class="how">On from the start</dd></div><div id="effects-six-more" class="item"><dt>Six more</dt><dd>Shredder, compactor, stamp, dust, lockdown and the way back from a shatter.</dd><dd class="how">Effects</dd></div></dl></section><section class="group"><h3>Files and phone</h3><dl><div id="files-and-phone-send-to-phone" class="item"><dt>Send to phone</dt><dd>Drop files on the phone that appears, scan the code, download over your own Wi-Fi.</dd><dd class="how">Drag files over the dock</dd></div><div id="files-and-phone-screenshots-with-the-glass" class="item"><dt>Screenshots with the glass</dt><dd>Print Screen and Win + Shift + S include the dock. A shortcut saves the whole screen.</dd><dd class="how">Ctrl + Alt + S</dd></div></dl></section><section class="group"><h3>Quietly</h3><dl><div id="quietly-gone-in-games" class="item"><dt>Gone in games</dt><dd>No capture, no hooks, no input on a screen that is fullscreen.</dd><dd class="how">Always on</dd></div><div id="quietly-five-languages" class="item"><dt>Five languages</dt><dd>English, French, Spanish, Portuguese and German.</dd><dd class="how">Settings, Language</dd></div><div id="quietly-updates-itself" class="item"><dt>Updates itself</dt><dd>From the releases page, when you restart it.</dd><dd class="how">Settings, Updates</dd></div><div id="quietly-puts-windows-back" class="item"><dt>Puts Windows back</dt><dd>Quitting or uninstalling brings the taskbar back exactly as it was.</dd><dd class="how">Quit</dd></div></dl></section></div>
+  <p class="nothing" hidden>Nothing by that name. Try a shorter word.</p>
+</section>
+
+<section class="keys-list">
+  <h2>Shortcuts</h2>
+  <table><tr><th scope="row"><kbd>Win</kbd></th><td>Launcher</td></tr><tr><th scope="row"><kbd>Win</kbd> <kbd>1 to 9</kbd></th><td>Open an app on the dock</td></tr><tr><th scope="row"><kbd>Win</kbd> <kbd>V</kbd></th><td>Clipboard history (Extras)</td></tr><tr><th scope="row"><kbd>Alt</kbd> <kbd>Tab</kbd></th><td>Window switcher (Extras)</td></tr><tr><th scope="row"><kbd>Ctrl</kbd> <kbd>scroll</kbd></th><td>Volume of the app under the mouse</td></tr><tr><th scope="row"><kbd>Shift</kbd> <kbd>click</kbd></th><td>New window of an app</td></tr><tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>click</kbd></th><td>Run as administrator</td></tr><tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Z</kbd></th><td>Undo closing a window</td></tr><tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd></th><td>Mini window</td></tr><tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>B</kbd></th><td>Boss key</td></tr><tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>S</kbd></th><td>Screenshot of the whole screen</td></tr></table>
+</section>
+
+<section class="install" id="install">
+  <h2 class="new">Install it</h2><h2 class="had">Questions</h2>
+  <ol class="steps new">
+    <li>Download <a href="https://github.com/Myklewz/Glar/releases/latest/download/Glar.exe">Glar.exe</a> and open it.</li>
+    <li>Windows may say it doesn't know the program, because it isn't code-signed yet. Choose <i>More info</i>, then <i>Run anyway</i>.</li>
+    <li>Choose <i>Install</i>, or <i>Just try it</i> to have a look without installing.</li>
+  </ol>
+  <div class="faq">
+    <details><summary>Can I go back to the normal taskbar?</summary><p>Yes. Right-click the dock and choose Quit Glar, or uninstall it in Windows' settings. The taskbar comes back exactly as it was.</p></details>
+    <details><summary>Does it slow my PC down?</summary><p>The glass is only redrawn when something behind it moves. In a fullscreen game it stops drawing.</p></details>
+    <details><summary>Why isn't the dock in my recordings?</summary><p>With live glass it hides from recordings, or it would see itself. Set <i>Glass shows</i> to your wallpaper or one colour and it appears. Screenshots always include it.</p></details>
+    <details><summary>Does it need administrator rights?</summary><p>No. You can switch that on if you want Glar to control windows of programs that run as administrator.</p></details>
+    <details><summary>Where is the code?</summary><p>On <a href="https://github.com/Myklewz/Glar">GitHub</a>, with how the glass works and how to build it.</p></details>
+  </div>
+</section>
+
+<footer>
+  <p><a href="https://github.com/Myklewz/Glar">Source on GitHub</a><a href="https://github.com/Myklewz/Glar/releases">Versions</a><a href="https://github.com/Myklewz/Glar/issues">Report a problem</a></p>
+</footer>
+</main>
+
+<div class="shade" data-over aria-hidden="true"></div>
+<div class="notch" data-over data-glass data-plain hidden><canvas width="48" height="48" aria-hidden="true"></canvas><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><b id="countdown" role="timer"></b></div>
+<div class="tip" data-over role="presentation" hidden></div>
+<div class="launcher" data-over data-glass id="launcher" role="dialog" aria-label="Search this page" hidden>
+  <label class="search" data-lift="-.55"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.700" cy="8.700" r="5.200"/><path d="m12.700 12.700 4 4"/></svg><span class="sr">Search</span><input type="text" id="query" placeholder="Search features, or type a sum" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="results"></label>
+  <ul id="results" role="listbox"></ul>
+</div>
+<nav class="bar-dock" data-over data-glass id="nav" aria-label="Sections">
+  <div class="apps"><button type="button" class="app" id="open-launcher" aria-haspopup="dialog" aria-expanded="false" data-tip="Search this page"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="var(--accent)"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><g fill="#fff"><rect x="12.5" y="12.5" width="5.8" height="5.8" rx="1.7"/><rect x="21.1" y="12.5" width="5.8" height="5.8" rx="1.7"/><rect x="29.7" y="12.5" width="5.8" height="5.8" rx="1.7"/><rect x="12.5" y="21.1" width="5.8" height="5.8" rx="1.7"/><rect x="21.1" y="21.1" width="5.8" height="5.8" rx="1.7"/><rect x="29.7" y="21.1" width="5.8" height="5.8" rx="1.7"/><rect x="12.5" y="29.7" width="5.8" height="5.8" rx="1.7"/><rect x="21.1" y="29.7" width="5.8" height="5.8" rx="1.7"/><rect x="29.7" y="29.7" width="5.8" height="5.8" rx="1.7"/></g></svg><span class="sr">Search this page</span></button><a class="app" href="#glass" data-tip="The glass"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#1f8f86"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><circle cx="21.5" cy="21.5" r="9" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M28.5 28.5 36 36" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 20a5 5 0 0 1 4-3.6" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg><span class="sr">The glass</span></a><a class="app" href="#dock" data-tip="The dock"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#3c5bd6"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><rect x="10" y="12" width="28" height="22" rx="4" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 29.5h14" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.6"/></svg><span class="sr">The dock</span></a><a class="app" href="#music" data-tip="Music"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#e0447c"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="M20 32V15l13-3v17" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16.5" cy="32" r="3.6" fill="#fff"/><circle cx="29.5" cy="29" r="3.6" fill="#fff"/></svg><span class="sr">Music</span></a><a class="app" href="#find" data-tip="Finding and switching"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#f0a11f"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><rect x="9" y="13" width="17" height="14" rx="3" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M31 18.5h5a3 3 0 0 1 3 3V32a3 3 0 0 1-3 3H25a3 3 0 0 1-3-3" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">Finding and switching</span></a><a class="app" href="#control" data-tip="Modes and controls"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#7a55d8"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><rect x="10" y="13" width="28" height="9.5" rx="4.75" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="26.5" width="28" height="9.5" rx="4.75" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32.8" cy="17.8" r="2.6" fill="#fff"/><circle cx="15.2" cy="31.2" r="2.6" fill="#fff"/></svg><span class="sr">Modes and controls</span></a><a class="app" href="#effects" data-tip="Effects"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#dd5a36"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="m25 9-9 16h7l-2 14 11-18h-8z" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">Effects</span></a><a class="app" href="#everything" data-tip="Every feature"><svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#4c5a66"/><rect x=".75" y=".75" width="46.5" height="46.5" rx="11.3" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="M20 15h17M20 24h17M20 33h17" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><g fill="#fff"><circle cx="12.5" cy="15" r="2.2"/><circle cx="12.5" cy="24" r="2.2"/><circle cx="12.5" cy="33" r="2.2"/></g></svg><span class="sr">Every feature</span></a></div>
+  <a class="get" data-lift=".9" href="https://github.com/Myklewz/Glar/releases/latest/download/Glar.exe">Download</a>
+  <time id="clock"></time>
+</nav>
+<script src="glass.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

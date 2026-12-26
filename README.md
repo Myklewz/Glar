@@ -15,6 +15,8 @@ A dock for Windows, made of glass that actually bends light.
 
 <a href="https://github.com/myklewz/glar/releases/latest"><b>Download</b></a>
 &nbsp;&nbsp;·&nbsp;&nbsp;
+<a href="https://myklewz.github.io/Glar/"><b>See it bend</b></a>
+&nbsp;&nbsp;·&nbsp;&nbsp;
 <a href="#the-glass">How the glass works</a>
 &nbsp;&nbsp;·&nbsp;&nbsp;
 <a href="#install">Install</a>
@@ -45,7 +47,7 @@ Around that sits everything a taskbar should do, and a few things it never did.
 <tr>
 <td valign="top"><b>Control Center</b><br><sub>Wi‑Fi, Bluetooth, do not disturb, night light, brightness and volume, one click from the dock.</sub></td>
 <td valign="top"><b>A launcher that knows Windows</b><br><sub>Apps, files, maths, and settings found by what you type: <i>gpu</i>, <i>cmd</i>, <i>hz</i>, <i>uninstall</i>.</sub></td>
-<td valign="top"><b>Invisible to games</b><br><sub>Fullscreen means Glar is gone: no capture, no hooks, nothing for an anti-cheat to see.</sub></td>
+<td valign="top"><b>Invisible to games</b><br><sub>Fullscreen means Glar is gone: no capture, no hooks, nothing drawn over the game.</sub></td>
 </tr>
 </table>
 
@@ -215,7 +217,7 @@ Every panel is the same glass as the dock, and glides to its new size when a lis
 
 When anything goes fullscreen, a game, a video, a presentation, the dock on that monitor leaves completely; docks on other
 monitors stay. While you play, Glar stops capturing that screen, removes its keyboard and mouse hooks so it neither sees nor sends any input, and hands
-the Windows key back. Nothing of it remains for the game, or for an anti-cheat, to notice. It returns when you leave
+the Windows key back. Nothing is drawn over the game. It returns when you leave
 fullscreen.
 
 <br>
@@ -237,7 +239,7 @@ Glar runs on Windows 10 (version 2004 or later) and Windows 11.
 
 Installing is per user and needs no administrator rights. Glar goes to `%LOCALAPPDATA%\Programs\Glar`, starts with
 Windows, and appears in *Settings › Apps › Installed apps*, where it can be uninstalled. It keeps itself up to date
-from the releases page. Uninstalling restores the Windows taskbar and minimise animation exactly as they were.
+from the releases page. After installing, [a page with everything it does](https://myklewz.github.io/Glar/) opens once in your browser. Uninstalling restores the Windows taskbar and minimise animation exactly as they were.
 
 ## Shortcuts
 
@@ -286,7 +288,8 @@ describes the glass itself and is reloaded the moment it changes, so the look ca
 
 </details>
 
-`preview/index.html` runs the same glass shader in a browser, with a control for every value.
+`preview/index.html` runs the same glass shader in a browser, with a control for every value. The website in `docs`
+uses it too; `tools/sync_preview.py` copies the shader to both.
 
 ## Screen capture
 
